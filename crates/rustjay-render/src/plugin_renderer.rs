@@ -245,7 +245,31 @@ impl<P: EffectPlugin> PluginRenderer<P> {
         plugin: P,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        engine_state: &EngineState,
+    ) -> Self {
+        Self::new_inner(plugin, device, queue, engine_state, None)
+    }
+
+    pub fn new_with_context(
+        plugin: P,
+        context: rustjay_core::GpuContext<'_>,
+        engine_state: &EngineState,
+    ) -> Self {
+        Self::new_inner(
+            plugin,
+            context.device,
+            context.queue,
+            engine_state,
+            Some(context),
+        )
+    }
+
+    fn new_inner(
+        plugin: P,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
         _engine_state: &EngineState,
+        context: Option<rustjay_core::GpuContext<'_>>,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Plugin Shader"),
@@ -461,7 +485,10 @@ impl<P: EffectPlugin> PluginRenderer<P> {
             // 4 KiB per chunk — fits all uniform writes for a multi-pass frame in one chunk.
             staging_belt: StagingBelt::new(device.clone(), 4096),
         };
-        renderer.plugin.init(device, queue);
+        match context {
+            Some(context) => renderer.plugin.init_with_context(context),
+            None => renderer.plugin.init(device, queue),
+        }
         renderer
     }
 

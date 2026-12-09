@@ -10,6 +10,7 @@ const DEVICE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_mill
 
 pub(super) struct LfoFrame {
     modulation: Arc<std::sync::Mutex<rustjay_core::modulation::ModulationEngine>>,
+    time_seconds: f32,
     bpm: f32,
     stable_beat_phase: f32,
     volume: f32,
@@ -270,6 +271,7 @@ impl<P: EffectPlugin> App<P> {
         }
         LfoFrame {
             modulation: Arc::clone(&state.modulation),
+            time_seconds: state.show_time_seconds as f32,
             bpm: state.effective_bpm(),
             stable_beat_phase: state.stable_beat_phase(),
             volume: state.audio.volume,
@@ -295,9 +297,8 @@ impl<P: EffectPlugin> App<P> {
         };
 
         // Tick the unified modulation engine without holding shared_state.
-        // Use wall-clock time so LFO dt is real seconds, not the clamped
-        // frame_delta_time accumulator which runs fast under ControlFlow::Poll.
-        let mod_time = self.modulation_start.elapsed().as_secs_f32();
+        // Wall-clock time avoids the clamped frame_delta_time accumulator.
+        let mod_time = frame.time_seconds;
         let offsets = {
             let mut mod_eng = frame.modulation.lock().unwrap_or_else(|e| e.into_inner());
             log::debug!(
