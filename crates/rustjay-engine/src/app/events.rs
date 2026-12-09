@@ -847,6 +847,7 @@ impl<P: EffectPlugin> ApplicationHandler<WindowAction> for App<P> {
         let shared_state = Arc::clone(&self.shared_state);
         let lfo_frame = {
             let mut state = FrameStateGuard::lock(&shared_state);
+            state.show_time_seconds = self.modulation_start.elapsed().as_secs_f64();
             self.poll_device_discovery(&mut state);
             self.update_input(&mut state);
             self.update_audio(&mut state);

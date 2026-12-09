@@ -22,6 +22,7 @@ members = [
     "examples/waaaves",
     "examples/sputnik",
     "examples/flux",
+    "examples/spatial",
     "examples/webapp",
     "examples/isf-example",
     "examples/delta-egui",

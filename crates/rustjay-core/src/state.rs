@@ -895,6 +895,9 @@ pub struct EngineState {
     pub output_height: u32,
     /// When true, hide the primary output window while retaining its render surface.
     pub no_primary_output: bool,
+    /// Elapsed seconds on the engine-owned Show Clock, sampled once per frame.
+    /// Modulation and plugins read the same value.
+    pub show_time_seconds: f64,
 
     /// Current video input state (slot 1).
     pub input: InputState,
@@ -1198,6 +1201,7 @@ impl EngineState {
             output_width: 1920,
             output_height: 1080,
             no_primary_output: false,
+            show_time_seconds: 0.0,
             input: InputState::default(),
             input_command: InputCommand::None,
             second_input: InputState::default(),

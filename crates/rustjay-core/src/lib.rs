@@ -21,7 +21,8 @@ pub use modulation::{
 };
 pub use params::{ParamCategory, ParamType, ParameterDescriptor};
 pub use plugin::{
-    EffectPlugin, MeshDescriptor, MeshTopology, Pass, PassInput, RenderGraph, RenderHookCtx,
+    EffectPlugin, GpuContext, MeshDescriptor, MeshTopology, Pass, PassInput, RenderGraph,
+    RenderHookCtx,
 };
 pub use routing::{AudioRoute, AudioRoutingState, FftBand, ModulationTarget, RoutingMatrix};
 pub use state::*;

@@ -115,7 +115,7 @@ impl<P: EffectPlugin> WgpuEngine<P> {
             })
             .await?;
 
-        let mut required_features = wgpu::Features::empty();
+        let mut required_features = plugin.required_features();
         #[cfg(not(target_arch = "wasm32"))]
         if adapter
             .features()
@@ -136,6 +136,12 @@ impl<P: EffectPlugin> WgpuEngine<P> {
             .contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_WIN32)
         {
             required_features |= wgpu::Features::VULKAN_EXTERNAL_MEMORY_WIN32;
+        }
+        let missing_features = required_features & !adapter.features();
+        if !missing_features.is_empty() {
+            return Err(anyhow::anyhow!(
+                "Selected GPU lacks required features: {missing_features:?}"
+            ));
         }
 
         let (device, queue) = adapter
@@ -213,7 +219,13 @@ impl<P: EffectPlugin> WgpuEngine<P> {
         let blit_bind_group = blit_pipeline.create_bind_group(&device, &render_target.view);
 
         let mut engine_state = shared_state.lock().unwrap_or_else(|e| e.into_inner());
-        let mut plugin_renderer = PluginRenderer::new(plugin, &device, &queue, &engine_state);
+        let context = rustjay_core::GpuContext {
+            instance,
+            adapter: &adapter,
+            device: &device,
+            queue: &queue,
+        };
+        let mut plugin_renderer = PluginRenderer::new_with_context(plugin, context, &engine_state);
         plugin_renderer.on_engine_ready(&mut engine_state);
         drop(engine_state);
 
