@@ -3,7 +3,7 @@
 //! Core abstraction that lets app authors plug their own shader, uniforms,
 //! and GPU resources into the engine.
 
-use crate::{params::ParameterDescriptor, state::GuiTab, EffectInput, EngineState};
+use crate::{EffectInput, EngineState, params::ParameterDescriptor, state::GuiTab};
 
 /// Context for [`EffectPlugin::render`] custom render hooks.
 ///

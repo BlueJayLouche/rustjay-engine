@@ -33,11 +33,11 @@ pub use renderer::ImGuiRenderer;
 pub use renderer_stub::ImGuiRenderer;
 
 #[cfg(feature = "egui")]
-pub use egui_control_gui::{apply_param_map_overlay, map_mode_active, EguiControlGui};
+pub use egui_control_gui::{EguiControlGui, apply_param_map_overlay, map_mode_active};
 #[cfg(feature = "egui")]
 pub use egui_renderer::EguiRenderer;
 #[cfg(feature = "egui")]
-pub use egui_tab::{param_map_overlay, param_slider, param_slider_int, AnyEguiShell, AnyEguiTab};
+pub use egui_tab::{AnyEguiShell, AnyEguiTab, param_map_overlay, param_slider, param_slider_int};
 #[cfg(feature = "egui")]
 pub use egui_widgets::key_color_picker;
 

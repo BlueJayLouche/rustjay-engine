@@ -242,7 +242,12 @@ impl EguiControlGui {
             state.audio.tap_times.clear();
             let mut mod_eng = state.modulation.lock().unwrap_or_else(|e| e.into_inner());
             for entry in mod_eng.sources.iter_mut() {
-                if let rustjay_core::modulation::ModulationSource::LFO { phase, last_beat_phase, .. } = &mut entry.source {
+                if let rustjay_core::modulation::ModulationSource::LFO {
+                    phase,
+                    last_beat_phase,
+                    ..
+                } = &mut entry.source
+                {
                     *phase = 0.0;
                     *last_beat_phase = 0.0;
                 }
@@ -354,7 +359,7 @@ impl EguiControlGui {
 
     fn build_top_bar(&mut self, ui: &mut egui::Ui) {
         use crate::egui_theme::colors::*;
-        use crate::egui_widgets::{status_pill, PillState};
+        use crate::egui_widgets::{PillState, status_pill};
 
         let (
             app_name,
@@ -429,9 +434,19 @@ impl EguiControlGui {
                             .color(ink())
                             .monospace(),
                     );
-                    ui.label(egui::RichText::new("/").color(amber()).size(18.0).monospace());
+                    ui.label(
+                        egui::RichText::new("/")
+                            .color(amber())
+                            .size(18.0)
+                            .monospace(),
+                    );
                     if !tail.is_empty() {
-                        ui.label(egui::RichText::new(tail).size(18.0).color(ink()).monospace());
+                        ui.label(
+                            egui::RichText::new(tail)
+                                .size(18.0)
+                                .color(ink())
+                                .monospace(),
+                        );
                     }
                     ui.add_space(8.0);
                     ui.label(
@@ -538,11 +553,13 @@ impl EguiControlGui {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(12.0);
                         if ui
-                            .button(
-                                egui::RichText::new("⚙  PREFS")
-                                    .size(11.0)
-                                    .color(if self.show_preferences { amber() } else { ink_2() }),
-                            )
+                            .button(egui::RichText::new("⚙  PREFS").size(11.0).color(
+                                if self.show_preferences {
+                                    amber()
+                                } else {
+                                    ink_2()
+                                },
+                            ))
                             .clicked()
                         {
                             self.show_preferences = !self.show_preferences;
@@ -714,12 +731,13 @@ impl EguiControlGui {
         let now = std::time::Instant::now();
         let state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
         let notifs: Vec<rustjay_core::Notification> = {
-            match state.notifications.lock() { Ok(mut guard) => {
-                guard.retain(|n| n.expires_at > now);
-                guard.clone()
-            } _ => {
-                Vec::new()
-            }}
+            match state.notifications.lock() {
+                Ok(mut guard) => {
+                    guard.retain(|n| n.expires_at > now);
+                    guard.clone()
+                }
+                _ => Vec::new(),
+            }
         };
         drop(state);
 
@@ -825,7 +843,12 @@ impl EguiControlGui {
                     self.sidebar_button(ui, GuiTab::Color, "COLOR", vis(GuiTab::Color));
                     self.sidebar_button(ui, GuiTab::Motion, "MOTION", vis(GuiTab::Motion));
                     self.sidebar_button(ui, GuiTab::Audio, "AUDIO", vis(GuiTab::Audio));
-                    self.sidebar_button(ui, GuiTab::Modulation, "Modulation", vis(GuiTab::Modulation));
+                    self.sidebar_button(
+                        ui,
+                        GuiTab::Modulation,
+                        "Modulation",
+                        vis(GuiTab::Modulation),
+                    );
                 }
 
                 // ── CONTROL ──────────────────────────────────────────────────────
@@ -971,9 +994,10 @@ impl EguiControlGui {
                 // replace a builtin) takes precedence over the builtin dispatch.
                 if let Some(idx) = self.custom_tab_active {
                     if let Some(ct) = self.custom_tabs.get_mut(idx)
-                        && let Ok(mut state) = self.shared_state.lock() {
-                            ct.draw(ui, app_state, &mut state);
-                        }
+                        && let Ok(mut state) = self.shared_state.lock()
+                    {
+                        ct.draw(ui, app_state, &mut state);
+                    }
                     return;
                 }
 
@@ -986,9 +1010,10 @@ impl EguiControlGui {
 
                 if let Some((idx, _t)) = custom_replacement {
                     if let Some(ct) = self.custom_tabs.get_mut(idx)
-                        && let Ok(mut state) = self.shared_state.lock() {
-                            ct.draw(ui, app_state, &mut state);
-                        }
+                        && let Ok(mut state) = self.shared_state.lock()
+                    {
+                        ct.draw(ui, app_state, &mut state);
+                    }
                 } else {
                     self.draw_builtin_tab(ui, self.active_tab);
                 }
@@ -1194,7 +1219,7 @@ impl EguiControlGui {
     /// assignment backed by an `AudioBand` source, edited in place.
     pub(crate) fn build_routing_window(&mut self, ui: &mut egui::Ui) {
         use rustjay_core::modulation::ModulationSource;
-        use rustjay_core::routing::{FftBand, ModulationTarget, MAX_ROUTES};
+        use rustjay_core::routing::{FftBand, MAX_ROUTES, ModulationTarget};
 
         struct RouteRow {
             uuid: String,
@@ -1212,8 +1237,10 @@ impl EguiControlGui {
         let (target_list, target_names) = {
             let state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
             let list = ModulationTarget::all_for(&state.param_descriptors);
-            let names: Vec<String> =
-                list.iter().map(|t| t.label(&state.param_descriptors)).collect();
+            let names: Vec<String> = list
+                .iter()
+                .map(|t| t.label(&state.param_descriptors))
+                .collect();
             (list, names)
         };
 
@@ -1281,8 +1308,7 @@ impl EguiControlGui {
 
                 if ui.button("Clear All").clicked() {
                     let state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                    let mut mod_eng =
-                        state.modulation.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut mod_eng = state.modulation.lock().unwrap_or_else(|e| e.into_inner());
                     for row in &rows {
                         Self::remove_route_row(&mut mod_eng, &row.param_id, &row.uuid);
                     }
@@ -1348,35 +1374,35 @@ impl EguiControlGui {
                 if can_add {
                     if ui.button("Add Route").clicked()
                         && let Some(band) = FftBand::from_index(band_idx)
-                            && let Some(target) = target_list.get(target_idx)
-                                && let Some(param_id) = target.param_id() {
-                                let state =
-                                    self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                                let mut mod_eng =
-                                    state.modulation.lock().unwrap_or_else(|e| e.into_inner());
-                                let (freq_low, freq_high) = band.freq_range();
-                                // Same uuid scheme as the load-time migration (U2),
-                                // so re-saving and re-loading reuses the source.
-                                let mut n = 0;
-                                while mod_eng.has_source(&format!("route_{n}")) {
-                                    n += 1;
-                                }
-                                let uuid = mod_eng.add_source_with_uuid(
-                                    format!("route_{n}"),
-                                    ModulationSource::AudioBand {
-                                        source_id: None,
-                                        freq_low,
-                                        freq_high,
-                                        gain: 1.0,
-                                        smoothing: 0.3,
-                                        attack: 0.1,
-                                        enabled: true,
-                                        mode: rustjay_core::modulation::AudioReactMode::Direct,
-                                        noise_gate: 0.1,
-                                    },
-                                );
-                                mod_eng.assign(param_id, &uuid, 0.5, None);
-                            }
+                        && let Some(target) = target_list.get(target_idx)
+                        && let Some(param_id) = target.param_id()
+                    {
+                        let state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut mod_eng =
+                            state.modulation.lock().unwrap_or_else(|e| e.into_inner());
+                        let (freq_low, freq_high) = band.freq_range();
+                        // Same uuid scheme as the load-time migration (U2),
+                        // so re-saving and re-loading reuses the source.
+                        let mut n = 0;
+                        while mod_eng.has_source(&format!("route_{n}")) {
+                            n += 1;
+                        }
+                        let uuid = mod_eng.add_source_with_uuid(
+                            format!("route_{n}"),
+                            ModulationSource::AudioBand {
+                                source_id: None,
+                                freq_low,
+                                freq_high,
+                                gain: 1.0,
+                                smoothing: 0.3,
+                                attack: 0.1,
+                                enabled: true,
+                                mode: rustjay_core::modulation::AudioReactMode::Direct,
+                                noise_gate: 0.1,
+                            },
+                        );
+                        mod_eng.assign(param_id, &uuid, 0.5, None);
+                    }
                 } else {
                     ui.label(
                         egui::RichText::new("Max routes reached")
@@ -1448,10 +1474,8 @@ impl EguiControlGui {
                                 {
                                     let state =
                                         self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                                    let mut mod_eng = state
-                                        .modulation
-                                        .lock()
-                                        .unwrap_or_else(|e| e.into_inner());
+                                    let mut mod_eng =
+                                        state.modulation.lock().unwrap_or_else(|e| e.into_inner());
                                     if let Some(mods) = mod_eng.assignments.get_mut(&row.param_id)
                                         && let Some(m) =
                                             mods.iter_mut().find(|m| m.source_id == row.uuid)
@@ -1585,9 +1609,16 @@ impl EguiControlGui {
             let active_lfos = {
                 let state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
                 let mod_eng = state.modulation.lock().unwrap_or_else(|e| e.into_inner());
-                mod_eng.sources.iter().filter(|e| {
-                    matches!(e.source, rustjay_core::modulation::ModulationSource::LFO { enabled: true, .. })
-                }).count()
+                mod_eng
+                    .sources
+                    .iter()
+                    .filter(|e| {
+                        matches!(
+                            e.source,
+                            rustjay_core::modulation::ModulationSource::LFO { enabled: true, .. }
+                        )
+                    })
+                    .count()
             };
             if active_lfos > 0 {
                 ui.horizontal(|ui| {
@@ -1723,7 +1754,7 @@ impl EguiControlGui {
     }
 
     pub(crate) fn status_badge(&self, ui: &mut egui::Ui, text: &str, active: bool) {
-        use crate::egui_widgets::{status_pill, PillState};
+        use crate::egui_widgets::{PillState, status_pill};
         status_pill(
             ui,
             text,
@@ -1798,8 +1829,8 @@ pub fn apply_param_map_overlay(
     }
 
     if engine.midi_learn_mode {
-        let armed = engine.midi_learn_active
-            && engine.midi_learning_param_name.as_deref() == Some(name);
+        let armed =
+            engine.midi_learn_active && engine.midi_learning_param_name.as_deref() == Some(name);
         let color = if armed {
             egui::Color32::from_rgb(255, 120, 50) // armed: orange
         } else {
@@ -1860,7 +1891,11 @@ pub fn apply_param_map_overlay(
         (bound, sources)
     };
     let assigned = !bound.is_empty();
-    let color = if assigned { accent_green() } else { accent_cyan() };
+    let color = if assigned {
+        accent_green()
+    } else {
+        accent_cyan()
+    };
     ui.painter().rect_stroke(
         rect.expand(2.0),
         0.0,
@@ -1884,95 +1919,102 @@ pub fn apply_param_map_overlay(
             egui::ScrollArea::vertical()
                 .max_height(360.0)
                 .show(ui, |ui| {
-            ui.label(egui::RichText::new(format!("Modulate {name}")).small().strong());
+                    ui.label(
+                        egui::RichText::new(format!("Modulate {name}"))
+                            .small()
+                            .strong(),
+                    );
 
-            // Create-and-assign in one click. Without these the popup could
-            // only offer sources that already existed, so binding an LFO meant
-            // going to the Modulation window first, making one, and coming back.
-            let mut fresh: Option<ModulationSource> = None;
-            if ui.button("+ New LFO").clicked() {
-                fresh = Some(ModulationSource::LFO {
-                    waveform: rustjay_core::modulation::LFOWaveform::Sine,
-                    frequency: 1.0,
-                    phase: 0.0,
-                    amplitude: 0.5,
-                    bipolar: true,
-                    tempo_sync: false,
-                    division: 2,
-                    phase_offset_degrees: 0.0,
-                    enabled: true,
-                    last_beat_phase: 0.0,
-                });
-            }
-            // The analyser's own eight bands, so this picker and the routing
-            // grid offer the same vocabulary.
-            for band in FftBand::all() {
-                if ui.button(format!("+ Audio · {}", band.name())).clicked() {
-                    fresh = Some(ModulationSource::audio_from_band(*band));
-                }
-            }
-            if let Some(source) = fresh {
-                let mut mod_eng = engine.modulation.lock().unwrap_or_else(|e| e.into_inner());
-                let uuid = mod_eng.add_source(source);
-                mod_eng.assign(id, &uuid, 0.5, None);
-            }
-
-            if !sources.is_empty() {
-                ui.separator();
-                ui.label(egui::RichText::new("Existing").small().weak());
-            }
-            for (uuid, ty, value) in &sources {
-                // Short uuids (`lfo_0`) would all truncate to the same prefix.
-                let tag = short_tag(uuid);
-                let resp = ui.button(format!("+ {ty} {tag}"));
-                light_chip(ui, resp.rect, *value);
-                if resp.clicked() {
-                    let mut mod_eng =
-                        engine.modulation.lock().unwrap_or_else(|e| e.into_inner());
-                    mod_eng.assign(id, uuid, 0.5, None);
-                }
-            }
-            // What is driving this parameter now. Several sources sum, so the
-            // stack has to be visible — otherwise a second one looks like it
-            // replaced the first rather than adding to it.
-            if assigned {
-                ui.separator();
-                ui.label(egui::RichText::new("Driving this").small().weak());
-                let mut drop: Option<String> = None;
-                for (uuid, ty, amount, contribution) in &bound {
-                    ui.horizontal(|ui| {
-                        let tag = short_tag(uuid);
-                        let resp = ui.label(
-                            egui::RichText::new(format!("{ty} {tag}  ×{amount:.2}")).small(),
-                        );
-                        light_chip(ui, resp.rect, *contribution);
-                        if ui
-                            .small_button("✖")
-                            .on_hover_text("Stop this one driving the parameter")
-                            .clicked()
-                        {
-                            drop = Some(uuid.clone());
-                        }
-                    });
-                }
-                if let Some(uuid) = drop {
-                    let mut mod_eng =
-                        engine.modulation.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(mods) = mod_eng.assignments.get_mut(id) {
-                        mods.retain(|m| m.source_id != uuid);
+                    // Create-and-assign in one click. Without these the popup could
+                    // only offer sources that already existed, so binding an LFO meant
+                    // going to the Modulation window first, making one, and coming back.
+                    let mut fresh: Option<ModulationSource> = None;
+                    if ui.button("+ New LFO").clicked() {
+                        fresh = Some(ModulationSource::LFO {
+                            waveform: rustjay_core::modulation::LFOWaveform::Sine,
+                            frequency: 1.0,
+                            phase: 0.0,
+                            amplitude: 0.5,
+                            bipolar: true,
+                            tempo_sync: false,
+                            division: 2,
+                            phase_offset_degrees: 0.0,
+                            enabled: true,
+                            last_beat_phase: 0.0,
+                        });
                     }
-                }
-                if bound.len() > 1
-                    && ui.button(egui::RichText::new("× Clear all").small()).clicked()
-                {
-                    let mut mod_eng =
-                        engine.modulation.lock().unwrap_or_else(|e| e.into_inner());
-                    mod_eng.assignments.remove(id);
-                }
-            }
+                    // The analyser's own eight bands, so this picker and the routing
+                    // grid offer the same vocabulary.
+                    for band in FftBand::all() {
+                        if ui.button(format!("+ Audio · {}", band.name())).clicked() {
+                            fresh = Some(ModulationSource::audio_from_band(*band));
+                        }
+                    }
+                    if let Some(source) = fresh {
+                        let mut mod_eng =
+                            engine.modulation.lock().unwrap_or_else(|e| e.into_inner());
+                        let uuid = mod_eng.add_source(source);
+                        mod_eng.assign(id, &uuid, 0.5, None);
+                    }
+
+                    if !sources.is_empty() {
+                        ui.separator();
+                        ui.label(egui::RichText::new("Existing").small().weak());
+                    }
+                    for (uuid, ty, value) in &sources {
+                        // Short uuids (`lfo_0`) would all truncate to the same prefix.
+                        let tag = short_tag(uuid);
+                        let resp = ui.button(format!("+ {ty} {tag}"));
+                        light_chip(ui, resp.rect, *value);
+                        if resp.clicked() {
+                            let mut mod_eng =
+                                engine.modulation.lock().unwrap_or_else(|e| e.into_inner());
+                            mod_eng.assign(id, uuid, 0.5, None);
+                        }
+                    }
+                    // What is driving this parameter now. Several sources sum, so the
+                    // stack has to be visible — otherwise a second one looks like it
+                    // replaced the first rather than adding to it.
+                    if assigned {
+                        ui.separator();
+                        ui.label(egui::RichText::new("Driving this").small().weak());
+                        let mut drop: Option<String> = None;
+                        for (uuid, ty, amount, contribution) in &bound {
+                            ui.horizontal(|ui| {
+                                let tag = short_tag(uuid);
+                                let resp = ui.label(
+                                    egui::RichText::new(format!("{ty} {tag}  ×{amount:.2}"))
+                                        .small(),
+                                );
+                                light_chip(ui, resp.rect, *contribution);
+                                if ui
+                                    .small_button("✖")
+                                    .on_hover_text("Stop this one driving the parameter")
+                                    .clicked()
+                                {
+                                    drop = Some(uuid.clone());
+                                }
+                            });
+                        }
+                        if let Some(uuid) = drop {
+                            let mut mod_eng =
+                                engine.modulation.lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some(mods) = mod_eng.assignments.get_mut(id) {
+                                mods.retain(|m| m.source_id != uuid);
+                            }
+                        }
+                        if bound.len() > 1
+                            && ui
+                                .button(egui::RichText::new("× Clear all").small())
+                                .clicked()
+                        {
+                            let mut mod_eng =
+                                engine.modulation.lock().unwrap_or_else(|e| e.into_inner());
+                            mod_eng.assignments.remove(id);
+                        }
+                    }
                 });
-        },
-    );
+        });
 }
 
 /// Light a chip with a source's live output: filled from the left by the
@@ -1985,19 +2027,18 @@ fn light_chip(ui: &egui::Ui, rect: egui::Rect, value: f32) {
         return;
     }
     let color = if value > 0.0 { signal() } else { cool() };
-    ui.painter()
-        .rect_filled(rect.with_max_x(rect.min.x + w), 2.0, color.gamma_multiply(0.3));
+    ui.painter().rect_filled(
+        rect.with_max_x(rect.min.x + w),
+        2.0,
+        color.gamma_multiply(0.3),
+    );
 }
 
 /// A tag short enough to sit in a button but still telling two sources apart.
 ///
 /// Truncating to four characters made every default LFO read `lfo_`.
 fn short_tag(uuid: &str) -> &str {
-    if uuid.len() <= 8 {
-        uuid
-    } else {
-        &uuid[..6]
-    }
+    if uuid.len() <= 8 { uuid } else { &uuid[..6] }
 }
 
 /// Short label for a modulation source, used by the LFO-assign popup.

@@ -12,13 +12,12 @@ pub use blend::BlendMode;
 pub use blit::BlitPipeline;
 pub use composite::{CompositePipeline, KeyParams};
 pub use crossfade::{AutoCrossfade, BeatSyncCrossfade, Easing};
-pub use preset::{ChannelState, MixerState, MAX_CHANNELS, MAX_GROUPS, MIXER_STATE_VERSION};
+pub use preset::{ChannelState, MAX_CHANNELS, MAX_GROUPS, MIXER_STATE_VERSION, MixerState};
 pub use sequencer::{SequencerState, StepKind, TransitionEffect, TransitionStep};
 
 use rustjay_core::params::{ParamCategory, ParameterDescriptor};
 use rustjay_core::{EffectInput, EffectInstance, EngineState, RenderCtx, RenderTarget};
 use rustjay_render::Texture;
-
 
 /// Which engine input slot a channel samples from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -100,7 +99,7 @@ pub struct Channel {
     pub active: bool,
 
     // Chroma/luma key defaults (engine params override these each frame).
-    pub key_mode: u32,       // 0=none, 1=chroma, 2=luma
+    pub key_mode: u32, // 0=none, 1=chroma, 2=luma
     pub key_r: f32,
     pub key_g: f32,
     pub key_b: f32,
@@ -316,11 +315,7 @@ impl Channel {
             LastOutput::Texture
         };
 
-        if is_ping {
-            Some(ping)
-        } else {
-            Some(tex)
-        }
+        if is_ping { Some(ping) } else { Some(tex) }
     }
 
     /// Only valid after [`render`](Self::render) has been called for the current frame.
@@ -473,10 +468,30 @@ impl ChannelGroup {
         }
         let format = rustjay_core::working_format();
         self.composite = Some(CompositePipeline::new(device, format));
-        self.acc_a = Some(Texture::create_render_target(device, size[0], size[1], "group acc_a"));
-        self.acc_b = Some(Texture::create_render_target(device, size[0], size[1], "group acc_b"));
-        self.chain_ping = Some(Texture::create_render_target(device, size[0], size[1], "group chain ping"));
-        self.group_out = Some(Texture::create_render_target(device, size[0], size[1], "group out"));
+        self.acc_a = Some(Texture::create_render_target(
+            device,
+            size[0],
+            size[1],
+            "group acc_a",
+        ));
+        self.acc_b = Some(Texture::create_render_target(
+            device,
+            size[0],
+            size[1],
+            "group acc_b",
+        ));
+        self.chain_ping = Some(Texture::create_render_target(
+            device,
+            size[0],
+            size[1],
+            "group chain ping",
+        ));
+        self.group_out = Some(Texture::create_render_target(
+            device,
+            size[0],
+            size[1],
+            "group out",
+        ));
         self.size = size;
     }
 
@@ -668,7 +683,10 @@ impl Mixer {
     /// each channel's own opacity is used directly.
     pub fn effective_opacities(&self) -> Vec<f32> {
         let dim = self.master_dim.clamp(0.0, 1.0);
-        self.raw_effective_opacities().iter().map(|o| o * dim).collect()
+        self.raw_effective_opacities()
+            .iter()
+            .map(|o| o * dim)
+            .collect()
     }
 
     /// Whether anything is soloed anywhere.
@@ -1072,7 +1090,11 @@ impl Mixer {
         if members.is_empty() {
             return;
         }
-        if self.channels.get(members[0]).is_some_and(|c| c.uuid == target) {
+        if self
+            .channels
+            .get(members[0])
+            .is_some_and(|c| c.uuid == target)
+        {
             return;
         }
         let Some(to) = self.channels.iter().position(|c| c.uuid == target) else {
@@ -1130,7 +1152,11 @@ impl Mixer {
         // A deck is furniture. Dissolving one hands its layers to no deck at
         // all — out of both columns and out of the transition — and the host
         // rebuilds it empty. Nothing that says "ungroup" means that.
-        if self.decks.as_ref().is_some_and(|d| d.iter().any(|x| x == uuid)) {
+        if self
+            .decks
+            .as_ref()
+            .is_some_and(|d| d.iter().any(|x| x == uuid))
+        {
             return;
         }
         let parent = self
@@ -1207,7 +1233,11 @@ impl Mixer {
                 crossfader * of(1, &self.channels[1]),
             ]
         } else {
-            self.channels.iter().enumerate().map(|(i, c)| of(i, c)).collect()
+            self.channels
+                .iter()
+                .enumerate()
+                .map(|(i, c)| of(i, c))
+                .collect()
         }
     }
 
@@ -1365,31 +1395,46 @@ impl EffectInstance for Mixer {
                 format!("{prefix}key_r"),
                 format!("{} Key R", ch.name),
                 ParamCategory::Custom("Mixer".to_string()),
-                0.0, 1.0, ch.key_r, 0.01,
+                0.0,
+                1.0,
+                ch.key_r,
+                0.01,
             ));
             out.push(ParameterDescriptor::float(
                 format!("{prefix}key_g"),
                 format!("{} Key G", ch.name),
                 ParamCategory::Custom("Mixer".to_string()),
-                0.0, 1.0, ch.key_g, 0.01,
+                0.0,
+                1.0,
+                ch.key_g,
+                0.01,
             ));
             out.push(ParameterDescriptor::float(
                 format!("{prefix}key_b"),
                 format!("{} Key B", ch.name),
                 ParamCategory::Custom("Mixer".to_string()),
-                0.0, 1.0, ch.key_b, 0.01,
+                0.0,
+                1.0,
+                ch.key_b,
+                0.01,
             ));
             out.push(ParameterDescriptor::float(
                 format!("{prefix}key_threshold"),
                 format!("{} Key Threshold", ch.name),
                 ParamCategory::Custom("Mixer".to_string()),
-                0.0, 1.0, ch.key_threshold, 0.01,
+                0.0,
+                1.0,
+                ch.key_threshold,
+                0.01,
             ));
             out.push(ParameterDescriptor::float(
                 format!("{prefix}key_smoothness"),
                 format!("{} Key Smoothness", ch.name),
                 ParamCategory::Custom("Mixer".to_string()),
-                0.0, 1.0, ch.key_smoothness, 0.01,
+                0.0,
+                1.0,
+                ch.key_smoothness,
+                0.01,
             ));
             // A bool, so a UI draws it as the switch it is; the render reads
             // it as `> 0.5` either way.
@@ -1710,11 +1755,15 @@ impl EffectInstance for Mixer {
 
         // With a transition running, the two decks arrive as one image, so they
         // share one position in the stack: the higher of their two anchors.
-        let deck_anchor = self.decks.as_ref().filter(|_| deck_src.is_some()).and_then(|d| {
-            d.iter()
-                .filter_map(|uuid| group_anchor.get(uuid).copied())
-                .max()
-        });
+        let deck_anchor = self
+            .decks
+            .as_ref()
+            .filter(|_| deck_src.is_some())
+            .and_then(|d| {
+                d.iter()
+                    .filter_map(|uuid| group_anchor.get(uuid).copied())
+                    .max()
+            });
 
         for &i in &active {
             // A grouped member is not blended on its own: its group already
@@ -1746,16 +1795,14 @@ impl EffectInstance for Mixer {
                     };
                     let [da, db] = self.decks.as_ref().unwrap();
                     let x = crossfader.clamp(0.0, 1.0);
-                    let opacity = (level(da) * (1.0 - x) + level(db) * x)
-                        * self.master_dim.clamp(0.0, 1.0);
+                    let opacity =
+                        (level(da) * (1.0 - x) + level(db) * x) * self.master_dim.clamp(0.0, 1.0);
                     if opacity < 0.001 {
                         continue;
                     }
                     let (read_acc, write_acc) = match written_acc {
                         None => (acc_a, acc_b),
-                        Some(w) if std::ptr::eq(w as *const _, acc_a as *const _) => {
-                            (acc_a, acc_b)
-                        }
+                        Some(w) if std::ptr::eq(w as *const _, acc_a as *const _) => (acc_a, acc_b),
                         _ => (acc_b, acc_a),
                     };
                     let dest_is_a = std::ptr::eq(read_acc as *const _, acc_a as *const _);
@@ -1947,11 +1994,7 @@ fn run_chain<'a>(
         is_ping = !is_ping;
     }
 
-    if is_ping {
-        ping
-    } else {
-        initial_input
-    }
+    if is_ping { ping } else { initial_input }
 }
 
 /// Clear a texture to transparent black.
@@ -2013,17 +2056,21 @@ mod tests {
     fn channel_count_clamped() {
         let mut mixer = Mixer::new();
         for i in 0..MAX_CHANNELS {
-            assert!(mixer
-                .add_channel(Channel::new(
-                    format!("{i}"),
-                    format!("CH{i}"),
-                    Box::new(Stub)
-                ))
-                .is_ok());
+            assert!(
+                mixer
+                    .add_channel(Channel::new(
+                        format!("{i}"),
+                        format!("CH{i}"),
+                        Box::new(Stub)
+                    ))
+                    .is_ok()
+            );
         }
-        assert!(mixer
-            .add_channel(Channel::new("overflow", "OVF", Box::new(Stub)))
-            .is_err());
+        assert!(
+            mixer
+                .add_channel(Channel::new("overflow", "OVF", Box::new(Stub)))
+                .is_err()
+        );
 
         // Can't remove below 1
         for _ in 0..MAX_CHANNELS - 1 {
@@ -2053,8 +2100,12 @@ mod tests {
     #[test]
     fn use_crossfader_false_leaves_two_channel_opacities_alone() {
         let mut mixer = Mixer::new();
-        mixer.add_channel(Channel::new("a", "A", Box::new(Stub))).unwrap();
-        mixer.add_channel(Channel::new("b", "B", Box::new(Stub))).unwrap();
+        mixer
+            .add_channel(Channel::new("a", "A", Box::new(Stub)))
+            .unwrap();
+        mixer
+            .add_channel(Channel::new("b", "B", Box::new(Stub)))
+            .unwrap();
         mixer.channels[0].opacity = 1.0;
         mixer.channels[1].opacity = 1.0;
         mixer.crossfader = 0.5;
@@ -2074,9 +2125,16 @@ mod tests {
     fn reorder_channel_restacks_and_ignores_bad_indices() {
         let mut mixer = Mixer::new();
         for id in ["a", "b", "c"] {
-            mixer.add_channel(Channel::new(id, id, Box::new(Stub))).unwrap();
+            mixer
+                .add_channel(Channel::new(id, id, Box::new(Stub)))
+                .unwrap();
         }
-        let ids = |m: &Mixer| m.channels.iter().map(|c| c.uuid.clone()).collect::<Vec<_>>();
+        let ids = |m: &Mixer| {
+            m.channels
+                .iter()
+                .map(|c| c.uuid.clone())
+                .collect::<Vec<_>>()
+        };
 
         mixer.reorder_channel(0, 2);
         assert_eq!(ids(&mixer), ["b", "c", "a"], "moved to the end");
@@ -2147,7 +2205,10 @@ mod gate_tests {
 
         let before = mixer.generation;
         mixer.ungroup(&g);
-        assert_ne!(mixer.generation, before, "dissolving drops the group's slots");
+        assert_ne!(
+            mixer.generation, before,
+            "dissolving drops the group's slots"
+        );
     }
 
     #[test]
@@ -2189,7 +2250,11 @@ mod gate_tests {
         mixer.channels[0].mute = true; // "a"
         mixer.reorder_channel(0, 2); // a moves to the top
         assert_eq!(
-            mixer.channels.iter().map(|c| c.uuid.clone()).collect::<Vec<_>>(),
+            mixer
+                .channels
+                .iter()
+                .map(|c| c.uuid.clone())
+                .collect::<Vec<_>>(),
             ["b", "c", "a"]
         );
         assert_eq!(mixer.effective_opacities(), vec![1.0, 1.0, 0.0]);
@@ -2207,7 +2272,10 @@ mod gate_tests {
                 .collect::<Vec<_>>()
         };
         mixer.reorder_channel(0, 2);
-        assert_eq!(keys(&mixer), ["ch_b_opacity", "ch_c_opacity", "ch_a_opacity"]);
+        assert_eq!(
+            keys(&mixer),
+            ["ch_b_opacity", "ch_c_opacity", "ch_a_opacity"]
+        );
     }
 }
 
@@ -2253,7 +2321,11 @@ mod group_tests {
             .expect("grouped");
         let members = mixer.group_members("g1");
         assert_eq!(members.len(), 2);
-        assert_eq!(members[1], members[0] + 1, "members ended up adjacent: {members:?}");
+        assert_eq!(
+            members[1],
+            members[0] + 1,
+            "members ended up adjacent: {members:?}"
+        );
     }
 
     #[test]
@@ -2317,7 +2389,10 @@ mod group_tests {
         mixer.groups[0].mute = false;
         mixer.groups[0].solo = true;
         let eff = mixer.effective_opacities();
-        assert!(members.iter().all(|&i| eff[i] > 0.0), "soloed members stay up");
+        assert!(
+            members.iter().all(|&i| eff[i] > 0.0),
+            "soloed members stay up"
+        );
         let outsider = (0..3).find(|i| !members.contains(i)).unwrap();
         assert_eq!(eff[outsider], 0.0, "everything else is silenced");
     }
@@ -2332,7 +2407,8 @@ mod group_move_tests {
         m.use_crossfader = false;
         for i in 0..n {
             let id = format!("ch{i}");
-            m.add_channel(Channel::new(&id, &id, Box::new(tests::Stub))).unwrap();
+            m.add_channel(Channel::new(&id, &id, Box::new(tests::Stub)))
+                .unwrap();
         }
         m
     }
@@ -2345,19 +2421,25 @@ mod group_move_tests {
     #[test]
     fn a_group_moves_as_one_block() {
         let mut m = stack(4);
-        m.group_channels("g1", "A", &["ch2".into(), "ch3".into()]).unwrap();
+        m.group_channels("g1", "A", &["ch2".into(), "ch3".into()])
+            .unwrap();
         m.move_group("g1", "ch0");
         let order = ids(&m);
         let p2 = order.iter().position(|u| u == "ch2").unwrap();
         let p3 = order.iter().position(|u| u == "ch3").unwrap();
-        assert_eq!(p3, p2 + 1, "members stayed adjacent and in order: {order:?}");
+        assert_eq!(
+            p3,
+            p2 + 1,
+            "members stayed adjacent and in order: {order:?}"
+        );
         assert_eq!(m.channels.len(), 4);
     }
 
     #[test]
     fn dropping_a_group_on_itself_changes_nothing() {
         let mut m = stack(3);
-        m.group_channels("g1", "A", &["ch0".into(), "ch1".into()]).unwrap();
+        m.group_channels("g1", "A", &["ch0".into(), "ch1".into()])
+            .unwrap();
         let before = ids(&m);
         m.move_group("g1", "ch0");
         assert_eq!(ids(&m), before);
@@ -2375,9 +2457,11 @@ mod group_param_tests {
         let mut m = Mixer::new();
         m.use_crossfader = false;
         for id in ["a", "b"] {
-            m.add_channel(Channel::new(id, id, Box::new(tests::Stub))).unwrap();
+            m.add_channel(Channel::new(id, id, Box::new(tests::Stub)))
+                .unwrap();
         }
-        m.group_channels("g1", "Backdrop", &["a".into(), "b".into()]).unwrap();
+        m.group_channels("g1", "Backdrop", &["a".into(), "b".into()])
+            .unwrap();
         let ids: Vec<String> = m.parameters().into_iter().map(|p| p.id).collect();
         assert!(ids.iter().any(|i| i == "grp_g1_opacity"), "{ids:?}");
         assert!(ids.iter().any(|i| i == "grp_g1_blend"), "{ids:?}");
@@ -2399,8 +2483,12 @@ mod nesting_tests {
         let mut m = Mixer::new();
         m.use_crossfader = false;
         for i in 0..n {
-            m.add_channel(Channel::new(format!("c{i}"), format!("C{i}"), Box::new(Stub)))
-                .unwrap();
+            m.add_channel(Channel::new(
+                format!("c{i}"),
+                format!("C{i}"),
+                Box::new(Stub),
+            ))
+            .unwrap();
         }
         m
     }
@@ -2423,7 +2511,10 @@ mod nesting_tests {
         assert_eq!(m.group_depth("outer"), Some(0));
         assert_eq!(m.group_depth("inner"), Some(1));
         // Deepest first, or a parent samples a child that has not rendered.
-        assert_eq!(m.group_render_order().first().map(String::as_str), Some("inner"));
+        assert_eq!(
+            m.group_render_order().first().map(String::as_str),
+            Some("inner")
+        );
         // Only the outermost group reaches the master.
         assert_eq!(m.top_level_ancestor("inner"), "outer");
     }
@@ -2565,8 +2656,12 @@ mod deck_tests {
         let mut m = Mixer::new();
         m.use_crossfader = false;
         for i in 0..4 {
-            m.add_channel(Channel::new(format!("c{i}"), format!("C{i}"), Box::new(Stub)))
-                .unwrap();
+            m.add_channel(Channel::new(
+                format!("c{i}"),
+                format!("C{i}"),
+                Box::new(Stub),
+            ))
+            .unwrap();
         }
         m.group_channels("deck_a", "A", &["c0".into(), "c1".into()])
             .unwrap();
@@ -2611,8 +2706,10 @@ mod deck_tests {
     fn a_layer_nested_deeper_still_resolves_to_its_deck() {
         let mut m = two_decks();
         // A group inside deck A — the case the whole nesting work exists for.
-        m.add_channel(Channel::new("c4", "C4", Box::new(Stub))).unwrap();
-        m.add_channel(Channel::new("c5", "C5", Box::new(Stub))).unwrap();
+        m.add_channel(Channel::new("c4", "C4", Box::new(Stub)))
+            .unwrap();
+        m.add_channel(Channel::new("c5", "C5", Box::new(Stub)))
+            .unwrap();
         m.group_channels("inner", "Inner", &["c4".into(), "c5".into()])
             .unwrap();
         assert!(m.set_group_parent("inner", Some("deck_a")));

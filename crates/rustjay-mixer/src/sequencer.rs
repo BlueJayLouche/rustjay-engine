@@ -37,10 +37,20 @@ impl TransitionStep {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum StepKind {
-    Crossfade { target: f32, beats: f32 },
-    Hold { beats: f32 },
-    TimedCrossfade { target: f32, seconds: f32 },
-    TimedHold { seconds: f32 },
+    Crossfade {
+        target: f32,
+        beats: f32,
+    },
+    Hold {
+        beats: f32,
+    },
+    TimedCrossfade {
+        target: f32,
+        seconds: f32,
+    },
+    TimedHold {
+        seconds: f32,
+    },
     /// Not yet implemented — steps of this kind advance immediately.
     Effect(TransitionEffect),
 }

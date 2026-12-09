@@ -84,9 +84,15 @@ fn resolve_shader_path(path: &Path) -> PathBuf {
 /// `DATE` and `FRAMEINDEX` deliberately do not count: neither is scaled by the
 /// clock, so pacing controls would do nothing for a shader driven by them.
 fn uses_clock(glsl_src: &str) -> bool {
-    ["TIMEDELTA", "PHASE_TIME", "PHASE_INPUTS", "time_base", "animator"]
-        .iter()
-        .any(|k| glsl_src.contains(k))
+    [
+        "TIMEDELTA",
+        "PHASE_TIME",
+        "PHASE_INPUTS",
+        "time_base",
+        "animator",
+    ]
+    .iter()
+    .any(|k| glsl_src.contains(k))
         || mentions_word(glsl_src, "TIME")
 }
 
@@ -553,7 +559,13 @@ impl IsfEffect {
                 Some(serde_json::Value::Bool(b)) => f32::from(u8::from(*b)),
                 _ => default,
             };
-            let rate = delta * value("speed", 1.0) * if value("reverse", 0.0) != 0.0 { -1.0 } else { 1.0 };
+            let rate = delta
+                * value("speed", 1.0)
+                * if value("reverse", 0.0) != 0.0 {
+                    -1.0
+                } else {
+                    1.0
+                };
             acc[i] = match g.ty.as_str() {
                 "time_base" => acc[i] + rate,
                 // An animator is a time base wrapped into the 0..1 its shapes
@@ -734,7 +746,10 @@ impl<'a> SizeExpr<'a> {
                 {
                     self.i += 1;
                 }
-                std::str::from_utf8(&self.b[start..self.i]).ok()?.parse().ok()
+                std::str::from_utf8(&self.b[start..self.i])
+                    .ok()?
+                    .parse()
+                    .ok()
             }
             _ => {
                 let name = self.ident();
@@ -993,21 +1008,22 @@ impl EffectPlugin for IsfEffect {
     ) {
         // Check for a new path requested via the "Load Shader" button.
         if let Ok(mut guard) = self.pending_path.lock()
-            && let Some(new_path) = guard.take() {
-                self.shader_path = resolve_shader_path(&new_path);
-                // Derive and broadcast the new display name immediately.
-                let name = self
-                    .shader_path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("ISF Shader")
-                    .to_string();
-                self.shader_name = name.clone();
-                if let Ok(mut shared) = self.shader_name_shared.lock() {
-                    *shared = name;
-                }
-                self.last_mtime = None; // force reload below
+            && let Some(new_path) = guard.take()
+        {
+            self.shader_path = resolve_shader_path(&new_path);
+            // Derive and broadcast the new display name immediately.
+            let name = self
+                .shader_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("ISF Shader")
+                .to_string();
+            self.shader_name = name.clone();
+            if let Ok(mut shared) = self.shader_name_shared.lock() {
+                *shared = name;
             }
+            self.last_mtime = None; // force reload below
+        }
 
         let Ok(meta) = std::fs::metadata(&self.shader_path) else {
             return;
@@ -1055,7 +1071,8 @@ impl EffectPlugin for IsfEffect {
         // Optimized SPIR-V for Vulkan only; see `compile::glsl_to_wgsl`. Hot
         // reload comes back through here, so it always matches the device.
         let optimize = device.adapter_info().backend == wgpu::Backend::Vulkan;
-        let transpiled = match compile::generate_wgsl_optimized(&self.isf, &self.glsl_src, optimize) {
+        let transpiled = match compile::generate_wgsl_optimized(&self.isf, &self.glsl_src, optimize)
+        {
             Ok(t) => t,
             Err(e) => {
                 self.transpile_error = Some(format!("Transpile error: {}", e));
@@ -1087,10 +1104,7 @@ impl EffectPlugin for IsfEffect {
             Some(Ok(wgsl)) => wgsl.clone(),
             other => {
                 if let Some(Err(e)) = other {
-                    log::info!(
-                        "ISF: ignoring companion .vs for {}: {e}",
-                        self.shader_name
-                    );
+                    log::info!("ISF: ignoring companion .vs for {}: {e}", self.shader_name);
                 }
                 generate_vertex_wgsl(
                     &fragment_inputs(&transpiled.wgsl, &manifest.frag_entry),
@@ -1655,7 +1669,9 @@ mod size_expr_tests {
     use super::eval_size_expr;
 
     fn ev(expr: &str) -> Option<f32> {
-        eval_size_expr(expr, [1920, 1080], &|name| (name == "buffQuality").then_some(0.5))
+        eval_size_expr(expr, [1920, 1080], &|name| {
+            (name == "buffQuality").then_some(0.5)
+        })
     }
 
     #[test]
@@ -1728,14 +1744,19 @@ mod clock_tests {
     /// TIME inside a longer identifier is somebody's variable, not the builtin.
     #[test]
     fn a_word_containing_time_is_not_the_builtin() {
-        assert!(!super::uses_clock("float RUNTIME_MAX = 1.0; float lifetime = 2.0;"));
+        assert!(!super::uses_clock(
+            "float RUNTIME_MAX = 1.0; float lifetime = 2.0;"
+        ));
     }
 
     /// An out-of-range division must not panic — the value arrives as an f32
     /// parameter and anything can write to it.
     #[test]
     fn an_out_of_range_division_clamps() {
-        assert_eq!(clock_rate(1.0, true, 99, 120.0), clock_rate(1.0, true, 7, 120.0));
+        assert_eq!(
+            clock_rate(1.0, true, 99, 120.0),
+            clock_rate(1.0, true, 7, 120.0)
+        );
     }
 }
 

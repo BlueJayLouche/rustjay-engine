@@ -7,8 +7,8 @@
 
 use crate::stage::ProjectionStage;
 use rustjay_core::RenderCtx;
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 /// Readback state shared with the `map_async` callback.
 const MAP_PENDING: u8 = 0;
@@ -180,7 +180,8 @@ impl HeadlessOutput {
 
             current_input_view = out_view;
             if !is_last_active {
-                current_input_texture = Some(&self.ping_textures[active_idx % self.ping_textures.len()]);
+                current_input_texture =
+                    Some(&self.ping_textures[active_idx % self.ping_textures.len()]);
             }
             active_idx += 1;
         }
@@ -333,7 +334,9 @@ impl HeadlessOutput {
             MAP_READY => {
                 let bytes_per_row = ((self.width * 4).div_ceil(256)) * 256;
                 let slice = self.readback_buffer.slice(..);
-                let data = slice.get_mapped_range().expect("buffer mapped by map_async");
+                let data = slice
+                    .get_mapped_range()
+                    .expect("buffer mapped by map_async");
                 self.latest_pixels.clear();
                 self.latest_pixels
                     .reserve((self.width * self.height * 4) as usize);

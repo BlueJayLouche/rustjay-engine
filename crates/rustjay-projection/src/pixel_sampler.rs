@@ -38,11 +38,8 @@ impl PixelSampler {
         if self.layout == layout {
             return;
         }
-        self.headless.resize(
-            device,
-            layout.size[0].max(1),
-            layout.size[1].max(1),
-        );
+        self.headless
+            .resize(device, layout.size[0].max(1), layout.size[1].max(1));
         self.sample_stage.set_layout(device, layout.clone());
         self.layout = layout;
     }

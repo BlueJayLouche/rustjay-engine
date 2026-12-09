@@ -21,7 +21,11 @@ use egui::{Color32, Context, CornerRadius, FontFamily, FontId, Stroke, Style, Te
 /// without this they draw as boxes. Apps adding their own fonts start from this.
 pub fn font_definitions() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
-    fonts.families.entry(FontFamily::Proportional).or_default().push("Hack".to_owned());
+    fonts
+        .families
+        .entry(FontFamily::Proportional)
+        .or_default()
+        .push("Hack".to_owned());
     fonts
 }
 
@@ -207,11 +211,11 @@ impl Palette {
 
     /// KOVVBOJ. Same dark ground, saturated accents.
     pub const KOVVBOJ: Self = Self {
-        accent: Color32::from_rgb(0xFA, 0x32, 0xC1),     // magenta
+        accent: Color32::from_rgb(0xFA, 0x32, 0xC1), // magenta
         accent_dim: Color32::from_rgb(0xA5, 0x5E, 0x58), // muted rose
-        signal: Color32::from_rgb(0x32, 0xFA, 0x8B),     // green
-        alert: Color32::from_rgb(0xF7, 0x40, 0x31),      // red
-        cool: Color32::from_rgb(0x32, 0xF8, 0xFA),       // cyan
+        signal: Color32::from_rgb(0x32, 0xFA, 0x8B), // green
+        alert: Color32::from_rgb(0xF7, 0x40, 0x31),  // red
+        cool: Color32::from_rgb(0x32, 0xF8, 0xFA),   // cyan
         fft_bands: [
             Color32::from_rgb(0xF7, 0x40, 0x31),
             Color32::from_rgb(0xF8, 0x39, 0x79),
@@ -264,36 +268,88 @@ pub mod colors {
     use egui::Color32;
 
     // ── Primary palette ──────────────────────────────────────────────────────
-    pub fn bg() -> Color32 { palette().bg }
-    pub fn surface() -> Color32 { palette().surface }
-    pub fn surface_2() -> Color32 { palette().surface_2 }
-    pub fn hair() -> Color32 { palette().hair }
-    pub fn hair_2() -> Color32 { palette().hair_2 }
-    pub fn hair_3() -> Color32 { palette().hair_3 }
+    pub fn bg() -> Color32 {
+        palette().bg
+    }
+    pub fn surface() -> Color32 {
+        palette().surface
+    }
+    pub fn surface_2() -> Color32 {
+        palette().surface_2
+    }
+    pub fn hair() -> Color32 {
+        palette().hair
+    }
+    pub fn hair_2() -> Color32 {
+        palette().hair_2
+    }
+    pub fn hair_3() -> Color32 {
+        palette().hair_3
+    }
 
-    pub fn ink() -> Color32 { palette().ink }
-    pub fn ink_2() -> Color32 { palette().ink_2 }
-    pub fn ink_3() -> Color32 { palette().ink_3 }
-    pub fn ink_4() -> Color32 { palette().ink_4 }
+    pub fn ink() -> Color32 {
+        palette().ink
+    }
+    pub fn ink_2() -> Color32 {
+        palette().ink_2
+    }
+    pub fn ink_3() -> Color32 {
+        palette().ink_3
+    }
+    pub fn ink_4() -> Color32 {
+        palette().ink_4
+    }
 
-    pub fn amber() -> Color32 { palette().accent }
-    pub fn amber_dim() -> Color32 { palette().accent_dim }
-    pub fn signal() -> Color32 { palette().signal }
-    pub fn alert() -> Color32 { palette().alert }
-    pub fn cool() -> Color32 { palette().cool }
+    pub fn amber() -> Color32 {
+        palette().accent
+    }
+    pub fn amber_dim() -> Color32 {
+        palette().accent_dim
+    }
+    pub fn signal() -> Color32 {
+        palette().signal
+    }
+    pub fn alert() -> Color32 {
+        palette().alert
+    }
+    pub fn cool() -> Color32 {
+        palette().cool
+    }
 
     // ── Role aliases kept from the pre-palette theme ─────────────────────────
-    pub fn accent_cyan() -> Color32 { palette().accent }
-    pub fn accent_amber() -> Color32 { palette().accent }
-    pub fn accent_green() -> Color32 { palette().signal }
-    pub fn accent_red() -> Color32 { palette().alert }
-    pub fn text_primary() -> Color32 { palette().ink }
-    pub fn text_secondary() -> Color32 { palette().ink_3 }
-    pub fn bg_widget() -> Color32 { palette().surface_2 }
-    pub fn bg_hover() -> Color32 { palette().bg_hover }
-    pub fn bg_active() -> Color32 { palette().bg_active }
-    pub fn border() -> Color32 { palette().hair_2 }
+    pub fn accent_cyan() -> Color32 {
+        palette().accent
+    }
+    pub fn accent_amber() -> Color32 {
+        palette().accent
+    }
+    pub fn accent_green() -> Color32 {
+        palette().signal
+    }
+    pub fn accent_red() -> Color32 {
+        palette().alert
+    }
+    pub fn text_primary() -> Color32 {
+        palette().ink
+    }
+    pub fn text_secondary() -> Color32 {
+        palette().ink_3
+    }
+    pub fn bg_widget() -> Color32 {
+        palette().surface_2
+    }
+    pub fn bg_hover() -> Color32 {
+        palette().bg_hover
+    }
+    pub fn bg_active() -> Color32 {
+        palette().bg_active
+    }
+    pub fn border() -> Color32 {
+        palette().hair_2
+    }
 
     /// FFT band colours, low to high.
-    pub fn fft_bands() -> [Color32; 8] { palette().fft_bands }
+    pub fn fft_bands() -> [Color32; 8] {
+        palette().fft_bands
+    }
 }

@@ -30,7 +30,9 @@ pub struct Geometry {
 
 impl Default for Geometry {
     fn default() -> Self {
-        Self { corners: FULL_FIELD }
+        Self {
+            corners: FULL_FIELD,
+        }
     }
 }
 
@@ -97,7 +99,9 @@ pub struct Homography {
 }
 
 impl Homography {
-    pub const IDENTITY: Self = Self { m: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] };
+    pub const IDENTITY: Self = Self {
+        m: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+    };
 
     /// Solve for the map taking (0,0), (1,0), (1,1), (0,1) to `q`.
     ///
@@ -187,7 +191,9 @@ impl Homography {
     /// Routed through the unit square in both directions, because that is the
     /// only case with a closed form.
     pub fn quad_to_quad(src: &[[f32; 2]; 4], dst: &[[f32; 2]; 4]) -> Self {
-        Self::unit_square_to(src).inverse().then(&Self::unit_square_to(dst))
+        Self::unit_square_to(src)
+            .inverse()
+            .then(&Self::unit_square_to(dst))
     }
 
     pub fn map(&self, u: f32, v: f32) -> (f32, f32) {
@@ -219,8 +225,22 @@ mod tests {
 
         let mut frame = LaserFrame {
             points: vec![
-                LaserPoint { x: -0.5, y: 0.25, r: 1.0, g: 1.0, b: 1.0, shape: 0 },
-                LaserPoint { x: 0.75, y: -1.0, r: 1.0, g: 1.0, b: 1.0, shape: 0 },
+                LaserPoint {
+                    x: -0.5,
+                    y: 0.25,
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    shape: 0,
+                },
+                LaserPoint {
+                    x: 0.75,
+                    y: -1.0,
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    shape: 0,
+                },
             ],
         };
         let before = frame.clone();
@@ -235,8 +255,9 @@ mod tests {
         let quad = [[-0.5, -0.9], [0.6, -0.7], [1.0, 0.8], [-1.0, 0.6]];
         let g = Geometry::with_corners(quad);
 
-        for (i, (fx, fy)) in
-            [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].into_iter().enumerate()
+        for (i, (fx, fy)) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+            .into_iter()
+            .enumerate()
         {
             let (x, y) = g.map(fx, fy);
             assert!(
@@ -267,7 +288,10 @@ mod tests {
 
         // And the midpoint is *not* the average of the ends, which is exactly
         // where a bilinear map would have put it.
-        assert!(!close(bx, (ax + cx) * 0.5), "map looks bilinear, not projective");
+        assert!(
+            !close(bx, (ax + cx) * 0.5),
+            "map looks bilinear, not projective"
+        );
     }
 
     /// The reverse map undoes the forward one, which is what lets calibration
@@ -280,7 +304,10 @@ mod tests {
         for (u, v) in [(0.0, 0.0), (1.0, 0.0), (0.25, 0.75), (0.5, 0.5)] {
             let (x, y) = h.map(u, v);
             let (bu, bv) = inv.map(x, y);
-            assert!(close(bu, u) && close(bv, v), "({u},{v}) -> ({x},{y}) -> ({bu},{bv})");
+            assert!(
+                close(bu, u) && close(bv, v),
+                "({u},{v}) -> ({x},{y}) -> ({bu},{bv})"
+            );
         }
     }
 

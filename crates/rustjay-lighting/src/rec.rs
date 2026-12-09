@@ -88,7 +88,10 @@ pub fn read_rec(path: impl AsRef<Path>) -> io::Result<Vec<RecEvent>> {
     let mut header = [0u8; 8];
     dec.read_exact(&mut header)?;
     if &header[0..6] != MAGIC {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "not a .dmxrec file"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not a .dmxrec file",
+        ));
     }
     let version = u16::from_le_bytes([header[6], header[7]]);
     if version != VERSION {
@@ -126,9 +129,24 @@ mod tests {
     fn roundtrip() {
         let path = temp_path("roundtrip.dmxrec");
         let events = vec![
-            RecEvent { t_ms: 0, universe: 1, channel: 0, value: 255 },
-            RecEvent { t_ms: 16, universe: 1, channel: 1, value: 128 },
-            RecEvent { t_ms: 5000, universe: 400, channel: 511, value: 1 },
+            RecEvent {
+                t_ms: 0,
+                universe: 1,
+                channel: 0,
+                value: 255,
+            },
+            RecEvent {
+                t_ms: 16,
+                universe: 1,
+                channel: 1,
+                value: 128,
+            },
+            RecEvent {
+                t_ms: 5000,
+                universe: 400,
+                channel: 511,
+                value: 1,
+            },
         ];
 
         let mut w = RecWriter::create(&path).unwrap();
@@ -170,7 +188,12 @@ mod tests {
 
     #[test]
     fn event_encoding_is_9_bytes_le() {
-        let e = RecEvent { t_ms: 0x01020304, universe: 0x0506, channel: 0x0708, value: 0x09 };
+        let e = RecEvent {
+            t_ms: 0x01020304,
+            universe: 0x0506,
+            channel: 0x0708,
+            value: 0x09,
+        };
         let b = e.to_bytes();
         assert_eq!(b, [0x04, 0x03, 0x02, 0x01, 0x06, 0x05, 0x08, 0x07, 0x09]);
         assert_eq!(RecEvent::from_bytes(&b), e);

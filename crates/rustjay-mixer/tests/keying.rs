@@ -102,8 +102,13 @@ impl EffectInstance for SolidSource {
         target: RenderTarget<'_>,
         _engine: &EngineState,
     ) {
-        self.blit
-            .blit(ctx.device, ctx.encoder, &self.tex.view, target.view, ctx.vertex_buffer);
+        self.blit.blit(
+            ctx.device,
+            ctx.encoder,
+            &self.tex.view,
+            target.view,
+            ctx.vertex_buffer,
+        );
     }
 }
 

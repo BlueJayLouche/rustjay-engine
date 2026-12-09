@@ -16,7 +16,7 @@ use wgpu::util::DeviceExt;
 mod delta;
 mod webcam;
 
-use delta::{create_pipeline, DeltaUniforms};
+use delta::{DeltaUniforms, create_pipeline};
 
 // ---------------------------------------------------------------------------
 // Parameter state (shared between JS setters and render loop)
@@ -138,8 +138,8 @@ pub async fn start() -> Result<(), JsValue> {
         .unwrap_or(surface_caps.formats[0]);
 
     let config = wgpu::SurfaceConfiguration {
-            // wgpu 30: Auto reproduces the pre-30 behaviour.
-            color_space: wgpu::SurfaceColorSpace::Auto,
+        // wgpu 30: Auto reproduces the pre-30 behaviour.
+        color_space: wgpu::SurfaceColorSpace::Auto,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         format: surface_format,
         width,

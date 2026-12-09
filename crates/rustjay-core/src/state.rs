@@ -3,7 +3,6 @@
 //! [`EngineState`] is the central mutable state that the engine manages and
 //! that app plugins read from (via [`EffectPlugin::build_uniforms`](crate::EffectPlugin::build_uniforms)).
 
-
 use crate::modulation::ModulationEngine;
 use crate::params::{ParamCategory, ParameterDescriptor};
 use crate::routing::AudioRoutingState;
@@ -248,11 +247,16 @@ pub enum OscCommand {
 pub enum PresetCommand {
     #[default]
     None,
-    Save { name: String },
+    Save {
+        name: String,
+    },
     Load(usize),
     Delete(usize),
     ApplySlot(usize),
-    AssignSlot { preset_index: usize, slot: usize },
+    AssignSlot {
+        preset_index: usize,
+        slot: usize,
+    },
     Refresh,
 }
 
@@ -955,7 +959,6 @@ pub struct EngineState {
     /// Used by the Modulation tab (M5.2) to populate the target picker.
     pub registered_param_ids: Vec<String>,
 
-
     /// NDI output state (NDI feature only).
     #[cfg(feature = "ndi")]
     pub ndi_output: NdiOutputState,
@@ -1496,7 +1499,8 @@ impl EngineState {
             "hue_shift" => Some(self.hsb_param_bases.hue_shift),
             "saturation" => Some(self.hsb_param_bases.saturation),
             "brightness" => Some(self.hsb_param_bases.brightness),
-            _ => self.param_index(id)
+            _ => self
+                .param_index(id)
                 .and_then(|i| self.custom_param_bases.get(i).copied()),
         }
     }
@@ -1638,7 +1642,10 @@ mod tests {
                 m.get_modulation("spin"),
             )
         };
-        assert!(route_contrib > 0.0 && lfo_contrib > 0.0, "both sources are live");
+        assert!(
+            route_contrib > 0.0 && lfo_contrib > 0.0,
+            "both sources are live"
+        );
         assert!((total_offset - (route_contrib + lfo_contrib)).abs() < 1e-6);
 
         // Mimic update_lfo: publish the offsets the engine computed.
@@ -1646,7 +1653,10 @@ mod tests {
 
         let expected = 0.5 + route_contrib + lfo_contrib; // range = 1.0
         let got = state.get_param("spin").unwrap();
-        assert!((got - expected).abs() < 1e-5, "got {got}, expected {expected}");
+        assert!(
+            (got - expected).abs() < 1e-5,
+            "got {got}, expected {expected}"
+        );
         assert!(
             (got - (expected + route_contrib)).abs() > 1e-3,
             "the route's contribution must not be applied twice"
@@ -1707,7 +1717,8 @@ mod tests {
                     component: None,
                 }],
             );
-            m.assignments.insert("master_fx9_angle".to_string(), Vec::new());
+            m.assignments
+                .insert("master_fx9_angle".to_string(), Vec::new());
         }
 
         rekey_prefix(&mut state, "ch_A_deck_7_fx3_", "ch_B_deck_2_fx5_");
@@ -1740,8 +1751,7 @@ mod tests {
         // The category segment may itself contain the prefix text — only the
         // segment after the first '/' is the param id.
         let mut state = EngineState::new();
-        state.midi_mappings =
-            vec![midi_snapshot("ch_A_deck_7_fx3_color/ch_A_deck_7_fx3_angle")];
+        state.midi_mappings = vec![midi_snapshot("ch_A_deck_7_fx3_color/ch_A_deck_7_fx3_angle")];
 
         rekey_prefix(&mut state, "ch_A_deck_7_fx3_", "ch_B_");
 

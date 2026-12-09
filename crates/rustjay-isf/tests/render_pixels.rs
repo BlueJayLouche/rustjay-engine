@@ -225,7 +225,11 @@ fn render_loaded(
         gpu.device.poll(wgpu::PollType::Poll).ok();
         std::thread::yield_now();
     }
-    let data = readback.slice(..).get_mapped_range().expect("buffer mapped by map_async").to_vec();
+    let data = readback
+        .slice(..)
+        .get_mapped_range()
+        .expect("buffer mapped by map_async")
+        .to_vec();
     Frame {
         bytes_per_row,
         format,
@@ -324,13 +328,19 @@ fn a_normcoords_unflipped_without_img_macros() {
     let (r_tr, g_tr, _, _) = f.rgba(63, 0);
     let (r_bl, g_bl, _, _) = f.rgba(0, 63);
     let (r_br, g_br, _, _) = f.rgba(63, 63);
-    eprintln!("corners TL=({r_tl},{g_tl}) TR=({r_tr},{g_tr}) BL=({r_bl},{g_bl}) BR=({r_br},{g_br}) a={a_tl}");
+    eprintln!(
+        "corners TL=({r_tl},{g_tl}) TR=({r_tr},{g_tr}) BL=({r_bl},{g_bl}) BR=({r_br},{g_br}) a={a_tl}"
+    );
     assert_channel(r_tl, 0, "top-left R");
     assert_channel(g_tl, 0, "top-left G (unflipped: y=0 at texture top)");
     assert_channel(r_tr, 255, "top-right R");
     assert_channel(g_tr, 0, "top-right G");
     assert_channel(r_bl, 0, "bottom-left R");
-    assert_channel(g_bl, 255, "bottom-left G (unflipped: y=1 at texture bottom)");
+    assert_channel(
+        g_bl,
+        255,
+        "bottom-left G (unflipped: y=1 at texture bottom)",
+    );
     assert_channel(r_br, 255, "bottom-right R");
     assert_channel(g_br, 255, "bottom-right G");
     assert_channel(a_tl, 255, "alpha");
@@ -476,13 +486,25 @@ fn f_test_color_reference() {
         generation: 0,
         texture: None,
     };
-    let f2 = render_shader(&gpu, "Test-Color.fs", &engine2, &mut state, Some(input), 2, 2);
+    let f2 = render_shader(
+        &gpu,
+        "Test-Color.fs",
+        &engine2,
+        &mut state,
+        Some(input),
+        2,
+        2,
+    );
     // TL texel is red: avg 1/3 <= 0.5 → highColor (white).
     // BR texel is white: avg 1.0 > 0.5 → lowColor (blue).
     let red_px = f2.rgba(0, 0);
     let white_px = f2.rgba(1, 1);
     eprintln!("Test-Color red-texel pixel: {red_px:?}, white-texel pixel: {white_px:?}");
-    assert_eq!(red_px, (255, 255, 255, 255), "red texel → highColor (white)");
+    assert_eq!(
+        red_px,
+        (255, 255, 255, 255),
+        "red texel → highColor (white)"
+    );
     assert_eq!(white_px, (0, 0, 255, 255), "white texel → lowColor (blue)");
 }
 
@@ -525,9 +547,27 @@ fn i_time_base_generator_advances() {
     engine.param_descriptors = Arc::new(descs);
     engine.set_param_base("mat_speed", 1.0);
 
-    let first = render_loaded(&gpu, &mut effect, "material.fs", &engine, &mut state, None, None, (8, 8));
+    let first = render_loaded(
+        &gpu,
+        &mut effect,
+        "material.fs",
+        &engine,
+        &mut state,
+        None,
+        None,
+        (8, 8),
+    );
     std::thread::sleep(std::time::Duration::from_millis(120));
-    let second = render_loaded(&gpu, &mut effect, "material.fs", &engine, &mut state, None, None, (8, 8));
+    let second = render_loaded(
+        &gpu,
+        &mut effect,
+        "material.fs",
+        &engine,
+        &mut state,
+        None,
+        None,
+        (8, 8),
+    );
 
     let (_, _, b_first, _) = first.rgba(4, 4);
     let (_, _, b_second, _) = second.rgba(4, 4);
@@ -563,7 +603,9 @@ fn i_persistent_pass_delays_one_frame() {
         view_formats: &[],
     });
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-    let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor::default());
+    let sampler = gpu
+        .device
+        .create_sampler(&wgpu::SamplerDescriptor::default());
 
     let mut frame = |rgba: [u8; 4]| {
         gpu.queue.write_texture(
@@ -608,7 +650,11 @@ fn i_persistent_pass_delays_one_frame() {
     let f2 = frame([0, 255, 0, 255]);
     let f3 = frame([0, 0, 255, 255]);
     eprintln!("delay line: f1={f1:?} f2={f2:?} f3={f3:?}");
-    assert_eq!(f1, (0, 0, 0, 0), "frame 1 has no history yet — buf1 is a cleared texture");
+    assert_eq!(
+        f1,
+        (0, 0, 0, 0),
+        "frame 1 has no history yet — buf1 is a cleared texture"
+    );
     assert_eq!(f2, (255, 0, 0, 255), "frame 2 must show frame 1's red");
     assert_eq!(f3, (0, 255, 0, 255), "frame 3 must show frame 2's green");
 }
@@ -623,7 +669,11 @@ fn j_delta_extracts_motion() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("shaders/Delta.fs");
     let mut effect = IsfEffect::from_path(&path).expect("Delta.fs");
     EffectPlugin::init(&mut effect, &gpu.device, &gpu.queue);
-    assert!(effect.transpile_error.is_none(), "{:?}", effect.transpile_error);
+    assert!(
+        effect.transpile_error.is_none(),
+        "{:?}",
+        effect.transpile_error
+    );
     let mut state = effect.default_state();
 
     let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -641,7 +691,9 @@ fn j_delta_extracts_motion() {
         view_formats: &[],
     });
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-    let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor::default());
+    let sampler = gpu
+        .device
+        .create_sampler(&wgpu::SamplerDescriptor::default());
 
     let mut frame = |rgba: [u8; 4]| {
         gpu.queue.write_texture(
@@ -744,7 +796,9 @@ fn k_last_pass_target_reaches_the_screen() {
         },
     );
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-    let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor::default());
+    let sampler = gpu
+        .device
+        .create_sampler(&wgpu::SamplerDescriptor::default());
 
     let mut frame = || {
         let input = rustjay_core::EffectInput {
@@ -831,7 +885,11 @@ fn n_companion_vertex_shader_keeps_orientation() {
     assert_eq!(f.rgba(0, 0), (255, 0, 0, 255), "top-left must be red");
     assert_eq!(f.rgba(1, 0), (0, 255, 0, 255), "top-right must be green");
     assert_eq!(f.rgba(0, 1), (0, 0, 255, 255), "bottom-left must be blue");
-    assert_eq!(f.rgba(1, 1), (255, 255, 255, 255), "bottom-right must be white");
+    assert_eq!(
+        f.rgba(1, 1),
+        (255, 255, 255, 255),
+        "bottom-right must be white"
+    );
 }
 
 /// A 2×2 texture of one flat colour.

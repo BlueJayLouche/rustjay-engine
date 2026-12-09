@@ -13,7 +13,7 @@ use rustjay_core::EngineState;
 use rustjay_gui::{AnyEguiTab, EguiControlGui, EguiRenderer};
 use rustjay_gui::{AnyGuiTab, ControlGui, ImGuiRenderer};
 use rustjay_io::InputManager;
-use rustjay_presets::{presets_dir_for, PresetBank};
+use rustjay_presets::{PresetBank, presets_dir_for};
 use rustjay_render::WgpuEngine;
 
 use anyhow::Result;
@@ -372,23 +372,24 @@ impl<P: EffectPlugin> App<P> {
                 )
             };
             if !saved_mappings.is_empty()
-                && let Ok(mut ms) = manager.state().lock() {
-                    ms.mappings = saved_mappings
-                        .iter()
-                        .map(|s| {
-                            MidiMapping::new(
-                                s.kind,
-                                s.selector,
-                                s.channel,
-                                &s.name,
-                                &s.param_path,
-                                s.min_value,
-                                s.max_value,
-                            )
-                        })
-                        .collect();
-                    log::info!("Restored {} saved MIDI mappings", ms.mappings.len());
-                }
+                && let Ok(mut ms) = manager.state().lock()
+            {
+                ms.mappings = saved_mappings
+                    .iter()
+                    .map(|s| {
+                        MidiMapping::new(
+                            s.kind,
+                            s.selector,
+                            s.channel,
+                            &s.name,
+                            &s.param_path,
+                            s.min_value,
+                            s.max_value,
+                        )
+                    })
+                    .collect();
+                log::info!("Restored {} saved MIDI mappings", ms.mappings.len());
+            }
             let connected = match saved_device {
                 Some(ref dev) => match manager.connect(dev) {
                     Ok(()) => true,
@@ -469,9 +470,10 @@ impl<P: EffectPlugin> App<P> {
                     };
                     for (i, maybe_name) in saved.iter().enumerate() {
                         if let Some(name) = maybe_name
-                            && let Some(idx) = bank.presets.iter().position(|p| &p.name == name) {
-                                let _ = bank.assign_to_slot(idx, i + 1);
-                            }
+                            && let Some(idx) = bank.presets.iter().position(|p| &p.name == name)
+                        {
+                            let _ = bank.assign_to_slot(idx, i + 1);
+                        }
                     }
                     let names: Vec<String> = bank.presets.iter().map(|p| p.name.clone()).collect();
                     let slot_names: [Option<String>; 8] =
@@ -670,11 +672,14 @@ impl<P: EffectPlugin> App<P> {
     }
 
     fn persist_settings(&self) {
-        match self.config_manager.save() { Err(e) => {
-            log::error!("Failed to save settings: {}", e);
-        } _ => {
-            log::info!("Settings saved");
-        }}
+        match self.config_manager.save() {
+            Err(e) => {
+                log::error!("Failed to save settings: {}", e);
+            }
+            _ => {
+                log::info!("Settings saved");
+            }
+        }
     }
 }
 

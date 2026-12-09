@@ -4,7 +4,7 @@ use std::sync::mpsc;
 #[cfg(feature = "ndi")]
 pub mod ndi;
 #[cfg(feature = "ndi")]
-pub use ndi::{list_ndi_sources, low_bandwidth, set_low_bandwidth, NdiPixelLayout, NdiReceiver};
+pub use ndi::{NdiPixelLayout, NdiReceiver, list_ndi_sources, low_bandwidth, set_low_bandwidth};
 
 #[cfg(not(feature = "ndi"))]
 #[allow(dead_code)]
@@ -43,7 +43,7 @@ pub fn set_low_bandwidth(_on: bool) {}
 #[cfg(feature = "webcam")]
 pub mod webcam;
 #[cfg(feature = "webcam")]
-pub use webcam::{list_cameras, WebcamCapture, WebcamFrame};
+pub use webcam::{WebcamCapture, WebcamFrame, list_cameras};
 
 #[cfg(feature = "ffmpeg")]
 pub mod ffmpeg;
@@ -51,7 +51,7 @@ pub mod ffmpeg;
 pub mod videotoolbox;
 #[cfg(feature = "ffmpeg")]
 #[allow(unused_imports)]
-pub use ffmpeg::{detect_hap_codec, FfmpegDecoder, LoopMode, VideoFrame};
+pub use ffmpeg::{FfmpegDecoder, LoopMode, VideoFrame, detect_hap_codec};
 
 #[cfg(not(feature = "ffmpeg"))]
 #[allow(dead_code)]
@@ -543,28 +543,29 @@ impl InputManager {
         let device = self.syphon_device.clone();
         let queue = self.syphon_queue.clone();
 
-        match (device, queue) { (Some(device), Some(queue)) => {
-            self.stop();
+        match (device, queue) {
+            (Some(device), Some(queue)) => {
+                self.stop();
 
-            let mut receiver = SyphonInputReceiver::new();
-            receiver.initialize(&device, &queue);
-            receiver.connect_by_uuid(&server_uuid, &server_name)?;
+                let mut receiver = SyphonInputReceiver::new();
+                receiver.initialize(&device, &queue);
+                receiver.connect_by_uuid(&server_uuid, &server_name)?;
 
-            self.input_type = InputType::Syphon;
-            self.active = true;
-            self.syphon_receiver = Some(receiver);
+                self.input_type = InputType::Syphon;
+                self.active = true;
+                self.syphon_receiver = Some(receiver);
 
-            log::info!(
-                "Started Syphon input: {} (uuid={})",
-                server_name,
-                server_uuid
-            );
-            Ok(())
-        } _ => {
-            Err(anyhow::anyhow!(
+                log::info!(
+                    "Started Syphon input: {} (uuid={})",
+                    server_name,
+                    server_uuid
+                );
+                Ok(())
+            }
+            _ => Err(anyhow::anyhow!(
                 "InputManager not initialized with wgpu device/queue"
-            ))
-        }}
+            )),
+        }
     }
 
     /// Start Syphon (stub on non-macOS)
@@ -727,11 +728,11 @@ impl InputManager {
             self.syphon_receiver.as_mut(),
             self.syphon_device.as_ref(),
             self.syphon_queue.as_ref(),
-        )
-            && syphon.try_receive_texture(device, queue) {
-                self.resolution = syphon.resolution();
-                self.has_new_frame = true;
-            }
+        ) && syphon.try_receive_texture(device, queue)
+        {
+            self.resolution = syphon.resolution();
+            self.has_new_frame = true;
+        }
 
         // Handle Spout frames (CPU path on Windows)
         // Note: pixel data stays in SpoutInputReceiver's buffer and is

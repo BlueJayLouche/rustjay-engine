@@ -23,7 +23,7 @@ pub mod sampler;
 pub mod session;
 
 pub use calibrate::SequentialCalibrator;
-pub use detect::{brightest_blob, detect_blobs, Blob};
-pub use format::{Led, LedMap, Source, Space, LEDMAP_VERSION};
-pub use sampler::{PointMap, IDENTITY_QUAD};
+pub use detect::{Blob, brightest_blob, detect_blobs};
+pub use format::{LEDMAP_VERSION, Led, LedMap, Source, Space};
+pub use sampler::{IDENTITY_QUAD, PointMap};
 pub use session::{CalibrationSession, Tick};

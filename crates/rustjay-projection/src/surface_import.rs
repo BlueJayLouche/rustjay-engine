@@ -537,9 +537,10 @@ fn flatten_svg_path(path: &tiny_skia_path::Path) -> Vec<[f32; 2]> {
             }
             tiny_skia_path::PathSegment::Close => {
                 if let Some(&first) = points.first()
-                    && ((last[0] - first[0]).abs() > 1e-4 || (last[1] - first[1]).abs() > 1e-4) {
-                        points.push(first);
-                    }
+                    && ((last[0] - first[0]).abs() > 1e-4 || (last[1] - first[1]).abs() > 1e-4)
+                {
+                    points.push(first);
+                }
             }
         }
     }

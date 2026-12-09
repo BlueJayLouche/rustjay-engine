@@ -107,9 +107,7 @@ pub fn render_settings(glsl_src: &str) -> RenderSettings {
     };
     let get = |key: &str| settings.get(key);
     RenderSettings {
-        point_count: get("POINT_COUNT")
-            .and_then(Value::as_u64)
-            .map(|n| n as u32),
+        point_count: get("POINT_COUNT").and_then(Value::as_u64).map(|n| n as u32),
         preserve_order: get("PRESERVE_ORDER").and_then(Value::as_bool),
         angle_optimization: get("ANGLE_OPTIMIZATION").and_then(Value::as_bool),
         skip_black: get("SKIP_BLACK").and_then(Value::as_bool),
@@ -437,7 +435,10 @@ mod tests {
         assert_eq!(s.point_count, Some(500));
         assert_eq!(s.skip_black, Some(true));
         assert_eq!(s.max_speed, None);
-        assert_eq!(render_settings(&header(r#"{ "INPUTS": [] }"#)), RenderSettings::default());
+        assert_eq!(
+            render_settings(&header(r#"{ "INPUTS": [] }"#)),
+            RenderSettings::default()
+        );
     }
 
     #[test]
@@ -478,8 +479,14 @@ mod tests {
         .unwrap();
 
         assert_eq!(isf.imported.len(), 2);
-        assert_eq!(isf.imported["iChannel0"].path, std::path::Path::new("tex01.jpg"));
-        assert_eq!(isf.imported["iChannel1"].path, std::path::Path::new("tex02.png"));
+        assert_eq!(
+            isf.imported["iChannel0"].path,
+            std::path::Path::new("tex01.jpg")
+        );
+        assert_eq!(
+            isf.imported["iChannel1"].path,
+            std::path::Path::new("tex02.png")
+        );
     }
 
     #[test]
@@ -614,7 +621,10 @@ mod tests {
         let isf::InputType::Float(f) = &isf.inputs[0].ty else {
             panic!("expected a float input, got {:?}", isf.inputs[0].ty);
         };
-        assert_eq!((f.min, f.max, f.default), (Some(-360.0), Some(360.0), Some(0.5)));
+        assert_eq!(
+            (f.min, f.max, f.default),
+            (Some(-360.0), Some(360.0), Some(0.5))
+        );
     }
 
     #[test]

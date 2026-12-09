@@ -109,17 +109,19 @@ impl ImGuiRenderer {
             window_id,
             event: WindowEvent::MouseWheel { delta, phase, .. },
         } = event
-            && window_id == &self.window.id() && *phase == TouchPhase::Moved {
-                let (h, v) = match delta {
-                    MouseScrollDelta::LineDelta(h, v) => (*h, *v),
-                    MouseScrollDelta::PixelDelta(pos) => {
-                        let pos = pos.to_logical::<f32>(self.scale_factor);
-                        (pos.x / 20.0, pos.y / 20.0)
-                    }
-                };
-                self.context.io_mut().add_mouse_wheel_event([h, v]);
-                return;
-            }
+            && window_id == &self.window.id()
+            && *phase == TouchPhase::Moved
+        {
+            let (h, v) = match delta {
+                MouseScrollDelta::LineDelta(h, v) => (*h, *v),
+                MouseScrollDelta::PixelDelta(pos) => {
+                    let pos = pos.to_logical::<f32>(self.scale_factor);
+                    (pos.x / 20.0, pos.y / 20.0)
+                }
+            };
+            self.context.io_mut().add_mouse_wheel_event([h, v]);
+            return;
+        }
         self.platform
             .handle_event(self.context.io_mut(), &self.window, event);
     }

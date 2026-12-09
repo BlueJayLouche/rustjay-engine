@@ -107,8 +107,11 @@ impl HardwareFrame {
 
             // SAFETY: descriptor and surface are both live; `index` is a valid
             // plane. Metal retains the surface for the texture's lifetime.
-            let raw =
-                metal_device.newTextureWithDescriptor_iosurface_plane(&descriptor, surface, index)?;
+            let raw = metal_device.newTextureWithDescriptor_iosurface_plane(
+                &descriptor,
+                surface,
+                index,
+            )?;
 
             let size = wgpu::Extent3d {
                 width: w as u32,

@@ -6,7 +6,7 @@
 //! would not fit. Fixtures are never split across a universe boundary, matching
 //! pixel-tape / LED-fixture patching convention.
 
-use crate::dmx::{DmxFrame, DMX_UNIVERSE_SIZE};
+use crate::dmx::{DMX_UNIVERSE_SIZE, DmxFrame};
 
 /// Write fixtures from `data` (fixture-major, `footprint` channels each) into
 /// `frame`, beginning at `start_universe` / `start_channel` (1-based).

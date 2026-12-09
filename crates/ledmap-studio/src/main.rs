@@ -12,9 +12,9 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
+use nokhwa::Camera;
 use nokhwa::pixel_format::RgbFormat;
 use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
-use nokhwa::Camera;
 use rustjay_ledmap::{CalibrationSession, LedMap, SequentialCalibrator};
 use rustjay_lighting::{Dest, DmxSender, SacnTransport};
 
@@ -145,8 +145,13 @@ impl App {
 
     /// Drive one step; returns true once the run is complete.
     fn pump(&mut self) -> bool {
-        let luma = self.latest.as_ref().map(|f| (rgb_to_luma(&f.rgb), f.w, f.h));
-        let Some(run) = self.run.as_mut() else { return false };
+        let luma = self
+            .latest
+            .as_ref()
+            .map(|f| (rgb_to_luma(&f.rgb), f.w, f.h));
+        let Some(run) = self.run.as_mut() else {
+            return false;
+        };
         let tick = run
             .session
             .tick(luma.as_ref().map(|(l, w, h)| (l.as_slice(), *w, *h)));
@@ -225,7 +230,10 @@ impl App {
         ui.add_space(8.0);
         if !running {
             let can = self.cam.is_some();
-            if ui.add_enabled(can, egui::Button::new("▶ Start calibration")).clicked() {
+            if ui
+                .add_enabled(can, egui::Button::new("▶ Start calibration"))
+                .clicked()
+            {
                 self.start();
             }
             if self.result.is_some() && ui.button("💾 Export again").clicked() {
@@ -247,7 +255,12 @@ impl App {
             let img = egui::ColorImage::from_rgb([f.w, f.h], &f.rgb);
             match &mut self.tex {
                 Some(t) => t.set(img, egui::TextureOptions::LINEAR),
-                None => self.tex = Some(ui.ctx().load_texture("cam", img, egui::TextureOptions::LINEAR)),
+                None => {
+                    self.tex = Some(
+                        ui.ctx()
+                            .load_texture("cam", img, egui::TextureOptions::LINEAR),
+                    )
+                }
             }
         }
         if let Some(tex) = &self.tex {

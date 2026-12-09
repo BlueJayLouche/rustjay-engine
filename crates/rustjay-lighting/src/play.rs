@@ -10,8 +10,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::dmx::{DmxFrame, Universe, DMX_UNIVERSE_SIZE};
-use crate::rec::{rec_duration_ms, RecEvent};
+use crate::dmx::{DMX_UNIVERSE_SIZE, DmxFrame, Universe};
+use crate::rec::{RecEvent, rec_duration_ms};
 
 /// One universe of values plus a bitmask of which channels are owned.
 #[derive(Debug, Clone)]
@@ -22,7 +22,10 @@ pub struct MaskedUniverse {
 
 impl Default for MaskedUniverse {
     fn default() -> Self {
-        Self { values: [0; DMX_UNIVERSE_SIZE], mask: [0; 8] }
+        Self {
+            values: [0; DMX_UNIVERSE_SIZE],
+            mask: [0; 8],
+        }
     }
 }
 
@@ -175,7 +178,13 @@ impl ShowPlayer {
         for e in &events {
             frame.set(e.universe, e.channel, 0);
         }
-        Self { events, duration_ms, cursor: 0, pos_ms: 0, frame }
+        Self {
+            events,
+            duration_ms,
+            cursor: 0,
+            pos_ms: 0,
+            frame,
+        }
     }
 
     pub fn duration_ms(&self) -> u32 {
@@ -210,7 +219,12 @@ mod tests {
     use super::*;
 
     fn ev(t_ms: u32, universe: u16, channel: u16, value: u8) -> RecEvent {
-        RecEvent { t_ms, universe, channel, value }
+        RecEvent {
+            t_ms,
+            universe,
+            channel,
+            value,
+        }
     }
 
     #[test]
@@ -283,7 +297,11 @@ mod tests {
         assert_eq!(half.get(1).unwrap()[0], 150, "50% fade = midpoint");
 
         let zero = composite(&[(100, 1.0, &under), (150, 0.0, &over)]);
-        assert_eq!(zero.get(1).unwrap()[0], 100, "weight 0 releases to under-layer");
+        assert_eq!(
+            zero.get(1).unwrap()[0],
+            100,
+            "weight 0 releases to under-layer"
+        );
 
         // No under-layer: fade rises from 0.
         let solo = composite(&[(150, 0.5, &over)]);

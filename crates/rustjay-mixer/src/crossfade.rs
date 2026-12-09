@@ -53,11 +53,7 @@ impl AutoCrossfade {
         self.elapsed += dt;
         let t = (self.elapsed / self.duration).clamp(0.0, 1.0);
         let value = self.from + (self.to - self.from) * self.easing.apply(t);
-        if t >= 1.0 {
-            None
-        } else {
-            Some(value)
-        }
+        if t >= 1.0 { None } else { Some(value) }
     }
 
     pub fn target(&self) -> f32 {
