@@ -3,7 +3,19 @@
 //! Core abstraction that lets app authors plug their own shader, uniforms,
 //! and GPU resources into the engine.
 
-use crate::{params::ParameterDescriptor, state::GuiTab, EffectInput, EngineState};
+use crate::{EffectInput, EngineState, params::ParameterDescriptor, state::GuiTab};
+
+/// Complete GPU handles available during top-level engine initialization.
+///
+/// Borrowed for the duration of [`EffectPlugin::init_with_context`]; implementations
+/// that need to retain them should clone the underlying `wgpu` handles.
+#[derive(Clone, Copy)]
+pub struct GpuContext<'a> {
+    pub instance: &'a wgpu::Instance,
+    pub adapter: &'a wgpu::Adapter,
+    pub device: &'a wgpu::Device,
+    pub queue: &'a wgpu::Queue,
+}
 
 /// Context for [`EffectPlugin::render`] custom render hooks.
 ///
@@ -224,9 +236,21 @@ pub trait EffectPlugin: Send + Sync + 'static {
     /// `parameters_dirty()` returning true. Reset the dirty flag here.
     fn clear_parameters_dirty(&mut self) {}
 
+    /// Additional GPU features this plugin needs the top-level engine to enable.
+    /// The engine validates them against the selected adapter before device creation.
+    fn required_features(&self) -> wgpu::Features {
+        wgpu::Features::empty()
+    }
+
     /// Lifecycle hook: called once when the wgpu device/queue are ready.
     /// Use this to create extra textures, bind groups, pipelines, etc.
     fn init(&mut self, _device: &wgpu::Device, _queue: &wgpu::Queue) {}
+
+    /// Full-GPU variant of [`init`](Self::init), called for top-level plugins.
+    /// The default preserves existing plugins by delegating to `init`.
+    fn init_with_context(&mut self, context: GpuContext<'_>) {
+        self.init(context.device, context.queue);
+    }
 
     /// Lifecycle hook: called once after the engine is fully initialized
     /// and before the first frame. Use this to set up engine-state callbacks

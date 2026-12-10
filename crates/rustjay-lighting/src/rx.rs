@@ -14,9 +14,9 @@ use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crossbeam::channel::{bounded, Receiver, Sender, TryRecvError};
+use crossbeam::channel::{Receiver, Sender, TryRecvError, bounded};
 
-use crate::dmx::{Universe, DMX_UNIVERSE_SIZE};
+use crate::dmx::{DMX_UNIVERSE_SIZE, Universe};
 use crate::{artnet, e131, socket};
 
 /// Which wire protocol a packet arrived on.
@@ -74,11 +74,25 @@ pub struct DmxReceiver {
 impl DmxReceiver {
     pub fn spawn(config: RxConfig) -> std::io::Result<Self> {
         let bind = |port| socket::rx_socket(SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), port));
-        let sacn = if config.sacn { Some(bind(config.sacn_port)?) } else { None };
-        let art = if config.artnet { Some(bind(config.artnet_port)?) } else { None };
+        let sacn = if config.sacn {
+            Some(bind(config.sacn_port)?)
+        } else {
+            None
+        };
+        let art = if config.artnet {
+            Some(bind(config.artnet_port)?)
+        } else {
+            None
+        };
 
-        let sacn_port = sacn.as_ref().map(|s| s.local_addr().unwrap().port()).unwrap_or(0);
-        let artnet_port = art.as_ref().map(|s| s.local_addr().unwrap().port()).unwrap_or(0);
+        let sacn_port = sacn
+            .as_ref()
+            .map(|s| s.local_addr().unwrap().port())
+            .unwrap_or(0);
+        let artnet_port = art
+            .as_ref()
+            .map(|s| s.local_addr().unwrap().port())
+            .unwrap_or(0);
 
         let sacn_clone = sacn.as_ref().map(|s| s.try_clone()).transpose()?;
         if let Some(s) = &sacn {
@@ -110,7 +124,9 @@ impl DmxReceiver {
                         {
                             dropped += 1;
                             if dropped.is_power_of_two() {
-                                log::warn!("DmxReceiver: consumer stalled, {dropped} packets dropped");
+                                log::warn!(
+                                    "DmxReceiver: consumer stalled, {dropped} packets dropped"
+                                );
                             }
                         }
                     }
@@ -326,8 +342,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
 
-        let path = std::env::temp_dir()
-            .join(format!("rustjay-rx-e2e-{}.dmxrec", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("rustjay-rx-e2e-{}.dmxrec", std::process::id()));
         let mut w = crate::rec::RecWriter::create(&path).unwrap();
         // Recorder-style change detection: baseline is implicit zeros, so a
         // fresh universe only records its nonzero channels (keeps files sparse).
@@ -357,7 +373,10 @@ mod tests {
         assert_eq!(events.len(), 3);
         assert_eq!((events[0].channel, events[0].value), (0, 10));
         assert_eq!((events[1].channel, events[1].value), (1, 7));
-        assert_eq!((events[2].channel, events[2].value, events[2].t_ms), (0, 20, 16));
+        assert_eq!(
+            (events[2].channel, events[2].value, events[2].t_ms),
+            (0, 20, 16)
+        );
         std::fs::remove_file(&path).ok();
     }
 }

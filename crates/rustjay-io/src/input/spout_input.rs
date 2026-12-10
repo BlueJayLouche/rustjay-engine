@@ -20,27 +20,27 @@
 
 #![cfg(target_os = "windows")]
 
-use windows::core::Interface;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Query, ID3D11Texture2D,
     D3D11_ASYNC_GETDATA_DONOTFLUSH, D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_READ,
-    D3D11_CREATE_DEVICE_FLAG, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_QUERY_DESC,
+    D3D11_CREATE_DEVICE_FLAG, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_QUERY_DESC,
     D3D11_QUERY_EVENT, D3D11_RESOURCE_MISC_SHARED, D3D11_RESOURCE_MISC_SHARED_NTHANDLE,
     D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Query, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM,
-    DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC,
+    DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
+    DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    IDXGIKeyedMutex, IDXGIResource1, DXGI_SHARED_RESOURCE_READ, DXGI_SHARED_RESOURCE_WRITE,
+    DXGI_SHARED_RESOURCE_READ, DXGI_SHARED_RESOURCE_WRITE, IDXGIKeyedMutex, IDXGIResource1,
 };
 use windows::Win32::System::Memory::{
-    MapViewOfFile, OpenFileMappingA, UnmapViewOfFile, VirtualQuery, FILE_MAP_READ,
-    MEMORY_BASIC_INFORMATION,
+    FILE_MAP_READ, MEMORY_BASIC_INFORMATION, MapViewOfFile, OpenFileMappingA, UnmapViewOfFile,
+    VirtualQuery,
 };
+use windows::core::Interface;
 
 // ---------------------------------------------------------------------------
 // Spout2 shared-memory layout constants
@@ -392,13 +392,14 @@ impl GpuBridge {
                 view_formats: Vec::new(),
             };
             // SAFETY: `handle` names a live texture made to match `hal_desc`.
-            let hal_texture = match unsafe { hal.texture_from_d3d11_shared_handle(handle, &hal_desc) } {
-                Ok(t) => t,
-                Err(e) => {
-                    unsafe { CloseHandle(handle).ok() };
-                    anyhow::bail!("Vulkan import failed: {e:?}");
-                }
-            };
+            let hal_texture =
+                match unsafe { hal.texture_from_d3d11_shared_handle(handle, &hal_desc) } {
+                    Ok(t) => t,
+                    Err(e) => {
+                        unsafe { CloseHandle(handle).ok() };
+                        anyhow::bail!("Vulkan import failed: {e:?}");
+                    }
+                };
             // SAFETY: made for this device just above. D3D11 writes it and
             // wgpu only samples it, so it starts (and stays) a resource.
             let texture = unsafe {
@@ -411,8 +412,7 @@ impl GpuBridge {
                         sample_count: 1,
                         dimension: wgpu::TextureDimension::D2,
                         format: wgpu_format,
-                        usage: wgpu::TextureUsages::TEXTURE_BINDING
-                            | wgpu::TextureUsages::COPY_SRC,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
                         view_formats: &[],
                     },
                     wgpu::wgt::TextureUses::RESOURCE,
@@ -783,7 +783,13 @@ impl SpoutInputReceiver {
             // SAFETY: both devices are on the default adapter, as the
             // sender's texture must be for OpenSharedResource to work.
             match unsafe {
-                GpuBridge::new(&self.d3d_device, device, desc.Width, desc.Height, desc.Format)
+                GpuBridge::new(
+                    &self.d3d_device,
+                    device,
+                    desc.Width,
+                    desc.Height,
+                    desc.Format,
+                )
             } {
                 Ok(bridge) => {
                     log::info!(
@@ -988,14 +994,22 @@ mod gpu_path_tests {
         let mut rx = SpoutInputReceiver::new().expect("receiver");
         rx.connect(TEST_SENDER).expect("connect");
         let red = [0, 0, 255, 255];
-        assert_eq!(first_pixel_becomes(&mut rx, &device, &queue, red), red, "red, as BGRA");
+        assert_eq!(
+            first_pixel_becomes(&mut rx, &device, &queue, red),
+            red,
+            "red, as BGRA"
+        );
 
         // Later frames have to arrive too, not only the first.
         sender
             .submit_bytes(&solid([255, 0, 0, 255]), 64, 64)
             .expect("blue frame");
         let blue = [255, 0, 0, 255];
-        assert_eq!(first_pixel_becomes(&mut rx, &device, &queue, blue), blue, "blue, as BGRA");
+        assert_eq!(
+            first_pixel_becomes(&mut rx, &device, &queue, blue),
+            blue,
+            "blue, as BGRA"
+        );
     }
 
     /// With a real sender running: saves what each path sees to
@@ -1053,7 +1067,10 @@ mod gpu_path_tests {
         let (tex, _) = gpu.gpu_frame().expect("the GPU path landed no frame");
         let format = tex.format();
         eprintln!("GPU frame: {}x{} {format:?}", tex.width(), tex.height());
-        if matches!(format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm) {
+        if matches!(
+            format,
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
+        ) {
             let mut px = read_back(&device, &queue, tex);
             opaque_rgba(&mut px, format == wgpu::TextureFormat::Bgra8Unorm);
             image::save_buffer(
@@ -1069,8 +1086,14 @@ mod gpu_path_tests {
             let mut px = px.to_vec();
             opaque_rgba(&mut px, true);
             let (w, h) = cpu.resolution();
-            image::save_buffer(format!("{dir}/spout_cpu.png"), &px, w, h, image::ColorType::Rgba8)
-                .unwrap();
+            image::save_buffer(
+                format!("{dir}/spout_cpu.png"),
+                &px,
+                w,
+                h,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
         }
     }
 }

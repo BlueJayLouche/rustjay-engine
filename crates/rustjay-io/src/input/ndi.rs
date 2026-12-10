@@ -12,8 +12,8 @@ use grafton_ndi::{
     ReceiverOptions,
 };
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Once,
+    atomic::{AtomicBool, Ordering},
 };
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};

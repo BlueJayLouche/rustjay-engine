@@ -55,7 +55,14 @@ impl CalibrationSession {
     /// LED lit before capturing — gives the camera time to settle (≈6 at 60fps
     /// ≈ 100ms is a sane start). Clamped to ≥1.
     pub fn new(cal: SequentialCalibrator, hold_frames: u32) -> Self {
-        Self { cal, hold_frames: hold_frames.max(1), held: 0, background: None, ref_pending: false, subtract: false }
+        Self {
+            cal,
+            hold_frames: hold_frames.max(1),
+            held: 0,
+            background: None,
+            ref_pending: false,
+            subtract: false,
+        }
     }
 
     /// Like [`new`](Self::new), but first holds all LEDs off for `hold_frames`,
@@ -63,7 +70,14 @@ impl CalibrationSession {
     /// capture. This removes static lights / room ambient so only the *flashing*
     /// LED is detected — far more accurate when the scene isn't dark.
     pub fn with_background_subtraction(cal: SequentialCalibrator, hold_frames: u32) -> Self {
-        Self { cal, hold_frames: hold_frames.max(1), held: 0, background: None, ref_pending: true, subtract: true }
+        Self {
+            cal,
+            hold_frames: hold_frames.max(1),
+            held: 0,
+            background: None,
+            ref_pending: true,
+            subtract: true,
+        }
     }
 
     /// Progress as `(completed, total)`.
@@ -83,11 +97,12 @@ impl CalibrationSession {
         if self.ref_pending {
             self.held += 1;
             if self.held >= self.hold_frames
-                && let Some((px, _, _)) = luma {
-                    self.background = Some(px.to_vec());
-                    self.ref_pending = false;
-                    self.held = 0;
-                }
+                && let Some((px, _, _)) = luma
+            {
+                self.background = Some(px.to_vec());
+                self.ref_pending = false;
+                self.held = 0;
+            }
             return Tick {
                 frame: self.cal.blackout_frame(),
                 step: 0,
@@ -101,24 +116,34 @@ impl CalibrationSession {
             // Blackout — empty frame clears nothing actively, so the caller's
             // transport should send zeros; submitting DmxFrame::new() is the
             // "all off" signal.
-            return Tick { frame: DmxFrame::new(), step: total, total, done: true, capturing_reference: false };
+            return Tick {
+                frame: DmxFrame::new(),
+                step: total,
+                total,
+                done: true,
+                capturing_reference: false,
+            };
         }
 
         self.held += 1;
         if self.held >= self.hold_frames
-            && let Some((px, w, h)) = luma {
-                match &self.background {
-                    // Subtract the ambient reference, then detect on the diff.
-                    Some(bg) if self.subtract && bg.len() == px.len() => {
-                        let diff: Vec<u8> =
-                            px.iter().zip(bg).map(|(p, b)| p.saturating_sub(*b)).collect();
-                        self.cal.record(&diff, w, h);
-                    }
-                    _ => self.cal.record(px, w, h),
+            && let Some((px, w, h)) = luma
+        {
+            match &self.background {
+                // Subtract the ambient reference, then detect on the diff.
+                Some(bg) if self.subtract && bg.len() == px.len() => {
+                    let diff: Vec<u8> = px
+                        .iter()
+                        .zip(bg)
+                        .map(|(p, b)| p.saturating_sub(*b))
+                        .collect();
+                    self.cal.record(&diff, w, h);
                 }
-                self.held = 0;
+                _ => self.cal.record(px, w, h),
             }
-            // else: no frame yet — keep holding, try again next tick.
+            self.held = 0;
+        }
+        // else: no frame yet — keep holding, try again next tick.
 
         Tick {
             frame: self.cal.dmx_frame(), // drives whatever LED is now current

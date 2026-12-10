@@ -21,7 +21,9 @@ const OPAQUE_FORMAT: hap_qt::HapFormat = hap_qt::HapFormat::HapY;
 /// ffmpeg names these consistently, so matching on the name beats maintaining a
 /// full table. Note `gray`/`ya8` — a bare `contains("a")` would be wrong.
 pub fn pix_fmt_has_alpha(pix_fmt: &str) -> bool {
-    const ALPHA: [&str; 8] = ["yuva", "rgba", "bgra", "argb", "abgr", "gbrap", "ya8", "ya16"];
+    const ALPHA: [&str; 8] = [
+        "yuva", "rgba", "bgra", "argb", "abgr", "gbrap", "ya8", "ya16",
+    ];
     ALPHA.iter().any(|a| pix_fmt.contains(a))
 }
 
@@ -37,20 +39,26 @@ pub fn pix_fmt_has_alpha(pix_fmt: &str) -> bool {
 /// This avoids the broken `-c:v hap` ffmpeg path (the homebrew ffmpeg 8 build
 /// has no HAP encoder) and the invalid `-chunks` flag removed in ffmpeg 6+.
 pub fn ffmpeg_to_hap(src: &std::path::Path, dst: &std::path::Path) -> anyhow::Result<()> {
+    use hap_qt::{
+        CompressionMode, DxtQuality, HapFormat, HapFrameEncoder, QtHapWriter, VideoConfig,
+    };
+    use rayon::prelude::*;
     use std::io::{BufReader, Read};
     use std::process::{Command, Stdio};
-    use hap_qt::{CompressionMode, DxtQuality, HapFormat, HapFrameEncoder, QtHapWriter, VideoConfig};
-    use rayon::prelude::*;
 
     // --- probe: width, height, fps, pixel format via ffprobe ---------------
     // key=value output, not positional CSV: ffprobe emits fields in its own
     // order, not the order they were requested, so positions are not stable.
     let probe = Command::new(crate::ffmpeg_tool("ffprobe"))
         .args([
-            "-v", "error",
-            "-select_streams", "v:0",
-            "-show_entries", "stream=width,height,r_frame_rate,pix_fmt",
-            "-of", "default=noprint_wrappers=1",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height,r_frame_rate,pix_fmt",
+            "-of",
+            "default=noprint_wrappers=1",
             src.to_str().unwrap_or_default(),
         ])
         .output()
@@ -66,26 +74,33 @@ pub fn ffmpeg_to_hap(src: &std::path::Path, dst: &std::path::Path) -> anyhow::Re
     };
     let width: u32 = field("width").and_then(|s| s.parse().ok()).unwrap_or(1920);
     let height: u32 = field("height").and_then(|s| s.parse().ok()).unwrap_or(1080);
-    let fps: f32 = field("r_frame_rate").map(|s| {
-        if let Some((n, d)) = s.split_once('/') {
-            let n: f32 = n.parse().unwrap_or(30.0);
-            let d: f32 = d.parse().unwrap_or(1.0);
-            if d > 0.0 { n / d } else { 30.0 }
-        } else {
-            s.parse().unwrap_or(30.0)
-        }
-    }).unwrap_or(30.0);
+    let fps: f32 = field("r_frame_rate")
+        .map(|s| {
+            if let Some((n, d)) = s.split_once('/') {
+                let n: f32 = n.parse().unwrap_or(30.0);
+                let d: f32 = d.parse().unwrap_or(1.0);
+                if d > 0.0 { n / d } else { 30.0 }
+            } else {
+                s.parse().unwrap_or(30.0)
+            }
+        })
+        .unwrap_or(30.0);
     let pix_fmt = field("pix_fmt").unwrap_or("");
 
-    log::info!(
-        "hap-encode: {src:?} → {dst:?} ({width}x{height} @ {fps:.2} fps)"
-    );
+    log::info!("hap-encode: {src:?} → {dst:?} ({width}x{height} @ {fps:.2} fps)");
 
     // --- decode: ffmpeg → raw RGBA on stdout ------------------------------
     let mut child = Command::new(crate::ffmpeg_tool("ffmpeg"))
         .args([
-            "-y", "-i", src.to_str().unwrap_or_default(),
-            "-f", "rawvideo", "-pix_fmt", "rgba", "-an", "-",
+            "-y",
+            "-i",
+            src.to_str().unwrap_or_default(),
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "-an",
+            "-",
         ])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -96,7 +111,9 @@ pub fn ffmpeg_to_hap(src: &std::path::Path, dst: &std::path::Path) -> anyhow::Re
     // Drain stderr in background to avoid pipe deadlock.
     let stderr = child.stderr.take();
     let stderr_thread = std::thread::spawn(move || {
-        let Some(s) = stderr else { return String::new() };
+        let Some(s) = stderr else {
+            return String::new();
+        };
         let mut buf = String::new();
         let _ = BufReader::new(s).read_to_string(&mut buf);
         buf
@@ -133,7 +150,9 @@ pub fn ffmpeg_to_hap(src: &std::path::Path, dst: &std::path::Path) -> anyhow::Re
                 Err(e) => anyhow::bail!("ffmpeg stdout read error: {e}"),
             }
         }
-        if batch.is_empty() { break; }
+        if batch.is_empty() {
+            break;
+        }
 
         // Parallel DXT5 + Snappy compress
         let encoded: Vec<Vec<u8>> = batch
@@ -147,30 +166,36 @@ pub fn ffmpeg_to_hap(src: &std::path::Path, dst: &std::path::Path) -> anyhow::Re
                 // (17.15 vs 17.26 dB) for twice the time, so Balanced is the
                 // top of the useful CPU range, not a compromise.
                 enc.set_quality(DxtQuality::Balanced);
-                enc.encode(frame).map_err(|e| anyhow::anyhow!("encode frame: {e}"))
+                enc.encode(frame)
+                    .map_err(|e| anyhow::anyhow!("encode frame: {e}"))
             })
             .collect::<anyhow::Result<_>>()?;
 
         for hap_frame in &encoded {
-            writer.write_frame(hap_frame)
+            writer
+                .write_frame(hap_frame)
                 .map_err(|e| anyhow::anyhow!("write_frame: {e}"))?;
             frame_count += 1;
         }
     }
 
-    writer.finalize().map_err(|e| anyhow::anyhow!("finalize: {e}"))?;
+    writer
+        .finalize()
+        .map_err(|e| anyhow::anyhow!("finalize: {e}"))?;
     let _ = child.wait();
 
     if let Ok(err_str) = stderr_thread.join()
         && !err_str.is_empty()
     {
-        log::debug!("ffmpeg stderr (last line): {}", err_str.lines().last().unwrap_or(""));
+        log::debug!(
+            "ffmpeg stderr (last line): {}",
+            err_str.lines().last().unwrap_or("")
+        );
     }
 
     log::info!("hap-encode done: {frame_count} frames → {dst:?}");
     Ok(())
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -178,12 +203,38 @@ mod tests {
 
     #[test]
     fn alpha_detection_matches_ffmpeg_pixel_formats() {
-        for fmt in ["yuva420p", "yuva444p10le", "rgba", "bgra", "argb", "abgr", "gbrap", "ya8", "ya16le", "rgba64be"] {
-            assert!(pix_fmt_has_alpha(fmt), "{fmt} should be detected as having alpha");
+        for fmt in [
+            "yuva420p",
+            "yuva444p10le",
+            "rgba",
+            "bgra",
+            "argb",
+            "abgr",
+            "gbrap",
+            "ya8",
+            "ya16le",
+            "rgba64be",
+        ] {
+            assert!(
+                pix_fmt_has_alpha(fmt),
+                "{fmt} should be detected as having alpha"
+            );
         }
         // "gray" and "gbrp" are the traps a naive substring check would fail.
-        for fmt in ["yuv420p", "yuv444p", "rgb24", "bgr0", "gray", "gbrp", "nv12", "yuv422p10le"] {
-            assert!(!pix_fmt_has_alpha(fmt), "{fmt} should be detected as opaque");
+        for fmt in [
+            "yuv420p",
+            "yuv444p",
+            "rgb24",
+            "bgr0",
+            "gray",
+            "gbrp",
+            "nv12",
+            "yuv422p10le",
+        ] {
+            assert!(
+                !pix_fmt_has_alpha(fmt),
+                "{fmt} should be detected as opaque"
+            );
         }
     }
 }

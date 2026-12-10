@@ -1,0 +1,791 @@
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use wgpu::util::DeviceExt;
+
+use rustjay_lighting::{
+    ArtNetTransport, Dest, DmxFrame, DmxSender, SacnTransport, SegmentColor, builtin_profiles,
+    color_pipeline, pack_fixtures,
+};
+
+pub const PROBES_PER_FIXTURE: usize = 100;
+const READBACK_SLOTS: usize = 2;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixturePatch {
+    pub name: String,
+    pub start_universe: u16,
+    pub start_channel: u16,
+    pub probe_count: usize,
+}
+
+impl FixturePatch {
+    pub fn channel_count(&self) -> usize {
+        self.probe_count * 3 + 1
+    }
+}
+
+#[derive(Clone)]
+pub struct GeneratedLayout {
+    pub positions: Vec<[f32; 4]>,
+    pub fixtures: Vec<FixturePatch>,
+}
+
+impl GeneratedLayout {
+    pub fn new(fixture_count: usize) -> Self {
+        let side = (fixture_count as f32).sqrt().ceil() as usize;
+        let bars = (0..fixture_count)
+            .map(|fixture| {
+                let x = fixture % side;
+                let y = fixture / side;
+                let x = (x as f32 - (side - 1) as f32 * 0.5) * 0.8;
+                let y = (y as f32 - (side - 1) as f32 * 0.5) * 0.8;
+                let positions = (0..PROBES_PER_FIXTURE)
+                    .map(|probe| {
+                        let z = (probe as f32 / (PROBES_PER_FIXTURE - 1) as f32 - 0.5) * 8.0;
+                        [x, y, z, 1.0]
+                    })
+                    .collect();
+                (format!("Fixture {fixture}"), positions)
+            })
+            .collect();
+        Self::from_bars(bars).expect("generated fixture layout")
+    }
+
+    pub fn from_bars(bars: Vec<(String, Vec<[f32; 4]>)>) -> anyhow::Result<Self> {
+        let mut positions = Vec::new();
+        let mut fixtures = Vec::with_capacity(bars.len());
+        let mut universe = 0u16;
+        let mut channel = 1u16;
+        for (name, bar_positions) in bars {
+            anyhow::ensure!(!bar_positions.is_empty(), "{name} has no probes");
+            let probe_count = bar_positions.len();
+            let channel_count = probe_count * 3 + 1;
+            anyhow::ensure!(channel_count <= 512, "{name} exceeds one DMX universe");
+            anyhow::ensure!(
+                bar_positions
+                    .iter()
+                    .flatten()
+                    .all(|value| value.is_finite()),
+                "{name} has a non-finite probe position"
+            );
+            if channel as usize + channel_count - 1 > 512 {
+                universe = universe.wrapping_add(1);
+                channel = 1;
+            }
+            fixtures.push(FixturePatch {
+                name,
+                start_universe: universe,
+                start_channel: channel,
+                probe_count,
+            });
+            positions.extend(bar_positions);
+            channel += channel_count as u16;
+            if channel as usize > 512 {
+                universe = universe.wrapping_add(1);
+                channel = 1;
+            }
+        }
+        Ok(Self {
+            positions,
+            fixtures,
+        })
+    }
+
+    pub fn probe_count(&self) -> usize {
+        self.positions.len()
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct FieldParams {
+    time: f32,
+    opacity: f32,
+    replace: f32,
+    additive: f32,
+}
+
+type CompletedReadback = (u64, Option<Instant>, Arc<[[f32; 4]]>);
+
+struct ReadbackSlot {
+    buffer: wgpu::Buffer,
+    pending: Option<std::sync::mpsc::Receiver<bool>>,
+    frame: u64,
+    scheduled_at: Option<Instant>,
+}
+
+impl ReadbackSlot {
+    fn new(device: &wgpu::Device, size: u64) -> Self {
+        Self {
+            buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Spatial Probe Readback"),
+                size,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            }),
+            pending: None,
+            frame: 0,
+            scheduled_at: None,
+        }
+    }
+}
+
+pub struct ProbeProfile {
+    pub evaluations: u64,
+    pub skipped_evaluations: u64,
+    pub packed_frames: u64,
+    pub evaluate_ms: f32,
+    pub pack_ms: f32,
+    pub readback_age_ms: Option<f32>,
+    pub pending_readbacks: usize,
+}
+
+pub struct ProbeEngine {
+    pub layout: GeneratedLayout,
+    _positions: wgpu::Buffer,
+    colors: wgpu::Buffer,
+    bind_group_layout: wgpu::BindGroupLayout,
+    radial_pipeline: wgpu::ComputePipeline,
+    noise_pipeline: wgpu::ComputePipeline,
+    projected_pipeline: wgpu::ComputePipeline,
+    radial_bind_group: wgpu::BindGroup,
+    noise_bind_group: wgpu::BindGroup,
+    projected_bind_group: wgpu::BindGroup,
+    radial_params: wgpu::Buffer,
+    noise_params: wgpu::Buffer,
+    projected_params: wgpu::Buffer,
+    readback: Vec<ReadbackSlot>,
+    next_readback: usize,
+    next_evaluation: Instant,
+    scheduled_frame: u64,
+    completed_frame: u64,
+    packed_frame: u64,
+    latest_colors: Arc<[[f32; 4]]>,
+    latest_readback_at: Option<Instant>,
+    last_evaluate_ms: f32,
+    last_pack_ms: f32,
+    artnet_sender: Option<DmxSender>,
+    sacn_sender: Option<DmxSender>,
+    pub evaluations: u64,
+    pub skipped_evaluations: u64,
+    pub packed_frames: u64,
+}
+
+impl ProbeEngine {
+    pub fn new(
+        device: &wgpu::Device,
+        layout: GeneratedLayout,
+        source_view: &wgpu::TextureView,
+        source_sampler: &wgpu::Sampler,
+    ) -> Self {
+        let probe_count = layout.probe_count();
+        let color_bytes = (probe_count * 16) as u64;
+        let positions = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Spatial Probe Positions"),
+            contents: bytemuck::cast_slice(&layout.positions),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        let colors = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Spatial Probe Linear Colours"),
+            size: color_bytes,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let radial_params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Radial Pulse Parameters"),
+            contents: bytemuck::bytes_of(&FieldParams {
+                time: 0.0,
+                opacity: 0.85,
+                replace: 1.0,
+                additive: 0.0,
+            }),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let noise_params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Noise Field Parameters"),
+            contents: bytemuck::bytes_of(&FieldParams {
+                time: 0.0,
+                opacity: 0.45,
+                replace: 0.0,
+                additive: 1.0,
+            }),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let projected_params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Projected Volumetric Input Parameters"),
+            contents: bytemuck::bytes_of(&FieldParams {
+                time: 0.0,
+                opacity: 0.35,
+                replace: 0.0,
+                additive: 0.0,
+            }),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Spatial Probe Bind Group Layout"),
+            entries: &[
+                storage_entry(0, true),
+                storage_entry(1, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Spatial Probe Pipeline Layout"),
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            ..Default::default()
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Volumetric Content"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("probe.wgsl").into()),
+        });
+        let radial_pipeline = compute_pipeline(device, &pipeline_layout, &shader, "radial_pulse");
+        let noise_pipeline = compute_pipeline(device, &pipeline_layout, &shader, "noise_field");
+        let projected_pipeline =
+            compute_pipeline(device, &pipeline_layout, &shader, "projected_input");
+        let radial_bind_group = bind_group(
+            device,
+            &bind_group_layout,
+            &positions,
+            &colors,
+            &radial_params,
+            source_view,
+            source_sampler,
+        );
+        let noise_bind_group = bind_group(
+            device,
+            &bind_group_layout,
+            &positions,
+            &colors,
+            &noise_params,
+            source_view,
+            source_sampler,
+        );
+        let projected_bind_group = bind_group(
+            device,
+            &bind_group_layout,
+            &positions,
+            &colors,
+            &projected_params,
+            source_view,
+            source_sampler,
+        );
+        let readback = (0..READBACK_SLOTS)
+            .map(|_| ReadbackSlot::new(device, color_bytes))
+            .collect();
+        let artnet_sender = std::env::var("SPATIAL_ARTNET_IP").ok().map(|address| {
+            let destination = if address.eq_ignore_ascii_case("broadcast") {
+                Dest::Broadcast
+            } else {
+                let ip = address
+                    .parse()
+                    .expect("SPATIAL_ARTNET_IP must be an IPv4 address");
+                Dest::Unicast(ip)
+            };
+            let transport = ArtNetTransport::new(destination).expect("Art-Net transport");
+            DmxSender::spawn(Box::new(transport), 44.0)
+        });
+        let sacn_sender = std::env::var("SPATIAL_SACN_IP").ok().map(|address| {
+            let destination = if address.eq_ignore_ascii_case("multicast") {
+                Dest::Multicast
+            } else {
+                let ip = address
+                    .parse()
+                    .expect("SPATIAL_SACN_IP must be an IPv4 address");
+                Dest::Unicast(ip)
+            };
+            let transport =
+                SacnTransport::new(destination, 100, "spatial").expect("sACN transport");
+            DmxSender::spawn(Box::new(transport), 44.0)
+        });
+        Self {
+            layout,
+            _positions: positions,
+            colors,
+            bind_group_layout,
+            radial_pipeline,
+            noise_pipeline,
+            projected_pipeline,
+            radial_bind_group,
+            noise_bind_group,
+            projected_bind_group,
+            radial_params,
+            noise_params,
+            projected_params,
+            readback,
+            next_readback: 0,
+            next_evaluation: Instant::now(),
+            scheduled_frame: 0,
+            completed_frame: 0,
+            packed_frame: 0,
+            latest_colors: Arc::from(Vec::new()),
+            latest_readback_at: None,
+            last_evaluate_ms: 0.0,
+            last_pack_ms: 0.0,
+            artnet_sender,
+            sacn_sender,
+            evaluations: 0,
+            skipped_evaluations: 0,
+            packed_frames: 0,
+        }
+    }
+
+    pub fn set_source(
+        &mut self,
+        device: &wgpu::Device,
+        source_view: &wgpu::TextureView,
+        source_sampler: &wgpu::Sampler,
+    ) {
+        self.radial_bind_group = bind_group(
+            device,
+            &self.bind_group_layout,
+            &self._positions,
+            &self.colors,
+            &self.radial_params,
+            source_view,
+            source_sampler,
+        );
+        self.noise_bind_group = bind_group(
+            device,
+            &self.bind_group_layout,
+            &self._positions,
+            &self.colors,
+            &self.noise_params,
+            source_view,
+            source_sampler,
+        );
+        self.projected_bind_group = bind_group(
+            device,
+            &self.bind_group_layout,
+            &self._positions,
+            &self.colors,
+            &self.projected_params,
+            source_view,
+            source_sampler,
+        );
+    }
+
+    pub fn completed_frame(&self) -> u64 {
+        self.completed_frame
+    }
+
+    pub fn latest_colors(&self) -> &Arc<[[f32; 4]]> {
+        &self.latest_colors
+    }
+
+    pub fn profile(&self) -> ProbeProfile {
+        ProbeProfile {
+            evaluations: self.evaluations,
+            skipped_evaluations: self.skipped_evaluations,
+            packed_frames: self.packed_frames,
+            evaluate_ms: self.last_evaluate_ms,
+            pack_ms: self.last_pack_ms,
+            readback_age_ms: self
+                .latest_readback_at
+                .map(|time| time.elapsed().as_secs_f32() * 1000.0),
+            pending_readbacks: self
+                .readback
+                .iter()
+                .filter(|slot| slot.pending.is_some())
+                .count(),
+        }
+    }
+
+    pub fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, time: f32) {
+        let now = Instant::now();
+        if now >= self.next_evaluation {
+            let interval = Duration::from_secs_f64(1.0 / 44.0);
+            self.next_evaluation = advance_evaluation_deadline(now, self.next_evaluation, interval);
+            self.evaluate(device, queue, time);
+        }
+        self.take_latest(device);
+        if self.completed_frame > self.packed_frame && !self.latest_colors.is_empty() {
+            let pack_started = Instant::now();
+            let frame = build_dmx_frame(&self.layout, &self.latest_colors);
+            self.last_pack_ms = pack_started.elapsed().as_secs_f32() * 1000.0;
+            if let Some(sender) = &self.artnet_sender {
+                sender.submit(frame.clone());
+            }
+            if let Some(sender) = &self.sacn_sender {
+                sender.submit(to_sacn_frame(&frame));
+            }
+            self.packed_frame = self.completed_frame;
+            self.packed_frames += 1;
+            if self.packed_frames == 1 || self.packed_frames.is_multiple_of(220) {
+                log::info!(
+                    "Probe frame {}: {} universes, {} evaluations, {} skipped, first RGBA {:?}",
+                    self.packed_frame,
+                    frame.len(),
+                    self.evaluations,
+                    self.skipped_evaluations,
+                    self.latest_colors[0]
+                );
+            }
+        }
+    }
+
+    fn evaluate(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, time: f32) {
+        let slot = self.next_readback;
+        if self.readback[slot].pending.is_some() {
+            self.skipped_evaluations += 1;
+            return;
+        }
+        let started = Instant::now();
+        let projected_only = std::env::var("SPATIAL_CONTENT").as_deref() == Ok("projected");
+        for (buffer, opacity, replace, additive) in [
+            (
+                &self.radial_params,
+                if projected_only { 0.0 } else { 0.85 },
+                1.0,
+                0.0,
+            ),
+            (
+                &self.noise_params,
+                if projected_only { 0.0 } else { 0.45 },
+                0.0,
+                1.0,
+            ),
+            (
+                &self.projected_params,
+                if projected_only { 1.0 } else { 0.35 },
+                if projected_only { 1.0 } else { 0.0 },
+                0.0,
+            ),
+        ] {
+            queue.write_buffer(
+                buffer,
+                0,
+                bytemuck::bytes_of(&FieldParams {
+                    time,
+                    opacity,
+                    replace,
+                    additive,
+                }),
+            );
+        }
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("Volumetric Probe Evaluation"),
+        });
+        for (pipeline, bind_group) in [
+            (&self.radial_pipeline, &self.radial_bind_group),
+            (&self.noise_pipeline, &self.noise_bind_group),
+            (&self.projected_pipeline, &self.projected_bind_group),
+        ] {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("Volumetric Content Dispatch"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, bind_group, &[]);
+            pass.dispatch_workgroups((self.layout.probe_count() as u32).div_ceil(64), 1, 1);
+        }
+        self.scheduled_frame += 1;
+        self.readback[slot].frame = self.scheduled_frame;
+        self.readback[slot].scheduled_at = Some(started);
+        encoder.copy_buffer_to_buffer(
+            &self.colors,
+            0,
+            &self.readback[slot].buffer,
+            0,
+            self.colors.size(),
+        );
+        queue.submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.readback[slot]
+            .buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = tx.send(result.is_ok());
+            });
+        self.readback[slot].pending = Some(rx);
+        self.next_readback = (slot + 1) % READBACK_SLOTS;
+        self.evaluations += 1;
+        self.last_evaluate_ms = started.elapsed().as_secs_f32() * 1000.0;
+    }
+
+    fn take_latest(&mut self, device: &wgpu::Device) {
+        let _ = device.poll(wgpu::PollType::Poll);
+        let mut newest: Option<CompletedReadback> = None;
+        for slot in &mut self.readback {
+            let Some(receiver) = &slot.pending else {
+                continue;
+            };
+            match receiver.try_recv() {
+                Ok(true) => {
+                    let bytes = slot.buffer.slice(..).get_mapped_range();
+                    if let Ok(bytes) = bytes {
+                        let colors: Arc<[[f32; 4]]> =
+                            Arc::from(bytemuck::cast_slice::<u8, [f32; 4]>(&bytes).to_vec());
+                        if newest
+                            .as_ref()
+                            .is_none_or(|(frame, ..)| slot.frame > *frame)
+                        {
+                            newest = Some((slot.frame, slot.scheduled_at, colors));
+                        }
+                    }
+                    slot.buffer.unmap();
+                    slot.pending = None;
+                }
+                Ok(false) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    slot.pending = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if let Some((frame, scheduled_at, colors)) = newest {
+            self.completed_frame = frame;
+            self.latest_readback_at = scheduled_at;
+            self.latest_colors = colors;
+        }
+    }
+}
+
+fn advance_evaluation_deadline(now: Instant, next: Instant, interval: Duration) -> Instant {
+    let next = next + interval;
+    if now > next + interval {
+        now + interval
+    } else {
+        next
+    }
+}
+
+fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn compute_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    entry_point: &str,
+) -> wgpu::ComputePipeline {
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some(entry_point),
+        layout: Some(layout),
+        module: shader,
+        entry_point: Some(entry_point),
+        compilation_options: wgpu::PipelineCompilationOptions::default(),
+        cache: None,
+    })
+}
+
+fn bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    positions: &wgpu::Buffer,
+    colors: &wgpu::Buffer,
+    params: &wgpu::Buffer,
+    source_view: &wgpu::TextureView,
+    source_sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("Spatial Probe Bind Group"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: positions.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: colors.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: params.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(source_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::Sampler(source_sampler),
+            },
+        ],
+    })
+}
+
+pub fn build_dmx_frame(layout: &GeneratedLayout, colors: &[[f32; 4]]) -> DmxFrame {
+    assert_eq!(layout.probe_count(), colors.len());
+    let profiles = builtin_profiles();
+    let profile = profiles.iter().find(|profile| profile.id == "rgb").unwrap();
+    let color = SegmentColor::default();
+    let mut frame = DmxFrame::new();
+    let mut first = 0;
+    for patch in &layout.fixtures {
+        let channel_count = patch.channel_count();
+        let mut channels = Vec::with_capacity(channel_count);
+        for probe in &colors[first..first + patch.probe_count] {
+            let rgb = probe.map(linear_to_srgb);
+            channels.extend(color_pipeline(
+                [to_byte(rgb[2]), to_byte(rgb[1]), to_byte(rgb[0]), 255],
+                2.2,
+                &color,
+                profile,
+            ));
+        }
+        first += patch.probe_count;
+        channels.push(255);
+        pack_fixtures(
+            &mut frame,
+            channel_count,
+            &channels,
+            patch.start_universe,
+            patch.start_channel,
+        );
+    }
+    frame
+}
+
+fn to_sacn_frame(frame: &DmxFrame) -> DmxFrame {
+    let mut shifted = DmxFrame::new();
+    for (universe, data) in frame.iter() {
+        shifted.set(universe.saturating_add(1), *data);
+    }
+    shifted
+}
+
+fn linear_to_srgb(value: f32) -> f32 {
+    let value = value.clamp(0.0, 1.0);
+    if value <= 0.0031308 {
+        value * 12.92
+    } else {
+        1.055 * value.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn to_byte(value: f32) -> u8 {
+    (value * 255.0).round() as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_layout_has_multi_probe_fixtures_and_artnet_zero() {
+        let layout = GeneratedLayout::new(100);
+        assert_eq!(layout.probe_count(), 10_000);
+        assert_eq!(layout.fixtures.len(), 100);
+        assert_eq!(layout.fixtures[0].start_universe, 0);
+        assert_eq!(layout.fixtures[0].start_channel, 1);
+        assert_eq!(layout.fixtures[1].start_universe, 1);
+        assert!(layout.positions.iter().flatten().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn dmx_frame_preserves_fixture_channels_and_never_splits() {
+        let layout = GeneratedLayout::new(2);
+        let colors = vec![[1.0, 0.0, 0.0, 1.0]; layout.probe_count()];
+        let frame = build_dmx_frame(&layout, &colors);
+        let channel_count = layout.fixtures[0].channel_count();
+        let first = frame.get(0).unwrap();
+        assert_eq!(&first[..3], &[255, 0, 0]);
+        assert_eq!(first[channel_count - 1], 255);
+        assert!(first[channel_count..].iter().all(|v| *v == 0));
+        let second = frame.get(1).unwrap();
+        assert_eq!(&second[..3], &[255, 0, 0]);
+        assert_eq!(second[channel_count - 1], 255);
+        assert!(frame.get(2).is_none());
+    }
+
+    #[test]
+    fn sacn_output_shifts_artnet_universe_zero_to_one() {
+        let layout = GeneratedLayout::new(2);
+        let colors = vec![[1.0, 0.0, 0.0, 1.0]; layout.probe_count()];
+        let frame = to_sacn_frame(&build_dmx_frame(&layout, &colors));
+        assert!(frame.get(0).is_none());
+        assert_eq!(&frame.get(1).unwrap()[..3], &[255, 0, 0]);
+        assert_eq!(&frame.get(2).unwrap()[..3], &[255, 0, 0]);
+        assert!(frame.get(3).is_none());
+    }
+
+    #[test]
+    fn evaluation_cadence_reaches_44hz_at_60fps() {
+        let start = Instant::now();
+        let interval = Duration::from_secs_f64(1.0 / 44.0);
+        let mut next = start;
+        let mut evaluations = 0;
+        for frame in 0..600 {
+            let now = start + Duration::from_secs_f64(frame as f64 / 60.0);
+            if now >= next {
+                evaluations += 1;
+                next = advance_evaluation_deadline(now, next, interval);
+            }
+        }
+        assert!((439..=441).contains(&evaluations));
+
+        let late = start + Duration::from_secs(1);
+        assert_eq!(
+            advance_evaluation_deadline(late, start, interval),
+            late + interval
+        );
+    }
+
+    #[test]
+    fn srgb_conversion_does_not_clip_hdr_input_into_invalid_bytes() {
+        assert_eq!(to_byte(linear_to_srgb(1.0)), 255);
+        assert_eq!(to_byte(linear_to_srgb(-1.0)), 0);
+        assert_eq!(to_byte(linear_to_srgb(4.0)), 255);
+    }
+
+    #[test]
+    fn variable_length_bars_pack_contiguously() {
+        let layout = GeneratedLayout::from_bars(vec![
+            ("one".to_owned(), vec![[0.0, 0.0, 0.0, 1.0]]),
+            ("two".to_owned(), vec![[0.0, 0.0, 0.0, 1.0]; 2]),
+        ])
+        .unwrap();
+        let frame = build_dmx_frame(
+            &layout,
+            &[
+                [1.0, 0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0, 1.0],
+            ],
+        );
+        let data = frame.get(0).unwrap();
+        assert_eq!(layout.fixtures[1].start_channel, 5);
+        assert_eq!(&data[..4], &[255, 0, 0, 255]);
+        assert_eq!(&data[4..11], &[0, 255, 0, 0, 255, 0, 255]);
+    }
+}

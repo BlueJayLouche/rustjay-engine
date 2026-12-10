@@ -1,7 +1,7 @@
 use super::App;
-use rustjay_core::{EffectPlugin, EngineState};
 #[allow(unused_imports)] // used only by the macOS/Windows input paths
 use rustjay_core::InputType;
+use rustjay_core::{EffectPlugin, EngineState};
 use std::sync::Arc;
 
 /// Minimum interval between device-enumeration polls (audio/MIDI/input lists).
@@ -10,6 +10,7 @@ const DEVICE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_mill
 
 pub(super) struct LfoFrame {
     modulation: Arc<std::sync::Mutex<rustjay_core::modulation::ModulationEngine>>,
+    time_seconds: f32,
     bpm: f32,
     stable_beat_phase: f32,
     volume: f32,
@@ -82,9 +83,7 @@ impl<P: EffectPlugin> App<P> {
             && let Some((buffer, bytes_per_row)) = manager.ndi_staged_frame()
         {
             let (width, height) = manager.resolution();
-            if upload_texture
-                && let Some(ref mut engine) = self.output_engine
-            {
+            if upload_texture && let Some(ref mut engine) = self.output_engine {
                 let texture = if is_second {
                     &mut engine.second_input_texture
                 } else {
@@ -113,13 +112,14 @@ impl<P: EffectPlugin> App<P> {
                 if let Some((width, height)) = dims {
                     if upload_texture
                         && let Some(texture) = manager.syphon_output_texture()
-                            && let Some(ref mut engine) = self.output_engine {
-                                if is_second {
-                                    engine.second_input_texture.set_external_texture(texture);
-                                } else {
-                                    engine.input_texture.set_external_texture(texture);
-                                }
-                            }
+                        && let Some(ref mut engine) = self.output_engine
+                    {
+                        if is_second {
+                            engine.second_input_texture.set_external_texture(texture);
+                        } else {
+                            engine.input_texture.set_external_texture(texture);
+                        }
+                    }
                     manager.clear_syphon_frame();
                     let input = if is_second {
                         &mut state.second_input
@@ -134,16 +134,15 @@ impl<P: EffectPlugin> App<P> {
         } else {
             if let Some(frame_data) = manager.take_frame() {
                 let (width, height) = manager.resolution();
-                if upload_texture
-                    && let Some(ref mut engine) = self.output_engine {
-                        if is_second {
-                            engine
-                                .second_input_texture
-                                .update(&frame_data, width, height);
-                        } else {
-                            engine.input_texture.update(&frame_data, width, height);
-                        }
+                if upload_texture && let Some(ref mut engine) = self.output_engine {
+                    if is_second {
+                        engine
+                            .second_input_texture
+                            .update(&frame_data, width, height);
+                    } else {
+                        engine.input_texture.update(&frame_data, width, height);
                     }
+                }
                 let input = if is_second {
                     &mut state.second_input
                 } else {
@@ -183,9 +182,7 @@ impl<P: EffectPlugin> App<P> {
                 }
             } else if let Some(frame_data) = manager.take_frame() {
                 let (width, height) = manager.resolution();
-                if upload_texture
-                    && let Some(ref mut engine) = self.output_engine
-                {
+                if upload_texture && let Some(ref mut engine) = self.output_engine {
                     if is_second {
                         engine
                             .second_input_texture
@@ -209,9 +206,7 @@ impl<P: EffectPlugin> App<P> {
         {
             if let Some(frame_data) = manager.take_frame() {
                 let (width, height) = manager.resolution();
-                if upload_texture
-                    && let Some(ref mut engine) = self.output_engine
-                {
+                if upload_texture && let Some(ref mut engine) = self.output_engine {
                     if is_second {
                         engine
                             .second_input_texture
@@ -276,6 +271,7 @@ impl<P: EffectPlugin> App<P> {
         }
         LfoFrame {
             modulation: Arc::clone(&state.modulation),
+            time_seconds: state.show_time_seconds as f32,
             bpm: state.effective_bpm(),
             stable_beat_phase: state.stable_beat_phase(),
             volume: state.audio.volume,
@@ -301,17 +297,15 @@ impl<P: EffectPlugin> App<P> {
         };
 
         // Tick the unified modulation engine without holding shared_state.
-        // Use wall-clock time so LFO dt is real seconds, not the clamped
-        // frame_delta_time accumulator which runs fast under ControlFlow::Poll.
-        let mod_time = self.modulation_start.elapsed().as_secs_f32();
+        // Wall-clock time avoids the clamped frame_delta_time accumulator.
+        let mod_time = frame.time_seconds;
         let offsets = {
-            let mut mod_eng = frame
-                .modulation
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut mod_eng = frame.modulation.lock().unwrap_or_else(|e| e.into_inner());
             log::debug!(
                 "[update_lfo] mod_time={:.3} bpm={:.1} beat_phase={:.2}",
-                mod_time, frame.bpm, frame.stable_beat_phase
+                mod_time,
+                frame.bpm,
+                frame.stable_beat_phase
             );
             mod_eng.update(mod_time, frame.bpm, frame.stable_beat_phase, &audio);
 
@@ -373,19 +367,20 @@ impl<P: EffectPlugin> App<P> {
 
     pub(super) fn poll_midi_device(&mut self) -> bool {
         if let Some(ref mut manager) = self.midi_manager
-            && let Some(false) = manager.check_device_available_if_needed() {
-                let name = manager
-                    .state()
-                    .lock()
-                    .map(|s| s.selected_device.clone().unwrap_or_default())
-                    .unwrap_or_default();
-                log::warn!(
-                    "[MIDI] Device '{}' no longer available — disconnecting",
-                    name
-                );
-                manager.disconnect();
-                return true;
-            }
+            && let Some(false) = manager.check_device_available_if_needed()
+        {
+            let name = manager
+                .state()
+                .lock()
+                .map(|s| s.selected_device.clone().unwrap_or_default())
+                .unwrap_or_default();
+            log::warn!(
+                "[MIDI] Device '{}' no longer available — disconnecting",
+                name
+            );
+            manager.disconnect();
+            return true;
+        }
         false
     }
 
@@ -450,9 +445,7 @@ impl<P: EffectPlugin> App<P> {
 
             for (path, value) in &self.midi_dirty_scratch {
                 match path.as_str() {
-                    "color/hue_shift" => {
-                        state.hsb_params.hue_shift = value.clamp(-180.0, 180.0)
-                    }
+                    "color/hue_shift" => state.hsb_params.hue_shift = value.clamp(-180.0, 180.0),
                     "color/saturation" => state.hsb_params.saturation = value.clamp(0.0, 2.0),
                     "color/brightness" => state.hsb_params.brightness = value.clamp(0.0, 2.0),
                     "audio/amplitude" => state.audio.amplitude = value.clamp(0.0, 5.0),
@@ -476,83 +469,86 @@ impl<P: EffectPlugin> App<P> {
 
     pub(super) fn update_osc(&mut self, shared: &mut EngineState) {
         if let Some(ref server) = self.osc_server
-            && let Ok(mut osc_state) = server.state().lock() {
-                    if let Some(v) = osc_state.get_value_if_dirty("/rustjay/color/hue_shift") {
-                        shared.hsb_params.hue_shift = v.clamp(-180.0, 180.0);
-                    }
-                    if let Some(v) = osc_state.get_value_if_dirty("/rustjay/color/saturation") {
-                        shared.hsb_params.saturation = v.clamp(0.0, 2.0);
-                    }
-                    if let Some(v) = osc_state.get_value_if_dirty("/rustjay/color/brightness") {
-                        shared.hsb_params.brightness = v.clamp(0.0, 2.0);
-                    }
-                    if let Some(v) = osc_state.get_value_if_dirty("/rustjay/color/enabled") {
-                        shared.color_enabled = v > 0.5;
-                    }
-                    if let Some(v) = osc_state.get_value_if_dirty("/rustjay/audio/amplitude") {
-                        shared.audio.amplitude = v.clamp(0.0, 5.0);
-                    }
-                    if let Some(v) = osc_state.get_value_if_dirty("/rustjay/audio/smoothing") {
-                        shared.audio.smoothing = v.clamp(0.0, 1.0);
-                    }
+            && let Ok(mut osc_state) = server.state().lock()
+        {
+            if let Some(v) = osc_state.get_value_if_dirty("/rustjay/color/hue_shift") {
+                shared.hsb_params.hue_shift = v.clamp(-180.0, 180.0);
+            }
+            if let Some(v) = osc_state.get_value_if_dirty("/rustjay/color/saturation") {
+                shared.hsb_params.saturation = v.clamp(0.0, 2.0);
+            }
+            if let Some(v) = osc_state.get_value_if_dirty("/rustjay/color/brightness") {
+                shared.hsb_params.brightness = v.clamp(0.0, 2.0);
+            }
+            if let Some(v) = osc_state.get_value_if_dirty("/rustjay/color/enabled") {
+                shared.color_enabled = v > 0.5;
+            }
+            if let Some(v) = osc_state.get_value_if_dirty("/rustjay/audio/amplitude") {
+                shared.audio.amplitude = v.clamp(0.0, 5.0);
+            }
+            if let Some(v) = osc_state.get_value_if_dirty("/rustjay/audio/smoothing") {
+                shared.audio.smoothing = v.clamp(0.0, 1.0);
+            }
 
-                    let descriptors = Arc::clone(&shared.param_descriptors);
-                    if !descriptors.is_empty() {
-                        log::trace!("OSC checking {} custom params", descriptors.len());
-                    }
-                    osc_state.sync_parameters(&descriptors, &shared.param_osc_addresses);
-                    for (i, desc) in descriptors.iter().enumerate() {
-                        if let Some(addr) = shared.param_osc_addresses.get(i) {
-                            if let Some(v) = osc_state.get_value_if_dirty(addr) {
-                                log::debug!("OSC apply: {} ({}) = {}", desc.id, addr, v);
-                                shared.set_param_base(&desc.id, v.clamp(desc.min, desc.max));
-                            } else if !osc_state.message_log.is_empty()
-                                && osc_state.parameters.contains_key(addr) {
-                                    log::trace!("OSC param not dirty: {}", addr);
-                                }
-                        } else {
-                            log::warn!("OSC param_osc_addresses missing index {}", i);
-                        }
-                    }
-
-                    // Apply app-published param values (e.g. vp404 pad-loaded
-                    // flags) so the mirrors below — web and controller — see them.
-                    let queued = shared
-                        .app_param_queue
-                        .lock()
-                        .map(|mut g| std::mem::take(&mut *g))
-                        .unwrap_or_default();
-                    for (id, v) in queued {
-                        shared.set_param_base(&id, v);
-                    }
-
-                    // Mirror engine values into the OSC state so changes made
-                    // elsewhere (web UI, presets) reach the feedback target;
-                    // set_value's delta guard suppresses echo of OSC-origin
-                    // changes.
-                    #[cfg(feature = "osc-feedback")]
+            let descriptors = Arc::clone(&shared.param_descriptors);
+            if !descriptors.is_empty() {
+                log::trace!("OSC checking {} custom params", descriptors.len());
+            }
+            osc_state.sync_parameters(&descriptors, &shared.param_osc_addresses);
+            for (i, desc) in descriptors.iter().enumerate() {
+                if let Some(addr) = shared.param_osc_addresses.get(i) {
+                    if let Some(v) = osc_state.get_value_if_dirty(addr) {
+                        log::debug!("OSC apply: {} ({}) = {}", desc.id, addr, v);
+                        shared.set_param_base(&desc.id, v.clamp(desc.min, desc.max));
+                    } else if !osc_state.message_log.is_empty()
+                        && osc_state.parameters.contains_key(addr)
                     {
-                        osc_state.set_value("/rustjay/color/hue_shift", shared.hsb_params.hue_shift);
-                        osc_state.set_value("/rustjay/color/saturation", shared.hsb_params.saturation);
-                        osc_state.set_value("/rustjay/color/brightness", shared.hsb_params.brightness);
-                        osc_state.set_value(
-                            "/rustjay/color/enabled",
-                            if shared.color_enabled { 1.0 } else { 0.0 },
-                        );
-                        osc_state.set_value("/rustjay/audio/amplitude", shared.audio.amplitude);
-                        osc_state.set_value("/rustjay/audio/smoothing", shared.audio.smoothing);
-                        for (i, desc) in descriptors.iter().enumerate() {
-                            if let Some(addr) = shared.param_osc_addresses.get(i)
-                                && let Some(v) = shared.get_param_base(&desc.id) {
-                                    osc_state.set_value(addr, v);
-                                }
-                        }
+                        log::trace!("OSC param not dirty: {}", addr);
                     }
-
-                    shared.osc_message_log = osc_state.message_log.clone();
-                    // Taken, not cloned: each string message is delivered once.
-                    shared.osc_text = std::mem::take(&mut osc_state.text_inbox);
+                } else {
+                    log::warn!("OSC param_osc_addresses missing index {}", i);
                 }
+            }
+
+            // Apply app-published param values (e.g. vp404 pad-loaded
+            // flags) so the mirrors below — web and controller — see them.
+            let queued = shared
+                .app_param_queue
+                .lock()
+                .map(|mut g| std::mem::take(&mut *g))
+                .unwrap_or_default();
+            for (id, v) in queued {
+                shared.set_param_base(&id, v);
+            }
+
+            // Mirror engine values into the OSC state so changes made
+            // elsewhere (web UI, presets) reach the feedback target;
+            // set_value's delta guard suppresses echo of OSC-origin
+            // changes.
+            #[cfg(feature = "osc-feedback")]
+            {
+                osc_state.set_value("/rustjay/color/hue_shift", shared.hsb_params.hue_shift);
+                osc_state.set_value("/rustjay/color/saturation", shared.hsb_params.saturation);
+                osc_state.set_value("/rustjay/color/brightness", shared.hsb_params.brightness);
+                osc_state.set_value(
+                    "/rustjay/color/enabled",
+                    if shared.color_enabled { 1.0 } else { 0.0 },
+                );
+                osc_state.set_value("/rustjay/audio/amplitude", shared.audio.amplitude);
+                osc_state.set_value("/rustjay/audio/smoothing", shared.audio.smoothing);
+                for (i, desc) in descriptors.iter().enumerate() {
+                    if let Some(addr) = shared.param_osc_addresses.get(i)
+                        && let Some(v) = shared.get_param_base(&desc.id)
+                    {
+                        osc_state.set_value(addr, v);
+                    }
+                }
+            }
+
+            shared.osc_message_log = osc_state.message_log.clone();
+            // Taken, not cloned: each string message is delivered once.
+            shared.osc_text = std::mem::take(&mut osc_state.text_inbox);
+        }
     }
 
     pub(super) fn update_web(&mut self, state: &EngineState) -> Option<WebModulationUpdate> {
@@ -563,12 +559,10 @@ impl<P: EffectPlugin> App<P> {
             server.update_parameter("color/hue_shift", state.hsb_params.hue_shift);
             server.update_parameter("color/saturation", state.hsb_params.saturation);
             server.update_parameter("color/brightness", state.hsb_params.brightness);
-            server
-                .update_parameter("color/enabled", if state.color_enabled { 1.0 } else { 0.0 });
+            server.update_parameter("color/enabled", if state.color_enabled { 1.0 } else { 0.0 });
             server.update_parameter("audio/amplitude", state.audio.amplitude);
             server.update_parameter("audio/smoothing", state.audio.smoothing);
-            server
-                .update_parameter("audio/enabled", if state.audio.enabled { 1.0 } else { 0.0 });
+            server.update_parameter("audio/enabled", if state.audio.enabled { 1.0 } else { 0.0 });
             server.update_parameter(
                 "audio/normalize",
                 if state.audio.normalize { 1.0 } else { 0.0 },
@@ -589,7 +583,9 @@ impl<P: EffectPlugin> App<P> {
             for (i, desc) in descriptors.iter().enumerate() {
                 if let Some(addr) = state.param_osc_addresses.get(i) {
                     // OSC full addresses are "/rustjay/category/id"; web uses "category/id"
-                    let id = addr.strip_prefix("/rustjay/").unwrap_or(addr.trim_start_matches('/'));
+                    let id = addr
+                        .strip_prefix("/rustjay/")
+                        .unwrap_or(addr.trim_start_matches('/'));
                     let value = state.get_param_base(&desc.id).unwrap_or(desc.default);
                     server.update_parameter(id, value);
                 }
@@ -606,13 +602,14 @@ impl<P: EffectPlugin> App<P> {
                 };
                 // A GLES2 effect that owns its input reports it, as in the DRM loop.
                 #[cfg(feature = "gles2")]
-                let engine_input = match self.gles2_effect.as_ref().and_then(|e| e.get_input_state()) {
-                    Some(effect_input) => rustjay_control::InputStateJson {
-                        devices: engine_input.devices,
-                        ..effect_input
-                    },
-                    None => engine_input,
-                };
+                let engine_input =
+                    match self.gles2_effect.as_ref().and_then(|e| e.get_input_state()) {
+                        Some(effect_input) => rustjay_control::InputStateJson {
+                            devices: engine_input.devices,
+                            ..effect_input
+                        },
+                        None => engine_input,
+                    };
                 server.send_input_state(&engine_input);
                 server.input_dirty = false;
             }
@@ -636,8 +633,8 @@ impl<P: EffectPlugin> App<P> {
                 );
                 let midi_mappings: Vec<rustjay_core::MidiMappingSnapshot> =
                     if let Some(ref m) = self.midi_manager {
-                        match m.state().lock() { Ok(midi_st) => {
-                            midi_st
+                        match m.state().lock() {
+                            Ok(midi_st) => midi_st
                                 .mappings
                                 .iter()
                                 .map(|m| rustjay_core::MidiMappingSnapshot {
@@ -649,10 +646,11 @@ impl<P: EffectPlugin> App<P> {
                                     min_value: m.min_value,
                                     max_value: m.max_value,
                                 })
-                                .collect()
-                        } _ => {
-                            vec![]
-                        }}
+                                .collect(),
+                            _ => {
+                                vec![]
+                            }
+                        }
                     } else {
                         vec![]
                     };
@@ -682,7 +680,9 @@ impl<P: EffectPlugin> App<P> {
     }
 
     pub(super) fn finish_web_update(&mut self, modulation: Option<WebModulationUpdate>) {
-        let Some(ref mut server) = self.web_server else { return };
+        let Some(ref mut server) = self.web_server else {
+            return;
+        };
         if !server.is_running() {
             return;
         }
@@ -810,18 +810,18 @@ impl<P: EffectPlugin> App<P> {
                 {
                     if let Some(ref engine) = self.output_engine
                         && let Some(preview_id) = gui.output_preview_texture_id
-                            && let Some(preview_tex) = renderer.get_preview_texture(preview_id) {
-                                let preview_view = preview_tex
-                                    .create_view(&wgpu::TextureViewDescriptor::default());
-                                engine.blit_output_to(&mut encoder, &preview_view);
-                                any_work = true;
-                            }
+                        && let Some(preview_tex) = renderer.get_preview_texture(preview_id)
+                    {
+                        let preview_view =
+                            preview_tex.create_view(&wgpu::TextureViewDescriptor::default());
+                        engine.blit_output_to(&mut encoder, &preview_view);
+                        any_work = true;
+                    }
                 }
 
-                if any_work
-                    && let Some(ref mut engine) = self.output_engine {
-                        engine.enqueue_command(encoder.finish());
-                    }
+                if any_work && let Some(ref mut engine) = self.output_engine {
+                    engine.enqueue_command(encoder.finish());
+                }
             }
         } else if let (Some(ref mut renderer), Some(gui)) =
             (self.imgui_renderer.as_mut(), self.control_gui.as_ref())
@@ -861,16 +861,16 @@ impl<P: EffectPlugin> App<P> {
             {
                 if let Some(ref engine) = self.output_engine
                     && let Some(preview_id) = gui.output_preview_texture_id
-                        && let Some(preview_view) = renderer.get_preview_view(preview_id) {
-                            engine.blit_output_to(&mut encoder, preview_view);
-                            any_work = true;
-                        }
+                    && let Some(preview_view) = renderer.get_preview_view(preview_id)
+                {
+                    engine.blit_output_to(&mut encoder, preview_view);
+                    any_work = true;
+                }
             }
 
-            if any_work
-                && let Some(ref mut engine) = self.output_engine {
-                    engine.enqueue_command(encoder.finish());
-                }
+            if any_work && let Some(ref mut engine) = self.output_engine {
+                engine.enqueue_command(encoder.finish());
+            }
         }
     }
 }

@@ -9,7 +9,7 @@ mod isf_tab;
 use std::path::{Path, PathBuf};
 
 use isf_tab::IsfTab;
-use rustjay_isf::{last_shader_config_path, IsfEffect};
+use rustjay_isf::{IsfEffect, last_shader_config_path};
 
 fn main() -> anyhow::Result<()> {
     env_logger::Builder::from_default_env()

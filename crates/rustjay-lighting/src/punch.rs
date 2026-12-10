@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
-use crate::dmx::{Universe, DMX_UNIVERSE_SIZE};
+use crate::dmx::{DMX_UNIVERSE_SIZE, Universe};
 use crate::play::{MaskedFrame, ShowPlayer};
 use crate::rec::{RecEvent, RecWriter};
 
@@ -92,7 +92,12 @@ impl PunchRecorder {
     }
 
     fn record(&mut self, t_ms: u32, universe: u16, channel: u16, value: u8) {
-        let e = RecEvent { t_ms, universe, channel, value };
+        let e = RecEvent {
+            t_ms,
+            universe,
+            channel,
+            value,
+        };
         self.new_events.push(e);
         self.last.insert((universe, channel), value);
         if let Some(w) = &mut self.writer {
@@ -149,7 +154,12 @@ mod tests {
     use super::*;
 
     fn ev(t_ms: u32, universe: u16, channel: u16, value: u8) -> RecEvent {
-        RecEvent { t_ms, universe, channel, value }
+        RecEvent {
+            t_ms,
+            universe,
+            channel,
+            value,
+        }
     }
 
     #[test]
@@ -206,7 +216,12 @@ mod tests {
         // base t=4000 kept (after pass end 2000) — old take resumes.
         assert_eq!(
             take,
-            vec![ev(0, 1, 0, 100), ev(500, 1, 0, 150), ev(2000, 1, 0, 160), ev(4000, 1, 0, 0)]
+            vec![
+                ev(0, 1, 0, 100),
+                ev(500, 1, 0, 150),
+                ev(2000, 1, 0, 160),
+                ev(4000, 1, 0, 0)
+            ]
         );
     }
 
@@ -220,9 +235,15 @@ mod tests {
         r.input_universe(100, 1, &u);
         let take = r.finish().unwrap();
         assert!(take.contains(&ev(0, 2, 3, 99)));
-        assert!(take.contains(&ev(3000, 2, 3, 55)), "unpunched channel keeps its future");
+        assert!(
+            take.contains(&ev(3000, 2, 3, 55)),
+            "unpunched channel keeps its future"
+        );
         assert!(take.contains(&ev(100, 1, 0, 20)));
-        assert!(take.contains(&ev(0, 1, 0, 10)), "pre-punch base events are kept");
+        assert!(
+            take.contains(&ev(0, 1, 0, 10)),
+            "pre-punch base events are kept"
+        );
     }
 
     #[test]
@@ -243,8 +264,8 @@ mod tests {
 
     #[test]
     fn pass_file_streams_and_survives() {
-        let path = std::env::temp_dir()
-            .join(format!("rustjay-punch-{}.dmxrec", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("rustjay-punch-{}.dmxrec", std::process::id()));
         let mut r = PunchRecorder::start(Vec::new(), Some(&path)).unwrap();
         let mut u = [0u8; DMX_UNIVERSE_SIZE];
         u[0] = 42;

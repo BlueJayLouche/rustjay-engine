@@ -2,11 +2,11 @@
 //!
 //! Local camera capture using nokhwa.
 
+use nokhwa::Camera;
 use nokhwa::pixel_format::{RgbFormat, YuyvFormat};
 use nokhwa::utils::{
     CameraFormat, CameraIndex, FrameFormat, RequestedFormat, RequestedFormatType, Resolution,
 };
-use nokhwa::Camera;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
@@ -231,7 +231,10 @@ fn ensure_camera_authorized() -> bool {
                 return true;
             }
             1 | 2 => {
-                log::warn!("[Webcam] Camera access denied/restricted (status={}). Grant access in System Settings > Privacy & Security > Camera.", status);
+                log::warn!(
+                    "[Webcam] Camera access denied/restricted (status={}). Grant access in System Settings > Privacy & Security > Camera.",
+                    status
+                );
                 return false;
             }
             _ => {
@@ -324,7 +327,9 @@ fn loopback_exact_format(index: &CameraIndex) -> Option<RequestedFormat<'_>> {
 /// most-preferred to most-permissive.
 fn try_open_camera(index: CameraIndex, requested: CameraFormat) -> anyhow::Result<Camera> {
     if !ensure_camera_authorized() {
-        return Err(anyhow::anyhow!("Camera access not authorized. Grant access in System Settings > Privacy & Security > Camera."));
+        return Err(anyhow::anyhow!(
+            "Camera access not authorized. Grant access in System Settings > Privacy & Security > Camera."
+        ));
     }
 
     // Strategy 0 (Linux): a v4l2loopback device already has a producer-pinned
@@ -347,11 +352,7 @@ fn try_open_camera(index: CameraIndex, requested: CameraFormat) -> anyhow::Resul
     // smallest — one such device lists 320x240 first and would open there every
     // time, ignoring the resolution the UI requested.
     for frame_format in [requested.format(), FrameFormat::MJPEG, FrameFormat::NV12] {
-        let want = CameraFormat::new(
-            requested.resolution(),
-            frame_format,
-            requested.frame_rate(),
-        );
+        let want = CameraFormat::new(requested.resolution(), frame_format, requested.frame_rate());
         log::info!(
             "[Webcam] Trying requested {}x{}@{} {:?}...",
             want.width(),
@@ -433,7 +434,9 @@ fn try_open_camera(index: CameraIndex, requested: CameraFormat) -> anyhow::Resul
         &index,
         RequestedFormat::new::<RgbFormat>(RequestedFormatType::None),
     ) {
-        log::warn!("[Webcam] Fell back to NoPreference — resolution is whatever the device offered first");
+        log::warn!(
+            "[Webcam] Fell back to NoPreference — resolution is whatever the device offered first"
+        );
         return Ok(cam);
     }
 

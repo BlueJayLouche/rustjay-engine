@@ -9,8 +9,8 @@
 use crossbeam::channel::{self, Receiver, Sender as ChannelSender};
 use grafton_ndi::{BorrowedVideoFrame, Ndi, PixelFormat, Sender, SenderOptions};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 use std::thread;
 use std::time::{Duration, Instant};
@@ -110,7 +110,9 @@ impl NdiOutputSender {
         has_connections: Arc<AtomicBool>,
         running: Arc<AtomicBool>,
     ) {
-        let options = SenderOptions::new(&name).clock_video(true).clock_audio(false);
+        let options = SenderOptions::new(&name)
+            .clock_video(true)
+            .clock_audio(false);
 
         let sender = match Sender::new(&ndi, &options) {
             Ok(s) => s,
@@ -139,11 +141,7 @@ impl NdiOutputSender {
                 let count = sender.connection_count().unwrap_or(1);
                 let connected = count > 0;
                 if has_connections.swap(connected, Ordering::SeqCst) != connected {
-                    log::info!(
-                        "[NDI OUTPUT] '{}' receiver connections: {}",
-                        name,
-                        count
-                    );
+                    log::info!("[NDI OUTPUT] '{}' receiver connections: {}", name, count);
                 }
                 last_conn_check = Instant::now();
             }
@@ -325,8 +323,8 @@ mod tests {
             eprintln!("NDI runtime unavailable — skipping");
             return;
         }
-        let mut sender =
-            NdiOutputSender::new("rustjay-ndi-gating-test", 64, 64, false).expect("failed to create NDI sender");
+        let mut sender = NdiOutputSender::new("rustjay-ndi-gating-test", 64, 64, false)
+            .expect("failed to create NDI sender");
         assert!(
             sender.has_connections(),
             "connection state should start optimistic"

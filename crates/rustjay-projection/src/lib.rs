@@ -16,8 +16,8 @@ pub use dome::{DomeStage, DomemasterConfig, DomemasterParams, DomemasterResoluti
 
 pub mod warp;
 pub use warp::{
-    apply_homography, compute_forward_homography, BezierWarp, MeshPoint, WarpMesh, WarpMode,
-    WarpStage, DEFAULT_BEZIER_TESS, MAX_WARP_SUBDIVISIONS,
+    BezierWarp, DEFAULT_BEZIER_TESS, MAX_WARP_SUBDIVISIONS, MeshPoint, WarpMesh, WarpMode,
+    WarpStage, apply_homography, compute_forward_homography,
 };
 
 pub mod rotation;
@@ -25,34 +25,34 @@ pub use rotation::{RotationStage, RotationSync};
 
 pub mod matrix;
 pub use matrix::{
-    resolve_source_rects, AspectRatio, GridCellMapping, GridPosition, GridSize, InputGridConfig,
-    MatrixStage, MatrixSync, Orientation, Rect, VideoMatrixConfig, MAX_MAPPINGS,
+    AspectRatio, GridCellMapping, GridPosition, GridSize, InputGridConfig, MAX_MAPPINGS,
+    MatrixStage, MatrixSync, Orientation, Rect, VideoMatrixConfig, resolve_source_rects,
 };
 
 pub mod edge_blend;
-pub use edge_blend::{blend_alpha, EdgeBlendConfig, EdgeBlendEdge, EdgeBlendStage};
+pub use edge_blend::{EdgeBlendConfig, EdgeBlendEdge, EdgeBlendStage, blend_alpha};
 
 #[cfg(feature = "videowall")]
 pub mod videowall;
 #[cfg(feature = "videowall")]
 pub use videowall::{
-    enhance_for_detection, generate_marker, texture_to_gray_image, AprilTagAutoDetector,
-    AprilTagDetection, AprilTagDetector, AprilTagFamily, AutoDetectConfig, CalibSync,
-    DetectedScreen, TagGridStage,
+    AprilTagAutoDetector, AprilTagDetection, AprilTagDetector, AprilTagFamily, AutoDetectConfig,
+    CalibSync, DetectedScreen, TagGridStage, enhance_for_detection, generate_marker,
+    texture_to_gray_image,
 };
 pub mod slicer;
 pub use slicer::{
-    compute_dome_meshes, compute_projector_mesh, DomeGeometry, DomePreset, DomeSetup,
-    ProjectorConfig, SLICER_GRID_COLS, SLICER_GRID_ROWS,
+    DomeGeometry, DomePreset, DomeSetup, ProjectorConfig, SLICER_GRID_COLS, SLICER_GRID_ROWS,
+    compute_dome_meshes, compute_projector_mesh,
 };
 
 #[cfg(feature = "surface-import")]
 pub mod surface_import;
 #[cfg(feature = "surface-import")]
 pub use surface_import::{
-    contour_to_warp_mesh, detect_from_dxf, detect_from_file, detect_from_image, detect_from_rgba,
-    detect_from_svg, DetectedContour, DetectionMethod, DetectionParams, DetectionResult, HullMode,
-    ImportError, Surface,
+    DetectedContour, DetectionMethod, DetectionParams, DetectionResult, HullMode, ImportError,
+    Surface, contour_to_warp_mesh, detect_from_dxf, detect_from_file, detect_from_image,
+    detect_from_rgba, detect_from_svg,
 };
 
 pub mod headless;
@@ -67,7 +67,7 @@ pub use pixel_sampler::{PixelSampler, SamplerId};
 #[cfg(feature = "auto-edge-blend")]
 pub mod auto_blend;
 #[cfg(feature = "auto-edge-blend")]
-pub use auto_blend::{compute_auto_edge_blend, AutoBlendComputer, AutoBlendResult};
+pub use auto_blend::{AutoBlendComputer, AutoBlendResult, compute_auto_edge_blend};
 
 #[cfg(test)]
 pub(crate) mod test_harness;

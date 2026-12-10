@@ -54,8 +54,13 @@ impl DacOutput {
     /// replacing it. Both have to agree before light leaves the projector.
     pub fn open(id: &str, points_per_second: u32) -> anyhow::Result<Self> {
         let dac: Dac = laser_dac::open_device(id)?;
-        let (session, info) = dac.start_frame_session(FrameSessionConfig::new(points_per_second))?;
-        Ok(Self { session, info, points_per_second })
+        let (session, info) =
+            dac.start_frame_session(FrameSessionConfig::new(points_per_second))?;
+        Ok(Self {
+            session,
+            info,
+            points_per_second,
+        })
     }
 
     pub fn info(&self) -> &DacInfo {
@@ -132,7 +137,14 @@ mod tests {
     #[test]
     fn colours_become_full_scale_sixteen_bit() {
         let frame = LaserFrame {
-            points: vec![LaserPoint { x: 0.0, y: 0.0, r: 1.0, g: 0.5, b: 0.0, shape: 0 }],
+            points: vec![LaserPoint {
+                x: 0.0,
+                y: 0.0,
+                r: 1.0,
+                g: 0.5,
+                b: 0.0,
+                shape: 0,
+            }],
         };
 
         let points = to_dac_points(&frame);
@@ -146,7 +158,9 @@ mod tests {
     // up along every jump the optimiser inserted.
     #[test]
     fn a_blanked_point_has_no_intensity() {
-        let frame = LaserFrame { points: vec![LaserPoint::blanked(0.5, -0.5, 0)] };
+        let frame = LaserFrame {
+            points: vec![LaserPoint::blanked(0.5, -0.5, 0)],
+        };
 
         let points = to_dac_points(&frame);
 
@@ -157,7 +171,14 @@ mod tests {
     #[test]
     fn intensity_follows_the_brightest_channel() {
         let frame = LaserFrame {
-            points: vec![LaserPoint { x: 0.0, y: 0.0, r: 0.0, g: 0.25, b: 0.0, shape: 0 }],
+            points: vec![LaserPoint {
+                x: 0.0,
+                y: 0.0,
+                r: 0.0,
+                g: 0.25,
+                b: 0.0,
+                shape: 0,
+            }],
         };
 
         let points = to_dac_points(&frame);
@@ -168,7 +189,14 @@ mod tests {
     #[test]
     fn coordinates_pass_through_unchanged() {
         let frame = LaserFrame {
-            points: vec![LaserPoint { x: -1.0, y: 1.0, r: 1.0, g: 1.0, b: 1.0, shape: 0 }],
+            points: vec![LaserPoint {
+                x: -1.0,
+                y: 1.0,
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                shape: 0,
+            }],
         };
 
         let points = to_dac_points(&frame);

@@ -39,9 +39,7 @@ impl AtlasLayout {
     /// `segments` yields `(cols, rows, region)` for each segment. Tiles are laid
     /// left-to-right; atlas height is the maximum row count. This is simple and
     /// predictable — shelf packing can be swapped in later without API changes.
-    pub fn from_segments(
-        segments: impl IntoIterator<Item = ([u32; 2], [f32; 4])>,
-    ) -> Self {
+    pub fn from_segments(segments: impl IntoIterator<Item = ([u32; 2], [f32; 4])>) -> Self {
         let mut tiles = Vec::new();
         let mut x = 0u32;
         let mut height = 0u32;
@@ -187,8 +185,8 @@ impl ProjectionStage for SampleStage {
             };
             // Rebuild this tile's bind group when its source pointer changed, or
             // when a master-backed tile sees a new master view.
-            let needs_rebuild = tile.cached_src_ptr != Some(src_ptr)
-                || (tile.source.is_none() && master_changed);
+            let needs_rebuild =
+                tile.cached_src_ptr != Some(src_ptr) || (tile.source.is_none() && master_changed);
             if needs_rebuild || tile.bind_group.is_none() {
                 tile.bind_group = Some(self.blit.create_bind_group_nearest_with_uniform(
                     ctx.device,

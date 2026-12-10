@@ -207,12 +207,10 @@ impl EguiControlGui {
         ui.label(format!("Frame Time: {:.2} ms", frame_time_ms));
         ui.collapsing("Frame breakdown", |ui| {
             ui.label(
-                egui::RichText::new(format!("CPU update:  {:>5.2} ms", cpu_update_ms))
-                    .monospace(),
+                egui::RichText::new(format!("CPU update:  {:>5.2} ms", cpu_update_ms)).monospace(),
             );
             ui.label(
-                egui::RichText::new(format!("GPU encode:  {:>5.2} ms", gpu_encode_ms))
-                    .monospace(),
+                egui::RichText::new(format!("GPU encode:  {:>5.2} ms", gpu_encode_ms)).monospace(),
             );
             ui.label(
                 egui::RichText::new(format!("Present wait:{:>5.2} ms", present_wait_ms))
@@ -270,7 +268,10 @@ impl EguiControlGui {
                 .selected_text(all[current_idx].label())
                 .show_ui(ui, |ui| {
                     for (i, &mode) in all.iter().enumerate() {
-                        if ui.selectable_label(current_idx == i, mode.label()).clicked() {
+                        if ui
+                            .selectable_label(current_idx == i, mode.label())
+                            .clicked()
+                        {
                             let mut state =
                                 self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
                             state.present_mode = mode;

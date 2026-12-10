@@ -155,7 +155,13 @@ impl BlitPipeline {
         }
     }
 
-    pub fn set_uv_transform(&self, queue: &wgpu::Queue, scale: [f32; 2], offset: [f32; 2], uv_crop: [f32; 4]) {
+    pub fn set_uv_transform(
+        &self,
+        queue: &wgpu::Queue,
+        scale: [f32; 2],
+        offset: [f32; 2],
+        uv_crop: [f32; 4],
+    ) {
         queue.write_buffer(
             &self.params_buffer,
             0,
@@ -204,7 +210,12 @@ impl BlitPipeline {
         source_view: &wgpu::TextureView,
         sampler: &wgpu::Sampler,
     ) -> wgpu::BindGroup {
-        self.create_bind_group_with_sampler_and_uniform(device, source_view, sampler, &self.params_buffer)
+        self.create_bind_group_with_sampler_and_uniform(
+            device,
+            source_view,
+            sampler,
+            &self.params_buffer,
+        )
     }
 
     fn create_bind_group_with_sampler_and_uniform(
@@ -506,7 +517,9 @@ mod tests {
             device.poll(wgpu::PollType::Poll).ok();
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        let data = slice.get_mapped_range().expect("buffer mapped by map_async");
+        let data = slice
+            .get_mapped_range()
+            .expect("buffer mapped by map_async");
         let mut out = Vec::with_capacity((width * height * 4) as usize);
         for row in 0..height {
             let start = (row * bytes_per_row) as usize;

@@ -109,9 +109,10 @@ impl EguiRenderer {
     /// Handle window event
     pub fn handle_event(&mut self, event: &winit::event::Event<()>) {
         if let winit::event::Event::WindowEvent { window_id, event } = event
-            && *window_id == self.window.id() {
-                let _ = self.state.on_window_event(&self.window, event);
-            }
+            && *window_id == self.window.id()
+        {
+            let _ = self.state.on_window_event(&self.window, event);
+        }
     }
 
     /// Set display size (in logical points)
@@ -239,7 +240,11 @@ impl EguiRenderer {
         self.close_requested |= full_output
             .viewport_output
             .get(&egui::ViewportId::ROOT)
-            .is_some_and(|v| v.commands.iter().any(|c| matches!(c, egui::ViewportCommand::Close)));
+            .is_some_and(|v| {
+                v.commands
+                    .iter()
+                    .any(|c| matches!(c, egui::ViewportCommand::Close))
+            });
 
         // Handle platform output (cursor, clipboard, etc.)
         self.state

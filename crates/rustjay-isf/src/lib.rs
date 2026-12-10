@@ -19,8 +19,8 @@ pub mod isf;
 pub mod params;
 
 pub use compile::{
-    generate_wgsl, FieldTy, InputField, IsfManifest, TextureBinding, Transpiled, UniformIndex,
-    MAX_ISF_UNIFORMS,
+    FieldTy, InputField, IsfManifest, MAX_ISF_UNIFORMS, TextureBinding, Transpiled, UniformIndex,
+    generate_wgsl,
 };
 pub use effect::{IsfEffect, IsfState, IsfUniforms};
 pub use params::{isf_inputs_to_default_values, isf_inputs_to_parameters};

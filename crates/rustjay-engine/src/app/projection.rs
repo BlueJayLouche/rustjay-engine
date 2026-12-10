@@ -3,9 +3,9 @@
 //! Only compiled when the `projection` feature is enabled.
 
 use rustjay_core::NotificationLevel;
+use rustjay_io::{OutputManager, RecorderCodec};
 use rustjay_projection::stage::ProjectionStage;
 use rustjay_projection::{AtlasLayout, HeadlessOutput, PixelSampler, SamplerId};
-use rustjay_io::{OutputManager, RecorderCodec};
 use std::path::Path;
 use std::sync::Arc;
 use winit::window::Window;
@@ -297,9 +297,10 @@ impl ProjectorOutput {
                 }));
             }
             if let Some(ref record_tex) = self.record_texture {
-                let mut copy_encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("Projector Record Copy"),
-                });
+                let mut copy_encoder =
+                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("Projector Record Copy"),
+                    });
                 copy_encoder.copy_texture_to_texture(
                     wgpu::TexelCopyTextureInfo {
                         texture: &surface_texture.texture,
@@ -361,10 +362,11 @@ impl ProjectorOutput {
     /// Stop recording this projector's output (leaves other sinks running).
     pub fn stop_recording(&mut self) {
         if let Some(manager) = self.record_manager.as_mut()
-            && manager.is_recording() {
-                manager.stop_recording();
-                log::info!("Stopped projector recording");
-            }
+            && manager.is_recording()
+        {
+            manager.stop_recording();
+            log::info!("Stopped projector recording");
+        }
     }
 
     pub fn is_recording(&self) -> bool {
@@ -618,8 +620,8 @@ impl ProjectionSubsystem {
         window_attrs: winit::window::WindowAttributes,
         fullscreen_monitor: Option<usize>,
         stage_factory: impl FnOnce(&wgpu::Device, wgpu::TextureFormat) -> Vec<Box<dyn ProjectionStage>>
-            + Send
-            + 'static,
+        + Send
+        + 'static,
     ) {
         self.pending.push(PendingProjector {
             window_attrs,
@@ -639,8 +641,8 @@ impl ProjectionSubsystem {
         &mut self,
         window_attrs: winit::window::WindowAttributes,
         stage_factory: impl FnOnce(&wgpu::Device, wgpu::TextureFormat) -> Vec<Box<dyn ProjectionStage>>
-            + Send
-            + 'static,
+        + Send
+        + 'static,
     ) {
         self.pending.push(PendingProjector {
             window_attrs,
@@ -715,8 +717,8 @@ impl ProjectionSubsystem {
                 }
             };
             let caps = temp_surface.get_capabilities(adapter);
-            let format = pick_projector_format(&caps.formats)
-                .unwrap_or(wgpu::TextureFormat::Bgra8Unorm);
+            let format =
+                pick_projector_format(&caps.formats).unwrap_or(wgpu::TextureFormat::Bgra8Unorm);
             drop(temp_surface);
 
             let stages = (pending.stage_factory)(&device, format);
@@ -779,8 +781,7 @@ impl ProjectionSubsystem {
                         if let winit::keyboard::Key::Named(winit::keyboard::NamedKey::Shift) =
                             &event.logical_key
                         {
-                            *shift_pressed =
-                                event.state == winit::event::ElementState::Pressed;
+                            *shift_pressed = event.state == winit::event::ElementState::Pressed;
                         }
                         if should_toggle_projector_fullscreen(
                             &event.logical_key,
@@ -829,9 +830,10 @@ impl ProjectionSubsystem {
         if index < self.headless_outputs.len() {
             self.headless_outputs.remove(index);
             if index < self.headless_managers.len()
-                && let Some(mut mgr) = self.headless_managers.remove(index) {
-                    mgr.shutdown();
-                }
+                && let Some(mut mgr) = self.headless_managers.remove(index)
+            {
+                mgr.shutdown();
+            }
         }
     }
 
@@ -861,7 +863,8 @@ impl ProjectionSubsystem {
         };
         let id = SamplerId(self.next_sampler_id);
         self.next_sampler_id += 1;
-        self.sampler_outputs.insert(id, PixelSampler::new(&device, layout));
+        self.sampler_outputs
+            .insert(id, PixelSampler::new(&device, layout));
         Some(id)
     }
 
@@ -913,9 +916,10 @@ impl ProjectionSubsystem {
         const MIN_INTERVAL: std::time::Duration = std::time::Duration::from_micros(16_666); // ~60 Hz
         let now = std::time::Instant::now();
         if let Some(last) = self.last_render
-            && now.duration_since(last) < MIN_INTERVAL {
-                return;
-            }
+            && now.duration_since(last) < MIN_INTERVAL
+        {
+            return;
+        }
         self.last_render = Some(now);
         for proj in &mut self.projectors {
             proj.render(device, queue, source_view, source_texture, source_size);
@@ -924,7 +928,13 @@ impl ProjectionSubsystem {
             preview.render(device, queue, source_view, source_texture, source_size);
         }
         for i in 0..self.headless_outputs.len() {
-            self.headless_outputs[i].render(device, queue, source_view, source_texture, source_size);
+            self.headless_outputs[i].render(
+                device,
+                queue,
+                source_view,
+                source_texture,
+                source_size,
+            );
             // The BGRA offscreen feeds the recorder and every sender directly,
             // no swizzle. `submit_frame` does its own async readback for the
             // CPU-path sinks (NDI/V4L2/recorder) and hands Syphon the texture.
@@ -955,7 +965,9 @@ impl ProjectionSubsystem {
         fps: f32,
         codec: RecorderCodec,
     ) -> anyhow::Result<()> {
-        let proj = self.projectors.get_mut(index)
+        let proj = self
+            .projectors
+            .get_mut(index)
             .ok_or_else(|| anyhow::anyhow!("Projector index {index} out of range"))?;
         proj.start_recording(path, fps, codec)
     }
@@ -979,7 +991,9 @@ impl ProjectionSubsystem {
     }
 
     pub fn is_projector_fullscreen(&self, index: usize) -> Option<bool> {
-        self.projectors.get(index).map(ProjectorOutput::is_fullscreen)
+        self.projectors
+            .get(index)
+            .map(ProjectorOutput::is_fullscreen)
     }
 
     // ── Projector output senders (NDI / Syphon / Spout / V4L2) ──────────────
@@ -1256,11 +1270,8 @@ mod tests {
             "Projector \"Kovvboj Projector 2 - Stage Right\" surface creation failed: adapter unavailable"
         );
 
-        let fallback = ProjectionNotification::monitor_fallback(
-            "Kovvboj Projector 2 - Stage Right",
-            3,
-            2,
-        );
+        let fallback =
+            ProjectionNotification::monitor_fallback("Kovvboj Projector 2 - Stage Right", 3, 2);
         assert_eq!(fallback.level, NotificationLevel::Warning);
         assert_eq!(
             fallback.message,

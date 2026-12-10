@@ -33,13 +33,23 @@ pub struct Rect {
 
 impl Rect {
     pub fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
-        Self { x, y, width, height }
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
     }
 }
 
 impl Default for Rect {
     fn default() -> Self {
-        Self { x: 0.0, y: 0.0, width: 1.0, height: 1.0 }
+        Self {
+            x: 0.0,
+            y: 0.0,
+            width: 1.0,
+            height: 1.0,
+        }
     }
 }
 
@@ -83,7 +93,10 @@ pub enum AspectRatio {
     Ratio16_10,
     Ratio1_1,
     Ratio21_9,
-    Custom { w: u32, h: u32 },
+    Custom {
+        w: u32,
+        h: u32,
+    },
 }
 
 impl AspectRatio {
@@ -133,7 +146,10 @@ impl AspectRatio {
         if min_diff < 0.1 {
             best
         } else {
-            Self::Custom { w: (width * 100.0) as u32, h: (height * 100.0) as u32 }
+            Self::Custom {
+                w: (width * 100.0) as u32,
+                h: (height * 100.0) as u32,
+            }
         }
     }
 }
@@ -178,7 +194,12 @@ pub struct GridPosition {
 
 impl GridPosition {
     pub fn new(col: f32, row: f32, width: f32, height: f32) -> Self {
-        Self { col, row, width, height }
+        Self {
+            col,
+            row,
+            width,
+            height,
+        }
     }
     /// Convert to a normalized 0..1 rect given the output grid dimensions.
     pub fn to_normalized_rect(&self, total_cols: u32, total_rows: u32) -> Rect {
@@ -294,7 +315,8 @@ impl GridCellMapping {
 
     /// Destination rect in output UV.
     pub fn dest_rect(&self, output_grid: GridSize) -> Rect {
-        self.output_position.to_normalized_rect(output_grid.columns, output_grid.rows)
+        self.output_position
+            .to_normalized_rect(output_grid.columns, output_grid.rows)
     }
 }
 
@@ -365,7 +387,10 @@ pub struct InputGridConfig {
 
 impl InputGridConfig {
     pub fn new(grid_size: GridSize) -> Self {
-        Self { grid_size, mappings: Vec::new() }
+        Self {
+            grid_size,
+            mappings: Vec::new(),
+        }
     }
     pub fn add_mapping(&mut self, m: GridCellMapping) {
         self.mappings.push(m);
@@ -376,7 +401,10 @@ impl InputGridConfig {
         let cols = self.grid_size.columns.max(1) as usize;
         for i in 0..self.grid_size.total() as usize {
             let (col, row) = ((i % cols) as f32, (i / cols) as f32);
-            self.mappings.push(GridCellMapping::new(i, GridPosition::new(col, row, 1.0, 1.0)));
+            self.mappings.push(GridCellMapping::new(
+                i,
+                GridPosition::new(col, row, 1.0, 1.0),
+            ));
         }
     }
 }
@@ -656,8 +684,14 @@ impl MatrixStage {
             label: Some("Matrix Uniform Bind Group"),
             layout: &uniform_bgl,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniforms_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: mappings_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniforms_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: mappings_buffer.as_entire_binding(),
+                },
             ],
         });
 
@@ -756,20 +790,21 @@ impl ProjectionStage for MatrixStage {
 
         let input_ptr = input as *const _ as usize;
         if self.cached_input_ptr != Some(input_ptr) || self.cached_tex_bind_group.is_none() {
-            self.cached_tex_bind_group = Some(ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("Matrix Texture Bind Group"),
-                layout: &self.pipeline.get_bind_group_layout(0),
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(input),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                ],
-            }));
+            self.cached_tex_bind_group =
+                Some(ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("Matrix Texture Bind Group"),
+                    layout: &self.pipeline.get_bind_group_layout(0),
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(input),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        },
+                    ],
+                }));
             self.cached_input_ptr = Some(input_ptr);
         }
         let tex_bind_group = self.cached_tex_bind_group.as_ref().unwrap();
@@ -850,8 +885,9 @@ mod tests {
     fn wall_config(cells: &[([f32; 2], [f32; 2])]) -> VideoMatrixConfig {
         let mut cfg = VideoMatrixConfig::new(GridSize::new(cells.len().max(1) as u32, 1));
         for (i, (c, s)) in cells.iter().enumerate() {
-            cfg.input_grid
-                .add_mapping(GridCellMapping::new(i, GridPosition::default()).with_wall_geometry(*c, *s));
+            cfg.input_grid.add_mapping(
+                GridCellMapping::new(i, GridPosition::default()).with_wall_geometry(*c, *s),
+            );
         }
         cfg
     }
@@ -900,9 +936,18 @@ mod tests {
             // cell0→cell2 has BOTH dx and dy: the same scalar must reproduce both.
             let ref_dx2 = cells[2].0[0] - cells[0].0[0];
             let ref_dy2 = cells[2].0[1] - cells[0].0[1];
-            assert!((c2[0] - c0[0] - ref_dx2 * sx).abs() < 1e-3, "A={a}: x not uniform");
-            assert!((c2[1] - c0[1] - ref_dy2 * sx).abs() < 1e-3, "A={a}: y not uniform (per-axis spread)");
-            assert!((c1[1] - c0[1] - ref_dy * sx).abs() < 1e-3, "A={a}: y spread detected");
+            assert!(
+                (c2[0] - c0[0] - ref_dx2 * sx).abs() < 1e-3,
+                "A={a}: x not uniform"
+            );
+            assert!(
+                (c2[1] - c0[1] - ref_dy2 * sx).abs() < 1e-3,
+                "A={a}: y not uniform (per-axis spread)"
+            );
+            assert!(
+                (c1[1] - c0[1] - ref_dy * sx).abs() < 1e-3,
+                "A={a}: y spread detected"
+            );
             prev_scale_x = Some(sx);
         }
         assert!(prev_scale_x.is_some());
@@ -919,7 +964,10 @@ mod tests {
         for a in [16.0 / 9.0_f32, 4.0 / 3.0, 9.0 / 16.0] {
             let r = resolve_source_rects(&cfg, a)[0];
             let pixel_aspect = (r.width * a) / r.height;
-            assert!((pixel_aspect - 3.0 / 4.0).abs() < 1e-3, "A={a}: aspect {pixel_aspect}");
+            assert!(
+                (pixel_aspect - 3.0 / 4.0).abs() < 1e-3,
+                "A={a}: aspect {pixel_aspect}"
+            );
         }
     }
 
@@ -968,7 +1016,10 @@ mod tests {
         cfg.input_grid.add_mapping(
             GridCellMapping::new(0, GridPosition::new(0.0, 0.0, 0.5, 1.0)), // left half of 1×1
         );
-        let sync = Arc::new(Mutex::new(MatrixSync { config: cfg, version: 1 }));
+        let sync = Arc::new(Mutex::new(MatrixSync {
+            config: cfg,
+            version: 1,
+        }));
 
         let mut stage = MatrixStage::new(&device, wgpu::TextureFormat::Rgba8Unorm, sync);
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -1029,7 +1080,11 @@ mod tests {
         queue: &wgpu::Queue,
         rgba: [u8; 4],
     ) -> (wgpu::Texture, wgpu::TextureView) {
-        let size = wgpu::Extent3d { width: 2, height: 2, depth_or_array_layers: 1 };
+        let size = wgpu::Extent3d {
+            width: 2,
+            height: 2,
+            depth_or_array_layers: 1,
+        };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Test Input"),
             size,
@@ -1049,7 +1104,11 @@ mod tests {
                 aspect: wgpu::TextureAspect::All,
             },
             &data,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(2 * 4), rows_per_image: None },
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(2 * 4),
+                rows_per_image: None,
+            },
             size,
         );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -1059,7 +1118,11 @@ mod tests {
     fn output_texture(device: &wgpu::Device, w: u32, h: u32) -> (wgpu::Texture, wgpu::TextureView) {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Test Output"),
-            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -1101,7 +1164,11 @@ mod tests {
                     rows_per_image: Some(height),
                 },
             },
-            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
         );
         queue.submit(std::iter::once(encoder.finish()));
 
@@ -1118,7 +1185,9 @@ mod tests {
             device.poll(wgpu::PollType::Poll).ok();
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        let data = slice.get_mapped_range().expect("buffer mapped by map_async");
+        let data = slice
+            .get_mapped_range()
+            .expect("buffer mapped by map_async");
         let mut out = Vec::with_capacity((width * height * 4) as usize);
         for row in 0..height {
             let s = (row * bytes_per_row) as usize;

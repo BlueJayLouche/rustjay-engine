@@ -76,8 +76,15 @@ impl MatrixTab {
             Ok(img) => {
                 let rgba = img.to_rgba8();
                 let (w, h) = (rgba.width(), rgba.height());
-                let ci = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba.as_raw());
-                self.photo_tex = Some(ui.ctx().load_texture("calib_photo", ci, egui::TextureOptions::LINEAR));
+                let ci = egui::ColorImage::from_rgba_unmultiplied(
+                    [w as usize, h as usize],
+                    rgba.as_raw(),
+                );
+                self.photo_tex = Some(ui.ctx().load_texture(
+                    "calib_photo",
+                    ci,
+                    egui::TextureOptions::LINEAR,
+                ));
                 self.photo_aspect = w as f32 / h.max(1) as f32;
             }
             Err(e) => log::error!("load photo texture failed: {e}"),
@@ -124,9 +131,7 @@ impl MatrixTab {
         // Spawn the projector window at runtime via the engine's projection handle.
         if let Some(handle) = engine.projection_handle.as_ref() {
             let mut guard = handle.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(sub) =
-                guard.downcast_mut::<rustjay_engine::ProjectionSubsystem>()
-            {
+            if let Some(sub) = guard.downcast_mut::<rustjay_engine::ProjectionSubsystem>() {
                 let m = out.matrix.clone();
                 #[cfg(feature = "videowall")]
                 let c = out.calib.clone();
@@ -135,12 +140,13 @@ impl MatrixTab {
                     .with_inner_size(winit::dpi::LogicalSize::new(960.0, 540.0));
                 sub.add_projector(attrs, None, move |device, format| {
                     #[allow(unused_mut)]
-                    let mut stages: Vec<Box<dyn rustjay_projection::ProjectionStage>> =
-                        vec![Box::new(rustjay_projection::MatrixStage::new(
-                            device,
-                            format,
-                            m.clone(),
-                        ))];
+                    let mut stages: Vec<
+                        Box<dyn rustjay_projection::ProjectionStage>,
+                    > = vec![Box::new(rustjay_projection::MatrixStage::new(
+                        device,
+                        format,
+                        m.clone(),
+                    ))];
                     #[cfg(feature = "videowall")]
                     stages.push(Box::new(rustjay_projection::TagGridStage::new(
                         device,
@@ -159,7 +165,13 @@ impl MatrixTab {
             names: self.names.clone(),
             configs: outs
                 .iter()
-                .map(|o| o.matrix.lock().unwrap_or_else(|e| e.into_inner()).config.clone())
+                .map(|o| {
+                    o.matrix
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .config
+                        .clone()
+                })
                 .collect(),
         };
         drop(outs);
@@ -180,7 +192,10 @@ impl MatrixTab {
     }
 
     fn load_profile(&mut self) {
-        let Some(path) = rfd::FileDialog::new().add_filter("JSON", &["json"]).pick_file() else {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("JSON", &["json"])
+            .pick_file()
+        else {
             return;
         };
         let profile: Profile = match std::fs::read_to_string(&path)
@@ -196,7 +211,10 @@ impl MatrixTab {
         // Apply to existing outputs by index (does not add/remove windows).
         let outs = self.outputs.lock().unwrap_or_else(|e| e.into_inner());
         for (o, cfg) in outs.iter().zip(profile.configs) {
-            o.matrix.lock().unwrap_or_else(|e| e.into_inner()).set_config(cfg);
+            o.matrix
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .set_config(cfg);
         }
         for (n, name) in self.names.iter_mut().zip(profile.names) {
             *n = name;
@@ -207,9 +225,7 @@ impl MatrixTab {
         // ── Output selector ───────────────────────────────────────────────
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("output_sel")
-                .selected_text(
-                    self.names.get(self.selected).cloned().unwrap_or_default(),
-                )
+                .selected_text(self.names.get(self.selected).cloned().unwrap_or_default())
                 .show_ui(ui, |ui| {
                     for (i, name) in self.names.iter().enumerate() {
                         ui.selectable_value(&mut self.selected, i, name);
@@ -239,7 +255,12 @@ impl MatrixTab {
             return;
         };
 
-        let mut cfg = out.matrix.lock().unwrap_or_else(|e| e.into_inner()).config.clone();
+        let mut cfg = out
+            .matrix
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .config
+            .clone();
         let mut dirty = false;
 
         // ── Grid ──────────────────────────────────────────────────────────
@@ -287,9 +308,11 @@ impl MatrixTab {
         #[cfg(feature = "videowall")]
         {
             ui.horizontal(|ui| {
-                let mut active =
-                    out.calib.lock().unwrap_or_else(|e| e.into_inner()).active;
-                if ui.checkbox(&mut active, "Calibrate (show tag grid)").changed() {
+                let mut active = out.calib.lock().unwrap_or_else(|e| e.into_inner()).active;
+                if ui
+                    .checkbox(&mut active, "Calibrate (show tag grid)")
+                    .changed()
+                {
                     out.calib
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -303,7 +326,9 @@ impl MatrixTab {
             ui.horizontal(|ui| {
                 ui.label("Tag fill:");
                 ui.add(egui::Slider::new(&mut self.tag_fill, 0.1..=1.0).fixed_decimals(2))
-                    .on_hover_text("detected tag size ÷ screen short side — lower makes cells bigger");
+                    .on_hover_text(
+                        "detected tag size ÷ screen short side — lower makes cells bigger",
+                    );
                 ui.checkbox(&mut self.enhance, "Enhance");
             });
             ui.horizontal(|ui| {
@@ -314,7 +339,10 @@ impl MatrixTab {
                 {
                     self.load_photo_tex(ui, &path);
                     if let Some(new_cfg) = self.run_photo_detect(&path, cfg.output_grid) {
-                        out.matrix.lock().unwrap_or_else(|e| e.into_inner()).set_config(new_cfg.clone());
+                        out.matrix
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .set_config(new_cfg.clone());
                         cfg = new_cfg;
                     }
                     self.last_photo = Some(path);
@@ -323,7 +351,10 @@ impl MatrixTab {
                     let path = self.last_photo.clone().unwrap();
                     self.load_photo_tex(ui, &path);
                     if let Some(new_cfg) = self.run_photo_detect(&path, cfg.output_grid) {
-                        out.matrix.lock().unwrap_or_else(|e| e.into_inner()).set_config(new_cfg.clone());
+                        out.matrix
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .set_config(new_cfg.clone());
                         cfg = new_cfg;
                     }
                 }
@@ -345,7 +376,10 @@ impl MatrixTab {
         let (ptex, paspect) = if self.show_photo && self.photo_tex.is_some() {
             (self.photo_tex.as_ref().map(|t| t.id()), self.photo_aspect)
         } else {
-            (engine.stage_preview_texture_id.map(egui::TextureId::User), master_aspect)
+            (
+                engine.stage_preview_texture_id.map(egui::TextureId::User),
+                master_aspect,
+            )
         };
         #[cfg(not(feature = "videowall"))]
         let (ptex, paspect) = (
@@ -425,7 +459,11 @@ impl MatrixTab {
                         let aspect = if wy > 0.0 { wx / wy } else { 1.0 };
                         ui.label("size");
                         if ui
-                            .add(egui::DragValue::new(&mut wy).speed(0.002).range(0.001..=3.0))
+                            .add(
+                                egui::DragValue::new(&mut wy)
+                                    .speed(0.002)
+                                    .range(0.001..=3.0),
+                            )
                             .changed()
                         {
                             wx = wy * aspect;
@@ -445,15 +483,27 @@ impl MatrixTab {
                         ui.label("    adj:");
                         ui.label("b");
                         dirty |= ui
-                            .add(egui::DragValue::new(&mut m.brightness).speed(0.01).range(0.0..=2.0))
+                            .add(
+                                egui::DragValue::new(&mut m.brightness)
+                                    .speed(0.01)
+                                    .range(0.0..=2.0),
+                            )
                             .changed();
                         ui.label("c");
                         dirty |= ui
-                            .add(egui::DragValue::new(&mut m.contrast).speed(0.01).range(0.0..=2.0))
+                            .add(
+                                egui::DragValue::new(&mut m.contrast)
+                                    .speed(0.01)
+                                    .range(0.0..=2.0),
+                            )
                             .changed();
                         ui.label("g");
                         dirty |= ui
-                            .add(egui::DragValue::new(&mut m.gamma).speed(0.01).range(0.1..=3.0))
+                            .add(
+                                egui::DragValue::new(&mut m.gamma)
+                                    .speed(0.01)
+                                    .range(0.1..=3.0),
+                            )
                             .changed();
                     });
                 });
@@ -465,7 +515,10 @@ impl MatrixTab {
             if ui.button("💾 Save profile").clicked() {
                 // write back any pending edit first
                 if dirty {
-                    out.matrix.lock().unwrap_or_else(|e| e.into_inner()).set_config(cfg.clone());
+                    out.matrix
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .set_config(cfg.clone());
                     dirty = false;
                 }
                 self.save_profile();
@@ -476,7 +529,10 @@ impl MatrixTab {
         });
 
         if dirty {
-            out.matrix.lock().unwrap_or_else(|e| e.into_inner()).set_config(cfg);
+            out.matrix
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .set_config(cfg);
         }
     }
 }
@@ -486,7 +542,12 @@ impl AnyEguiTab for MatrixTab {
         "Matrix"
     }
 
-    fn draw(&mut self, ui: &mut egui::Ui, _app_state: &mut dyn std::any::Any, engine: &mut EngineState) {
+    fn draw(
+        &mut self,
+        ui: &mut egui::Ui,
+        _app_state: &mut dyn std::any::Any,
+        engine: &mut EngineState,
+    ) {
         ui.push_id("videowall_matrix_tab", |ui| self.draw_inner(ui, engine));
     }
 }
@@ -494,7 +555,12 @@ impl AnyEguiTab for MatrixTab {
 /// Live master-output preview with the sampled source-rects drawn over it, so
 /// you can see which areas each cell pulls from. The master output (passthrough
 /// of the source) backs the canvas; input UV maps 1:1 to it.
-fn draw_preview(ui: &mut egui::Ui, preview: Option<egui::TextureId>, aspect: f32, cfg: &VideoMatrixConfig) {
+fn draw_preview(
+    ui: &mut egui::Ui,
+    preview: Option<egui::TextureId>,
+    aspect: f32,
+    cfg: &VideoMatrixConfig,
+) {
     // Fit width, cap height, keep aspect.
     let mut cw = ui.available_width().min(640.0);
     let mut ch = cw / aspect;
@@ -536,11 +602,19 @@ fn draw_preview(ui: &mut egui::Ui, preview: Option<egui::TextureId>, aspect: f32
         .zip(rects)
     {
         let r = egui::Rect::from_min_size(
-            egui::pos2(rect.min.x + s.x * rect.width(), rect.min.y + s.y * rect.height()),
+            egui::pos2(
+                rect.min.x + s.x * rect.width(),
+                rect.min.y + s.y * rect.height(),
+            ),
             egui::vec2(s.width * rect.width(), s.height * rect.height()),
         );
         let color = egui::Color32::from_rgb(0, 220, 120);
-        painter.rect_stroke(r, egui::CornerRadius::ZERO, egui::Stroke::new(2.0_f32, color), egui::StrokeKind::Inside);
+        painter.rect_stroke(
+            r,
+            egui::CornerRadius::ZERO,
+            egui::Stroke::new(2.0_f32, color),
+            egui::StrokeKind::Inside,
+        );
         let label = match m.display_id {
             Some(id) => format!("{i}·#{id}"),
             None => format!("{i}"),
@@ -556,8 +630,16 @@ fn draw_preview(ui: &mut egui::Ui, preview: Option<egui::TextureId>, aspect: f32
 }
 
 fn aspect_label(a: AspectRatio) -> &'static str {
-    ASPECTS.iter().find(|(x, _)| *x == a).map(|(_, l)| *l).unwrap_or("?")
+    ASPECTS
+        .iter()
+        .find(|(x, _)| *x == a)
+        .map(|(_, l)| *l)
+        .unwrap_or("?")
 }
 fn orient_label(o: Orientation) -> &'static str {
-    ORIENTS.iter().find(|(x, _)| *x == o).map(|(_, l)| *l).unwrap_or("?")
+    ORIENTS
+        .iter()
+        .find(|(x, _)| *x == o)
+        .map(|(_, l)| *l)
+        .unwrap_or("?")
 }

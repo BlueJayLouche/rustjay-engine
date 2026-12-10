@@ -1,17 +1,17 @@
 #[allow(unused_imports)] // Arc is used only by the macOS/recording cfg paths below
 use std::sync::Arc;
 
-pub mod recorder;
+#[cfg(feature = "led")]
+pub mod led_output;
 #[cfg(feature = "ndi")]
 pub mod ndi_output;
+pub mod recorder;
 #[cfg(target_os = "windows")]
 pub mod spout_output;
 #[cfg(target_os = "macos")]
 pub mod syphon_output;
 #[cfg(target_os = "linux")]
 pub mod v4l2_output;
-#[cfg(feature = "led")]
-pub mod led_output;
 
 #[cfg(feature = "ndi")]
 use ndi_output::NdiOutputSender;
@@ -105,16 +105,18 @@ impl ReadbackPool {
                         // Return the unmapped buffer to the slot cache so submit_copy
                         // can reuse it next frame without a GPU allocator call.
                         let buf_size = stride as u64 * (h as u64);
-                        let buf =
-                            match std::mem::replace(slot, SlotState::Available { cached: None }) {
-                                SlotState::Pending { buffer, .. } => buffer,
-                                _ => {
-                                    log::error!(
+                        let buf = match std::mem::replace(
+                            slot,
+                            SlotState::Available { cached: None },
+                        ) {
+                            SlotState::Pending { buffer, .. } => buffer,
+                            _ => {
+                                log::error!(
                                     "[ReadbackPool] Expected Pending slot but found another state"
                                 );
-                                    return None;
-                                }
-                            };
+                                return None;
+                            }
+                        };
                         *slot = SlotState::Available {
                             cached: Some((buf, buf_size)),
                         };
@@ -308,9 +310,10 @@ impl OutputManager {
     /// Stop disk recording and flush the file.
     pub fn stop_recording(&mut self) {
         if let Some(rec) = self.recorder.take()
-            && let Err(e) = rec.finish() {
-                log::warn!("[OutputManager] recorder finish failed: {}", e);
-            }
+            && let Err(e) = rec.finish()
+        {
+            log::warn!("[OutputManager] recorder finish failed: {}", e);
+        }
     }
 
     /// Whether disk recording is active.
@@ -567,7 +570,8 @@ impl OutputManager {
             if let Some((_data, _width, _height)) = self.readback_pool.harvest_previous(spare) {
                 #[cfg(feature = "ndi")]
                 if let Some(ref mut sender) = self.ndi_output
-                    && let Err(e) = sender.submit_frame(&_data, _width, _height) {
+                    && let Err(e) = sender.submit_frame(&_data, _width, _height)
+                {
                     log::error!("NDI output error: {}", e);
                 }
 
@@ -593,10 +597,11 @@ impl OutputManager {
                 // Last, so the others have had their look: the recorder takes
                 // the buffer itself rather than copying it.
                 if let Some(ref mut rec) = self.recorder
-                    && !rec.encode_frame(_data) {
-                        log::warn!("[OutputManager] recorder encode failed — stopping");
-                        self.stop_recording();
-                    }
+                    && !rec.encode_frame(_data)
+                {
+                    log::warn!("[OutputManager] recorder encode failed — stopping");
+                    self.stop_recording();
+                }
             }
 
             // Submit a non-blocking copy for *this* frame.
@@ -606,9 +611,10 @@ impl OutputManager {
         // Syphon output (zero-copy on macOS)
         #[cfg(target_os = "macos")]
         if let Some(ref mut syphon) = self.syphon_output
-            && let Err(e) = syphon.submit_frame(texture, device, queue) {
-                log::error!("Syphon output error: {}", e);
-            }
+            && let Err(e) = syphon.submit_frame(texture, device, queue)
+        {
+            log::error!("Syphon output error: {}", e);
+        }
 
         // Note: Spout is now fed from the readback pool above (CPU path),
         // not directly from the GPU texture.

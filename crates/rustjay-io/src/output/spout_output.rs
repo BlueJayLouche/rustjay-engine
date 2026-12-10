@@ -22,21 +22,20 @@
 
 use crate::texture_utils::dxgi_format;
 
-use windows::core::Interface;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, INVALID_HANDLE_VALUE};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_CREATE_DEVICE_FLAG,
     D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
-    D3D11_USAGE_DEFAULT,
+    D3D11_USAGE_DEFAULT, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{IDXGIKeyedMutex, IDXGIResource};
 use windows::Win32::System::Memory::{
-    CreateFileMappingA, FILE_MAP_ALL_ACCESS, MapViewOfFile, MEMORY_BASIC_INFORMATION,
+    CreateFileMappingA, FILE_MAP_ALL_ACCESS, MEMORY_BASIC_INFORMATION, MapViewOfFile,
     PAGE_READWRITE, UnmapViewOfFile, VirtualQuery,
 };
+use windows::core::Interface;
 
 // ---------------------------------------------------------------------------
 // Spout2 shared-memory layout constants
@@ -336,7 +335,7 @@ impl SpoutOutput {
                         let copy_len = name_bytes.len().min(SPOUT_MAX_NAME_LEN - 1);
                         std::ptr::copy_nonoverlapping(name_bytes.as_ptr(), slot, copy_len);
                         *slot.add(copy_len) = 0; // null-terminate
-                                                 // Mark the next slot as end-of-list if within bounds
+                        // Mark the next slot as end-of-list if within bounds
                         if i + 1 < SPOUT_MAX_SENDERS {
                             *base.add((i + 1) * SPOUT_MAX_NAME_LEN) = 0;
                         }

@@ -82,7 +82,11 @@ impl PadGridTab {
     }
 
     fn load_or_convert(&mut self, path: PathBuf, target_pad: usize) {
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
         if name.ends_with(".hap.mov") {
             self.handle.post(PadCmd::Load(target_pad, path));
             return;
@@ -102,10 +106,13 @@ impl PadGridTab {
         let output = sidecar;
         let src = path;
         let out = output.clone();
-        let handle =
-            std::thread::spawn(move || rustjay_io::hap_encode::ffmpeg_to_hap(&src, &out));
+        let handle = std::thread::spawn(move || rustjay_io::hap_encode::ffmpeg_to_hap(&src, &out));
         self.load_status = "Converting…".to_string();
-        self.convert_jobs.push(ConvertJob { target_pad, output, handle });
+        self.convert_jobs.push(ConvertJob {
+            target_pad,
+            output,
+            handle,
+        });
     }
 }
 
@@ -222,7 +229,8 @@ impl AnyEguiTab for PadGridTab {
                     SamplerStatus::Encoding => "Encoding…",
                 };
                 if ui.add_enabled(idle, egui::Button::new(label)).clicked() {
-                    self.handle.post(PadCmd::StartSampling(sel, self.record_frames));
+                    self.handle
+                        .post(PadCmd::StartSampling(sel, self.record_frames));
                 }
                 ui.add_enabled(
                     idle,
@@ -267,7 +275,10 @@ impl AnyEguiTab for PadGridTab {
                 .selected_text(current.short_name())
                 .show_ui(ui, |ui| {
                     for mode in BlendMode::all() {
-                        if ui.selectable_value(&mut blend_idx, mode.to_index(), mode.short_name()).clicked() {
+                        if ui
+                            .selectable_value(&mut blend_idx, mode.to_index(), mode.short_name())
+                            .clicked()
+                        {
                             engine.set_param_base(&blend_id, blend_idx as f32);
                         }
                     }
@@ -357,11 +368,39 @@ impl AnyEguiTab for PadGridTab {
         if key_mode == 1 {
             let prefix = format!("ch_pad{sel}_");
             key_color_picker(ui, engine, &prefix);
-            param_slider(ui, engine, &format!("ch_pad{sel}_key_threshold"), "Threshold", 0.0, 1.0);
-            param_slider(ui, engine, &format!("ch_pad{sel}_key_smoothness"), "Smoothness", 0.0, 1.0);
+            param_slider(
+                ui,
+                engine,
+                &format!("ch_pad{sel}_key_threshold"),
+                "Threshold",
+                0.0,
+                1.0,
+            );
+            param_slider(
+                ui,
+                engine,
+                &format!("ch_pad{sel}_key_smoothness"),
+                "Smoothness",
+                0.0,
+                1.0,
+            );
         } else if key_mode == 2 {
-            param_slider(ui, engine, &format!("ch_pad{sel}_key_threshold"), "Threshold", 0.0, 1.0);
-            param_slider(ui, engine, &format!("ch_pad{sel}_key_smoothness"), "Smoothness", 0.0, 1.0);
+            param_slider(
+                ui,
+                engine,
+                &format!("ch_pad{sel}_key_threshold"),
+                "Threshold",
+                0.0,
+                1.0,
+            );
+            param_slider(
+                ui,
+                engine,
+                &format!("ch_pad{sel}_key_smoothness"),
+                "Smoothness",
+                0.0,
+                1.0,
+            );
             let invert_id = format!("ch_pad{sel}_key_luma_invert");
             let mut invert = engine.get_param_base(&invert_id).unwrap_or(0.0) > 0.5;
             if ui.checkbox(&mut invert, "Invert").changed() {
@@ -370,4 +409,3 @@ impl AnyEguiTab for PadGridTab {
         }
     }
 }
-

@@ -6,6 +6,7 @@
 //! polyphonic step sequencer (slaved to the engine beat clock) triggers pads
 //! via `PadCmd`. See `404_PORT.md`.
 
+mod api_state;
 mod bank;
 mod grid_tab;
 #[cfg(feature = "capture")]
@@ -16,7 +17,6 @@ mod pad_channel;
 mod sample;
 mod sequencer;
 mod sequencer_tab;
-mod api_state;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -241,8 +241,9 @@ impl EffectPlugin for Vp404 {
     fn on_engine_ready(&mut self, engine: &mut EngineState) {
         #[cfg(feature = "api")]
         {
-            engine.app_ui_html =
-                Some(std::sync::Arc::new(include_str!("pad_grid.html").to_string()));
+            engine.app_ui_html = Some(std::sync::Arc::new(
+                include_str!("pad_grid.html").to_string(),
+            ));
             log::info!("VP-404: pad-grid UI registered at /api/app/ui");
         }
     }
@@ -274,26 +275,26 @@ impl EffectPlugin for Vp404 {
         // Seed pad 0 with the launch clip so something plays immediately.
         // No clip given → start with empty pads.
         if let Some(clip_path) = self.clip_path.clone() {
-        match sample::Sample::open(&clip_path) {
-            Ok(s) => {
-                log::info!(
-                    "VP-404 pad 0 ← '{}' {}x{}, {} frames @ {} fps, {:?}",
-                    s.name,
-                    s.dims.0,
-                    s.dims.1,
-                    s.frame_count,
-                    s.fps,
-                    s.format
-                );
-                let mut bank = self.bank.lock().unwrap_or_else(|e| e.into_inner());
-                let pad = &mut bank.pads[0];
-                pad.assign_sample(s);
-                pad.trigger_mode = TriggerMode::Gate;
-                pad.trigger();
-                bank.last_triggered = Some(0);
+            match sample::Sample::open(&clip_path) {
+                Ok(s) => {
+                    log::info!(
+                        "VP-404 pad 0 ← '{}' {}x{}, {} frames @ {} fps, {:?}",
+                        s.name,
+                        s.dims.0,
+                        s.dims.1,
+                        s.frame_count,
+                        s.fps,
+                        s.format
+                    );
+                    let mut bank = self.bank.lock().unwrap_or_else(|e| e.into_inner());
+                    let pad = &mut bank.pads[0];
+                    pad.assign_sample(s);
+                    pad.trigger_mode = TriggerMode::Gate;
+                    pad.trigger();
+                    bank.last_triggered = Some(0);
+                }
+                Err(e) => log::error!("VP-404: cannot open {}: {e}", clip_path.display()),
             }
-            Err(e) => log::error!("VP-404: cannot open {}: {e}", clip_path.display()),
-        }
         }
         self.last_tick = Instant::now();
     }
@@ -312,7 +313,8 @@ impl EffectPlugin for Vp404 {
             let mut bank = self.bank.lock().unwrap_or_else(|e| e.into_inner());
             for pad in &mut bank.pads {
                 if pad.playback_mode == PlaybackMode::Synced {
-                    pad.current_frame = pad.sample
+                    pad.current_frame = pad
+                        .sample
                         .as_ref()
                         .map(|s| s.in_point as f32)
                         .unwrap_or(0.0);
@@ -598,10 +600,8 @@ impl EffectPlugin for Vp404 {
                         if let Some(sample) = pad.sample.as_mut() {
                             let last = sample.frame_count.saturating_sub(1) as f32;
                             if last > 0.0 {
-                                let in_f =
-                                    (sample.in_point as f32 / last + din).clamp(0.0, 1.0);
-                                let out_f =
-                                    (sample.out_point as f32 / last + dout).clamp(0.0, 1.0);
+                                let in_f = (sample.in_point as f32 / last + din).clamp(0.0, 1.0);
+                                let out_f = (sample.out_point as f32 / last + dout).clamp(0.0, 1.0);
                                 sample.set_range(
                                     (in_f * last).round() as u32,
                                     (out_f * last).round() as u32,
@@ -761,8 +761,12 @@ impl EffectPlugin for Vp404 {
         #[cfg(feature = "api")]
         {
             let bank = self.bank.lock().unwrap_or_else(|e| e.into_inner());
-            let snapshot =
-                api_state::build_snapshot(&bank, &state.sequencer, self.edit_step, self.record_mode);
+            let snapshot = api_state::build_snapshot(
+                &bank,
+                &state.sequencer,
+                self.edit_step,
+                self.record_mode,
+            );
             drop(bank);
             if let Ok(json) = serde_json::to_value(&snapshot) {
                 if let Ok(mut guard) = ctx.engine_state.app_state.lock() {
@@ -841,7 +845,9 @@ fn pad_snaps(bank: &Bank) -> Vec<Option<PadSnap>> {
 /// clears its pad and keeps going — one moved file must not kill the set.
 fn restore_pads(bank: &mut Bank, snaps: Vec<Option<PadSnap>>) {
     for (i, snap) in snaps.into_iter().enumerate() {
-        let Some(pad) = bank.pads.get_mut(i) else { break };
+        let Some(pad) = bank.pads.get_mut(i) else {
+            break;
+        };
         let Some(s) = snap else {
             pad.clear();
             continue;

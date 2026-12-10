@@ -14,7 +14,10 @@ const CIRCLE: &str = "void laserMaterialFunc(int pointNumber, int pointCount, ou
 
 #[test]
 fn a_laser_material_compiles_and_is_marked_as_one() {
-    let src = laser(r#""INPUTS": [], "RENDER_SETTINGS": { "POINT_COUNT": 500 }"#, CIRCLE);
+    let src = laser(
+        r#""INPUTS": [], "RENDER_SETTINGS": { "POINT_COUNT": 500 }"#,
+        CIRCLE,
+    );
     let isf = rustjay_isf::header::parse(&src).expect("header");
 
     let out = rustjay_isf::compile::compile(&isf, &src).expect("compiles");
@@ -65,7 +68,12 @@ fn reading_the_last_frame_declares_it_as_a_texture() {
     );
     let isf = rustjay_isf::header::parse(&with).expect("header");
     let out = rustjay_isf::compile::compile(&isf, &with).expect("compiles");
-    assert!(out.manifest.textures.iter().any(|t| t.name == "mm_LastFrameData"));
+    assert!(
+        out.manifest
+            .textures
+            .iter()
+            .any(|t| t.name == "mm_LastFrameData")
+    );
 
     let without = laser(r#""INPUTS": []"#, CIRCLE);
     let isf = rustjay_isf::header::parse(&without).expect("header");

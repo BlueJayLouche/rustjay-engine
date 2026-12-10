@@ -38,18 +38,18 @@ mod transport;
 mod tx;
 
 pub use color::{
-    builtin_profiles, color_pipeline, ChannelRole, FixtureProfile, ProfileId, SegmentColor,
-    WhiteMode,
+    ChannelRole, FixtureProfile, ProfileId, SegmentColor, WhiteMode, builtin_profiles,
+    color_pipeline,
 };
-pub use dmx::{DmxFrame, Universe, DMX_UNIVERSE_SIZE};
-pub use look::{render_look, FixtureLook};
-pub use overlap::{find_overlaps, segment_spans, Overlap, PatchSpan};
+pub use dmx::{DMX_UNIVERSE_SIZE, DmxFrame, Universe};
+pub use look::{FixtureLook, render_look};
+pub use overlap::{Overlap, PatchSpan, find_overlaps, segment_spans};
 pub use patch::pack_fixtures;
-pub use play::{composite, MaskedFrame, MaskedUniverse, ShowPlayer};
+pub use play::{MaskedFrame, MaskedUniverse, ShowPlayer, composite};
 pub use punch::PunchRecorder;
-pub use rec::{read_rec, rec_duration_ms, RecEvent, RecWriter};
+pub use rec::{RecEvent, RecWriter, read_rec, rec_duration_ms};
 pub use rx::{DmxReceiver, RxConfig, RxPacket, RxProtocol};
-pub use scan::{demux_tile, Axis, Corner, ScanOrder};
+pub use scan::{Axis, Corner, ScanOrder, demux_tile};
 pub use socket::{rx_socket, tx_socket};
 pub use transport::{ArtNetTransport, Dest, DmxTransport, SacnTransport};
 pub use tx::DmxSender;

@@ -106,7 +106,12 @@ pub fn squared_up(observed: &[[f32; 2]; 4]) -> [[f32; 2]; 4] {
     let max_x = xs[1].min(xs[2]);
     let min_y = ys[0].max(ys[1]);
     let max_y = ys[2].min(ys[3]);
-    [[min_x, min_y], [max_x, min_y], [max_x, max_y], [min_x, max_y]]
+    [
+        [min_x, min_y],
+        [max_x, min_y],
+        [max_x, max_y],
+        [min_x, max_y],
+    ]
 }
 
 #[cfg(test)]
@@ -127,7 +132,10 @@ mod tests {
 
         let mut safety = Safety::default();
         safety.arm();
-        assert!(safety.gate(&frame, true).is_some(), "a calibration target must not be blocked");
+        assert!(
+            safety.gate(&frame, true).is_some(),
+            "a calibration target must not be blocked"
+        );
     }
 
     /// A parked dot, for contrast: still blocked, and this test is here so that
@@ -135,11 +143,24 @@ mod tests {
     #[test]
     fn a_parked_dot_is_still_blocked() {
         let dot = LaserFrame {
-            points: vec![LaserPoint { x: 0.5, y: 0.5, r: 1.0, g: 1.0, b: 1.0, shape: 0 }; 64],
+            points: vec![
+                LaserPoint {
+                    x: 0.5,
+                    y: 0.5,
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    shape: 0
+                };
+                64
+            ],
         };
         let mut safety = Safety::default();
         safety.arm();
-        assert!(safety.gate(&dot, true).is_none(), "a parked beam must never be sent");
+        assert!(
+            safety.gate(&dot, true).is_none(),
+            "a parked beam must never be sent"
+        );
     }
 
     /// Every ring sits wholly inside the field, so the camera sees a full
@@ -148,8 +169,16 @@ mod tests {
     fn targets_fit_inside_the_field() {
         for i in 0..4 {
             for p in target_frame(i, TARGET_RADIUS).points {
-                assert!(p.x >= -1.001 && p.x <= 1.001, "target {i} x escaped: {}", p.x);
-                assert!(p.y >= -1.001 && p.y <= 1.001, "target {i} y escaped: {}", p.y);
+                assert!(
+                    p.x >= -1.001 && p.x <= 1.001,
+                    "target {i} x escaped: {}",
+                    p.x
+                );
+                assert!(
+                    p.y >= -1.001 && p.y <= 1.001,
+                    "target {i} y escaped: {}",
+                    p.y
+                );
             }
         }
     }
@@ -173,7 +202,12 @@ mod tests {
         let observed = target_centres(TARGET_RADIUS).map(project);
 
         // Step 2: ask for a tidy rectangle in the same camera coordinates.
-        let desired = [[200.0, 150.0], [800.0, 150.0], [800.0, 550.0], [200.0, 550.0]];
+        let desired = [
+            [200.0, 150.0],
+            [800.0, 150.0],
+            [800.0, 550.0],
+            [200.0, 550.0],
+        ];
 
         // Step 3: solve.
         let g = solve(&observed, &desired, TARGET_RADIUS);
@@ -219,9 +253,21 @@ mod tests {
         let observed = [[120.0, 60.0], [880.0, 20.0], [960.0, 700.0], [40.0, 620.0]];
         let r = squared_up(&observed);
 
-        assert_eq!(r[0][0], 120.0, "left edge should be the inner of the two lefts");
-        assert_eq!(r[1][0], 880.0, "right edge should be the inner of the two rights");
-        assert_eq!(r[0][1], 60.0, "top edge should be the inner of the two tops");
-        assert_eq!(r[2][1], 620.0, "bottom edge should be the inner of the two bottoms");
+        assert_eq!(
+            r[0][0], 120.0,
+            "left edge should be the inner of the two lefts"
+        );
+        assert_eq!(
+            r[1][0], 880.0,
+            "right edge should be the inner of the two rights"
+        );
+        assert_eq!(
+            r[0][1], 60.0,
+            "top edge should be the inner of the two tops"
+        );
+        assert_eq!(
+            r[2][1], 620.0,
+            "bottom edge should be the inner of the two bottoms"
+        );
     }
 }

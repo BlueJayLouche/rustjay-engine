@@ -8,8 +8,8 @@
 
 use std::path::PathBuf;
 
-use v4l::capability::Flags;
 use v4l::Device;
+use v4l::capability::Flags;
 
 /// Information about one V4L2 device node.
 #[derive(Debug, Clone)]

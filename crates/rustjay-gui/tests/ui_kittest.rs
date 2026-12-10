@@ -121,12 +121,24 @@ fn every_sidebar_section_collapses_and_expands() {
         ("APP", "DUMMY APP"),
     ] {
         assert_painted(&harness, child, true);
-        assert_eq!(chevrons_beside(&harness, header, "▼"), 1, "{header} expanded");
+        assert_eq!(
+            chevrons_beside(&harness, header, "▼"),
+            1,
+            "{header} expanded"
+        );
         click_painted_text(&mut harness, header);
         assert_painted(&harness, child, false);
         // A collapsed section's own header shows ▶, not ▼.
-        assert_eq!(chevrons_beside(&harness, header, "▶"), 1, "{header} collapsed");
-        assert_eq!(chevrons_beside(&harness, header, "▼"), 0, "{header} collapsed");
+        assert_eq!(
+            chevrons_beside(&harness, header, "▶"),
+            1,
+            "{header} collapsed"
+        );
+        assert_eq!(
+            chevrons_beside(&harness, header, "▼"),
+            0,
+            "{header} collapsed"
+        );
         click_painted_text(&mut harness, header);
         assert_painted(&harness, child, true);
     }
@@ -326,7 +338,10 @@ fn map_mode_popup_stacks_sources_on_one_param() {
                 })
         })
         .collect();
-    assert!(kinds.contains(&"LFO") && kinds.contains(&"Audio"), "{kinds:?}");
+    assert!(
+        kinds.contains(&"LFO") && kinds.contains(&"Audio"),
+        "{kinds:?}"
+    );
 }
 
 /// U4: the routing window is a view over the modulation engine. Adding a
@@ -342,8 +357,7 @@ fn routing_window_add_route_creates_source_and_assignment() {
     engine.audio_routing.enabled = true;
     let shared = Arc::new(Mutex::new(engine));
 
-    let mut gui =
-        EguiControlGui::new(shared.clone()).expect("default engine state is valid");
+    let mut gui = EguiControlGui::new(shared.clone()).expect("default engine state is valid");
     let mut app_state = ();
     let mut harness = Harness::builder()
         .with_context_setup(rustjay_gui::egui_theme::install_fonts)
@@ -410,6 +424,10 @@ fn routing_window_add_route_creates_source_and_assignment() {
     // The default engine already assigns a seeded LFO to saturation; the route
     // adds to it rather than replacing it.
     let route_mods: Vec<_> = bound.iter().filter(|m| m.source_id == "route_0").collect();
-    assert_eq!(route_mods.len(), 1, "exactly one assignment for the new route");
+    assert_eq!(
+        route_mods.len(),
+        1,
+        "exactly one assignment for the new route"
+    );
     assert_eq!(route_mods[0].amount, 0.5);
 }
