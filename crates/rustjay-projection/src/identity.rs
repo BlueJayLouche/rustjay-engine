@@ -361,6 +361,7 @@ impl ProjectionStage for IdentityStage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_harness::init_wgpu;
     use rustjay_core::RenderCtx;
 
     #[test]
@@ -368,33 +369,6 @@ mod tests {
         let _stages: Vec<Box<dyn ProjectionStage>> = vec![];
     }
 
-    async fn init_wgpu() -> (wgpu::Device, wgpu::Queue) {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::all(),
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: None,
-                force_fallback_adapter: false,
-                ..Default::default()
-            })
-            .await
-            .expect("no adapter");
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::default(),
-                label: Some("Test Device"),
-                memory_hints: wgpu::MemoryHints::default(),
-                trace: wgpu::Trace::Off,
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            })
-            .await
-            .expect("no device");
-        (device, queue)
-    }
 
     fn create_checkerboard_texture(
         device: &wgpu::Device,
