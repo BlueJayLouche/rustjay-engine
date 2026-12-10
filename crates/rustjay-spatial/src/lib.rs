@@ -597,6 +597,12 @@ impl SpatialScene {
         configs.config_mut::<DefaultGizmoConfigGroup>().0.enabled = on;
     }
 
+    /// Re-patch the rig's fixtures from `universe` and `channel`, for a host
+    /// that sends their DMX itself (`probes().latest_frame()`).
+    pub fn set_patch_start(&mut self, universe: u16, channel: u16) {
+        self.probe.set_patch_start(universe, channel);
+    }
+
     /// The probe engine: its layout, latest colours and timings.
     pub fn probes(&self) -> &probe::ProbeEngine {
         &self.probe
