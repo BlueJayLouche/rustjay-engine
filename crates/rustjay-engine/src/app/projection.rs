@@ -68,6 +68,9 @@ pub struct ProjectorOutput {
     /// Offscreen texture used for recording (copy from surface before present).
     record_texture: Option<wgpu::Texture>,
     record_manager: Option<OutputManager>,
+    /// Copy every frame into `record_texture` for the host to sample (a 3D
+    /// previs of this projector), whether or not anything is recording.
+    capture: bool,
 }
 
 impl ProjectorOutput {
@@ -155,6 +158,7 @@ impl ProjectorOutput {
             fullscreen,
             record_texture: None,
             record_manager: None,
+            capture: false,
         })
     }
 
@@ -272,7 +276,7 @@ impl ProjectorOutput {
             .record_manager
             .as_ref()
             .is_some_and(|m| m.has_active_output());
-        if has_output
+        if (has_output || self.capture)
             && self
                 .surface_config
                 .usage
@@ -321,13 +325,26 @@ impl ProjectorOutput {
                     },
                 );
                 queue.submit(std::iter::once(copy_encoder.finish()));
-                if let Some(ref mut manager) = self.record_manager {
+                if has_output && let Some(ref mut manager) = self.record_manager {
                     manager.submit_frame(record_tex, device, queue);
                 }
             }
         }
 
         queue.present(surface_texture);
+    }
+
+    /// Keep a copy of every frame the projector shows, for [`Self::captured`].
+    /// Costs a full-frame copy each frame while on.
+    pub fn set_capture(&mut self, on: bool) {
+        self.capture = on;
+    }
+
+    /// The newest copy of what the projector shows, while capture is on and
+    /// a frame has been drawn. A new texture after a resize. `None` where the
+    /// surface can't be copied from (no `COPY_SRC`).
+    pub fn captured(&self) -> Option<&wgpu::Texture> {
+        self.record_texture.as_ref().filter(|_| self.capture)
     }
 
     /// The projector's output manager, lazily created. Hosts the recorder and
@@ -1016,6 +1033,21 @@ impl ProjectionSubsystem {
 
     pub fn is_projector_ndi(&self, index: usize) -> bool {
         self.projectors.get(index).is_some_and(|p| p.is_ndi())
+    }
+
+    /// Keep a copy of projector `index`'s every frame, for
+    /// [`Self::projector_capture`]. Projectors are rendered after the host's
+    /// own render, so the copy is a frame behind.
+    pub fn set_projector_capture(&mut self, index: usize, on: bool) {
+        if let Some(proj) = self.projectors.get_mut(index) {
+            proj.set_capture(on);
+        }
+    }
+
+    /// The newest copy of what projector `index` shows, while its capture is
+    /// on. See [`ProjectorOutput::captured`].
+    pub fn projector_capture(&self, index: usize) -> Option<&wgpu::Texture> {
+        self.projectors.get(index)?.captured()
     }
 
     #[cfg(target_os = "macos")]
