@@ -78,8 +78,6 @@ impl GeneratedLayout {
     pub fn from_bars(bars: Vec<(String, Vec<[f32; 4]>)>) -> anyhow::Result<Self> {
         let mut positions = Vec::new();
         let mut fixtures = Vec::with_capacity(bars.len());
-        let mut universe = 0u16;
-        let mut channel = 1u16;
         for (name, bar_positions) in bars {
             anyhow::ensure!(!bar_positions.is_empty(), "{name} has no probes");
             let probe_count = bar_positions.len();
@@ -92,27 +90,40 @@ impl GeneratedLayout {
                     .all(|value| value.is_finite()),
                 "{name} has a non-finite probe position"
             );
-            if channel as usize + channel_count - 1 > 512 {
-                universe = universe.wrapping_add(1);
-                channel = 1;
-            }
             fixtures.push(FixturePatch {
                 name,
-                start_universe: universe,
-                start_channel: channel,
+                start_universe: 0,
+                start_channel: 1,
                 probe_count,
             });
             positions.extend(bar_positions);
-            channel += channel_count as u16;
-            if channel as usize > 512 {
+        }
+        let mut layout = Self {
+            positions,
+            fixtures,
+        };
+        layout.patch_from(0, 1);
+        Ok(layout)
+    }
+
+    /// Patch the fixtures one after another from `universe` and `channel`
+    /// (1–512), never splitting one across universes.
+    pub fn patch_from(&mut self, mut universe: u16, channel: u16) {
+        let mut channel = channel.clamp(1, 512) as usize;
+        for fixture in &mut self.fixtures {
+            let count = fixture.channel_count();
+            if channel + count - 1 > 512 {
+                universe = universe.wrapping_add(1);
+                channel = 1;
+            }
+            fixture.start_universe = universe;
+            fixture.start_channel = channel as u16;
+            channel += count;
+            if channel > 512 {
                 universe = universe.wrapping_add(1);
                 channel = 1;
             }
         }
-        Ok(Self {
-            positions,
-            fixtures,
-        })
     }
 
     pub fn probe_count(&self) -> usize {
@@ -190,6 +201,7 @@ pub struct ProbeEngine {
     completed_frame: u64,
     packed_frame: u64,
     latest_colors: Arc<[[f32; 4]]>,
+    latest_frame: DmxFrame,
     latest_readback_at: Option<Instant>,
     last_evaluate_ms: f32,
     last_pack_ms: f32,
@@ -355,6 +367,7 @@ impl ProbeEngine {
             scheduled_frame: 0,
             completed_frame: 0,
             packed_frame: 0,
+            latest_frame: DmxFrame::new(),
             latest_colors: Arc::from(Vec::new()),
             latest_readback_at: None,
             last_evaluate_ms: 0.0,
@@ -379,6 +392,20 @@ impl ProbeEngine {
         self.sacn_sender = sacn;
         self.projected_only = options.projected_only;
         Ok(())
+    }
+
+    /// The newest evaluated colours as DMX, at the layout's patch: what a host
+    /// that sends the rig's DMX itself, merged with its other lighting, sends.
+    pub fn latest_frame(&self) -> &DmxFrame {
+        &self.latest_frame
+    }
+
+    /// Re-patch the fixtures from `universe` and `channel` (see
+    /// [`GeneratedLayout::patch_from`]). The next update packs at the new patch.
+    pub fn set_patch_start(&mut self, universe: u16, channel: u16) {
+        self.layout.patch_from(universe, channel);
+        self.latest_frame.clear();
+        self.packed_frame = 0;
     }
 
     /// Sample only `crop` (`[u0, v0, u1, v1]`, 0 to 1 from the top left) of
@@ -466,13 +493,14 @@ impl ProbeEngine {
             if let Some(sender) = &self.sacn_sender {
                 sender.submit(to_sacn_frame(&frame));
             }
+            self.latest_frame = frame;
             self.packed_frame = self.completed_frame;
             self.packed_frames += 1;
             if self.packed_frames == 1 || self.packed_frames.is_multiple_of(220) {
                 log::info!(
                     "Probe frame {}: {} universes, {} evaluations, {} skipped, first RGBA {:?}",
                     self.packed_frame,
-                    frame.len(),
+                    self.latest_frame.len(),
                     self.evaluations,
                     self.skipped_evaluations,
                     self.latest_colors[0]
@@ -855,5 +883,24 @@ mod tests {
         assert_eq!(layout.fixtures[1].start_channel, 5);
         assert_eq!(&data[..4], &[255, 0, 0, 255]);
         assert_eq!(&data[4..11], &[0, 255, 0, 0, 255, 0, 255]);
+    }
+
+    /// Six 91-channel bars from universe 2 channel 500: the first does not fit
+    /// in what is left, five fill universe 3, the sixth starts universe 4.
+    #[test]
+    fn patch_from_starts_where_asked_and_never_splits() {
+        let bar = vec![[0.0, 0.0, 0.0, 1.0]; 30];
+        let mut layout =
+            GeneratedLayout::from_bars((0..6).map(|i| (format!("LED_{i}"), bar.clone())).collect())
+                .unwrap();
+        layout.patch_from(2, 500);
+        let patch: Vec<_> = layout
+            .fixtures
+            .iter()
+            .map(|f| (f.start_universe, f.start_channel))
+            .collect();
+        assert_eq!(patch, [(3, 1), (3, 92), (3, 183), (3, 274), (3, 365), (4, 1)]);
+        let frame = build_dmx_frame(&layout, &vec![[1.0, 1.0, 1.0, 1.0]; 180]);
+        assert!(frame.get(2).is_none() && frame.get(4).is_some());
     }
 }
