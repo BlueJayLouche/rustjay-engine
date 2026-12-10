@@ -479,7 +479,11 @@ impl EffectPlugin for SpatialEffect {
     }
 
     fn on_engine_ready(&mut self, engine: &mut EngineState) {
-        if let Ok(device) = std::env::var("SPATIAL_WEBCAM") {
+        // Generated content never reads the camera, so do not open the one the
+        // engine remembers from an earlier run: it lit the camera for nothing.
+        if std::env::var_os("SPATIAL_GENERATED").is_some() {
+            engine.startup_webcam_device = None;
+        } else if let Ok(device) = std::env::var("SPATIAL_WEBCAM") {
             engine.startup_webcam_device = Some(
                 device
                     .parse()
