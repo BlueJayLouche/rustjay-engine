@@ -8,6 +8,7 @@
 //! pixel (a Spatial Probe) for DMX.
 
 use std::{
+    collections::HashMap,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -21,6 +22,7 @@ pub use rustjay_lighting::Dest;
 use bevy::{
     app::SubApps,
     asset::{AssetPlugin, RenderAssetUsages, UnapprovedPathMode},
+    math::Affine2,
     camera::RenderTarget,
     prelude::*,
     render::{
@@ -37,6 +39,8 @@ use bevy::{
 use rustjay_core::{EffectInput, GpuContext};
 
 const MAX_PREVIEW_PROBES: usize = 1_000;
+/// What a surface shows with nothing bound to it.
+const BLANK_SURFACE: Color = Color::srgb(0.05, 0.05, 0.06);
 
 /// A running Spatial Scene: an embedded Bevy world rendering into a target the
 /// host presents, and a probe engine evaluating every fixture pixel for DMX.
@@ -49,6 +53,7 @@ pub struct SpatialScene {
     target: Handle<Image>,
     source_image: Handle<Image>,
     cube_material: Handle<StandardMaterial>,
+    surfaces: Vec<Surface>,
     source: source::SourceTexture,
     presenter: source::TexturePresenter,
     probe: probe::ProbeEngine,
@@ -60,6 +65,19 @@ pub struct SpatialScene {
 
 #[derive(Component)]
 struct Spinning;
+
+/// A model surface: the material its meshes draw with, and what is bound to it.
+struct Surface {
+    name: String,
+    image: Handle<Image>,
+    material: Handle<StandardMaterial>,
+    /// The bound input's generation and crop; `None` while it shows blank.
+    bound: Option<(u64, [f32; 4])>,
+}
+
+/// Each surface's material, by surface name, for `link_surfaces`.
+#[derive(Resource)]
+struct SurfaceMaterials(HashMap<String, Handle<StandardMaterial>>);
 
 #[derive(Component)]
 struct Fixture {
@@ -93,11 +111,9 @@ struct ProbePreview {
     colors: Arc<[[f32; 4]]>,
 }
 
+/// Host textures Bevy draws in place of images it prepared itself, by image.
 #[derive(Resource)]
-struct ExternalSource {
-    image: Handle<Image>,
-    gpu: GpuImage,
-}
+struct ExternalImages(HashMap<AssetId<Image>, GpuImage>);
 
 impl Default for ProbePreview {
     fn default() -> Self {
@@ -161,7 +177,7 @@ impl SpatialScene {
                 .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>(),
         )
         .add_systems(Startup, report_scene)
-        .add_systems(Update, (spin, draw_probe_preview));
+        .add_systems(Update, (spin, draw_probe_preview, link_surfaces));
 
         let imported_scene: Option<Handle<WorldAsset>> = model.as_ref().map(|model| {
             let path =
@@ -169,7 +185,8 @@ impl SpatialScene {
             app.world().resource::<AssetServer>().load(path)
         });
 
-        let (target, source_image) = {
+        let surface_names = model.as_ref().map(|m| m.surfaces.clone()).unwrap_or_default();
+        let (target, source_image, surface_images) = {
             let mut images = app.world_mut().resource_mut::<Assets<Image>>();
             let mut target =
                 Image::new_target_texture(options.size[0], options.size[1], rustjay_core::working_format(), None);
@@ -183,7 +200,17 @@ impl SpatialScene {
                 None,
             );
             source_image.asset_usage = RenderAssetUsages::RENDER_WORLD;
-            (target, images.add(source_image))
+            // A stand-in per surface, swapped for the host's texture on bind.
+            let surface_images: Vec<_> = surface_names
+                .iter()
+                .map(|_| {
+                    let mut image =
+                        Image::new_target_texture(1, 1, rustjay_core::working_format(), None);
+                    image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+                    images.add(image)
+                })
+                .collect();
+            (target, images.add(source_image), surface_images)
         };
 
         let (cube_mesh, ground_mesh, ground_material) = {
@@ -201,6 +228,28 @@ impl SpatialScene {
             ..default()
         });
         let ground_material = materials.add(ground_material);
+        let surfaces: Vec<Surface> = surface_names
+            .into_iter()
+            .zip(surface_images)
+            .map(|(name, image)| Surface {
+                name,
+                image,
+                material: materials.add(StandardMaterial {
+                    base_color: BLANK_SURFACE,
+                    unlit: true,
+                    double_sided: true,
+                    cull_mode: None,
+                    ..default()
+                }),
+                bound: None,
+            })
+            .collect();
+        app.insert_resource(SurfaceMaterials(
+            surfaces
+                .iter()
+                .map(|s| (s.name.clone(), s.material.clone()))
+                .collect(),
+        ));
 
         let mut first_probe = 0;
         for patch in &probe.layout.fixtures {
@@ -268,13 +317,13 @@ impl SpatialScene {
         app.cleanup();
         app.get_sub_app_mut(RenderApp)
             .expect("Bevy RenderApp")
-            .insert_resource(ExternalSource {
-                image: source_image.clone(),
-                gpu: source.gpu_image(),
-            })
+            .insert_resource(ExternalImages(HashMap::from([(
+                source_image.id(),
+                source.gpu_image(),
+            )])))
             .add_systems(
                 Render,
-                bind_external_source
+                bind_external_images
                     .after(prepare_assets::<GpuImage>)
                     .before(prepare_erased_assets::<MeshMaterial3d<StandardMaterial>>),
             );
@@ -285,6 +334,7 @@ impl SpatialScene {
             target,
             source_image,
             cube_material,
+            surfaces,
             source,
             presenter,
             probe,
@@ -315,24 +365,7 @@ impl SpatialScene {
         }
         self.probe.set_source(device, input.view, input.sampler);
         let gpu = source::external_gpu_image(texture, input.view, input.sampler);
-        if let Some(mut image) = self
-            .apps
-            .main
-            .world_mut()
-            .resource_mut::<Assets<Image>>()
-            .get_mut(&self.source_image)
-        {
-            image.texture_descriptor.size = texture.size();
-            image.texture_descriptor.format = texture.format();
-            image.texture_descriptor.usage = texture.usage();
-        }
-        self.apps
-            .sub_apps
-            .get_mut(&bevy::app::AppLabel::intern(&RenderApp))
-            .expect("Bevy RenderApp")
-            .world_mut()
-            .resource_mut::<ExternalSource>()
-            .gpu = gpu;
+        self.swap_image(self.source_image.id(), gpu);
         self.invalidate_source_material();
         self.live_generation = Some(input.generation);
         log::info!(
@@ -343,25 +376,80 @@ impl SpatialScene {
         );
     }
 
-    fn restore_fallback(&mut self) {
-        if let Some(mut image) = self
+    /// Draw `gpu` wherever `image` is drawn, with the image asset's descriptor
+    /// matched to it. `bind_external_images` makes the swap in the render world.
+    fn swap_image(&mut self, image: AssetId<Image>, gpu: GpuImage) {
+        if let Some(mut asset) = self
             .apps
             .main
             .world_mut()
             .resource_mut::<Assets<Image>>()
-            .get_mut(&self.source_image)
+            .get_mut(image)
         {
-            image.texture_descriptor.size = self.source.texture.size();
-            image.texture_descriptor.format = self.source.texture.format();
-            image.texture_descriptor.usage = self.source.texture.usage();
+            asset.texture_descriptor.size = gpu.texture_descriptor.size;
+            asset.texture_descriptor.format = gpu.texture_descriptor.format;
+            asset.texture_descriptor.usage = gpu.texture_descriptor.usage;
         }
         self.apps
             .sub_apps
             .get_mut(&bevy::app::AppLabel::intern(&RenderApp))
             .expect("Bevy RenderApp")
             .world_mut()
-            .resource_mut::<ExternalSource>()
-            .gpu = self.source.gpu_image();
+            .resource_mut::<ExternalImages>()
+            .0
+            .insert(image, gpu);
+    }
+
+    /// The model's surfaces, by name: `SURFACE_<name>` nodes in the glTF.
+    pub fn surfaces(&self) -> impl Iterator<Item = &str> {
+        self.surfaces.iter().map(|s| s.name.as_str())
+    }
+
+    /// Show `input` on the model's `SURFACE_<name>` meshes, cropped to
+    /// `uv_crop` (`[u0, v0, u1, v1]` of the input, 0 to 1 from the top left),
+    /// through the meshes' own UVs. `None` shows them blank. Cheap to call
+    /// every frame: it only rebinds on a new input generation or crop. A name
+    /// the model has no surface for does nothing.
+    pub fn bind_surface(&mut self, name: &str, input: Option<EffectInput<'_>>, uv_crop: [f32; 4]) {
+        let Some(index) = self.surfaces.iter().position(|s| s.name == name) else {
+            return;
+        };
+        let input = input.and_then(|input| Some((input.texture?, input)));
+        let wanted = input.as_ref().map(|(_, input)| (input.generation, uv_crop));
+        if self.surfaces[index].bound == wanted {
+            return;
+        }
+        let (image, material) = {
+            let surface = &self.surfaces[index];
+            (surface.image.clone(), surface.material.clone())
+        };
+        if let Some((texture, input)) = &input
+            && self.surfaces[index].bound.map(|(generation, _)| generation) != Some(input.generation)
+        {
+            let gpu = source::external_gpu_image(texture, input.view, input.sampler);
+            self.swap_image(image.id(), gpu);
+        }
+        let [u0, v0, u1, v1] = uv_crop;
+        if let Some(mut m) = self
+            .apps
+            .main
+            .world_mut()
+            .resource_mut::<Assets<StandardMaterial>>()
+            .get_mut(&material)
+        {
+            m.base_color = if input.is_some() { Color::WHITE } else { BLANK_SURFACE };
+            m.base_color_texture = input.is_some().then_some(image);
+            m.uv_transform = Affine2::from_scale_angle_translation(
+                Vec2::new(u1 - u0, v1 - v0),
+                0.0,
+                Vec2::new(u0, v0),
+            );
+        }
+        self.surfaces[index].bound = wanted;
+    }
+
+    fn restore_fallback(&mut self) {
+        self.swap_image(self.source_image.id(), self.source.gpu_image());
         self.invalidate_source_material();
         log::info!("Spatial input stopped; restored generated fallback");
     }
@@ -454,7 +542,12 @@ impl SpatialScene {
             return false;
         };
         let source = if show_input {
-            &render_app.world().resource::<ExternalSource>().gpu
+            render_app
+                .world()
+                .resource::<ExternalImages>()
+                .0
+                .get(&self.source_image.id())
+                .unwrap_or(camera)
         } else {
             camera
         };
@@ -493,13 +586,40 @@ impl SpatialScene {
     }
 }
 
-fn bind_external_source(source: Res<ExternalSource>, mut images: ResMut<RenderAssets<GpuImage>>) {
-    let expected = source.gpu.texture.id();
-    if images
-        .get(source.image.id())
-        .is_none_or(|image| image.texture.id() != expected)
-    {
-        images.insert(source.image.id(), source.gpu.clone());
+fn bind_external_images(external: Res<ExternalImages>, mut images: ResMut<RenderAssets<GpuImage>>) {
+    for (&id, gpu) in &external.0 {
+        let expected = gpu.texture.id();
+        if images.get(id).is_none_or(|image| image.texture.id() != expected) {
+            images.insert(id, gpu.clone());
+        }
+    }
+}
+
+/// Draw each `SURFACE_<name>` node's meshes, as the glTF spawns them, with
+/// that surface's material.
+fn link_surfaces(
+    mut commands: Commands,
+    surfaces: Res<SurfaceMaterials>,
+    named: Query<(Entity, &Name), Added<Name>>,
+    children: Query<&Children>,
+    meshes: Query<(), With<Mesh3d>>,
+) {
+    for (node, name) in &named {
+        let Some(material) = name
+            .as_str()
+            .strip_prefix("SURFACE_")
+            .and_then(|surface| surfaces.0.get(surface))
+        else {
+            continue;
+        };
+        let mut linked = 0;
+        for entity in std::iter::once(node).chain(children.iter_descendants(node)) {
+            if meshes.contains(entity) {
+                commands.entity(entity).insert(MeshMaterial3d(material.clone()));
+                linked += 1;
+            }
+        }
+        log::info!("{name} linked to {linked} meshes");
     }
 }
 

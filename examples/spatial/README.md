@@ -79,6 +79,10 @@ To use your own model, export SolidCraft through Blender or another converter as
 - Add numeric custom properties `pixels` (1–170) and `length` (metres, greater
   than zero). In Blender these are Object Custom Properties; enable custom
   properties/extras in the glTF exporter.
+- Name a mesh (or a node above meshes) `SURFACE_<name>` to make it a surface: the
+  host shows a picture on it through the meshes' UVs, so they must be
+  UV-unwrapped. This example shows its input on every surface; with no live
+  input, surfaces stay blank. The sample's backdrop is `SURFACE_Main`.
 - See `crates/rustjay-spatial/assets/led-cube.gltf` for a complete single-file example.
 
 Select the resulting file with an absolute or repository-relative path:
