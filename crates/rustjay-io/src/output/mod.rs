@@ -576,10 +576,10 @@ impl OutputManager {
                 }
 
                 #[cfg(target_os = "windows")]
-                if let Some(ref mut spout) = self.spout_output {
-                    if let Err(e) = spout.submit_bytes(&_data, _width, _height) {
-                        log::error!("Spout output error: {}", e);
-                    }
+                if let Some(ref mut spout) = self.spout_output
+                    && let Err(e) = spout.submit_bytes(&_data, _width, _height)
+                {
+                    log::error!("Spout output error: {}", e);
                 }
 
                 #[cfg(target_os = "linux")]

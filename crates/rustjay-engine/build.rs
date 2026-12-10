@@ -9,8 +9,9 @@
 // installs, and bundle-relative rpaths for packaged .apps (release packaging
 // copies Syphon.framework into <app>.app/Contents/Frameworks).
 fn main() {
-    #[cfg(target_os = "macos")]
-    {
+    // The target's OS, not the build machine's: `cfg!` in a build script is the
+    // host, so a cross build from macOS got these macOS link flags.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         // Dev-run rpath (optional): a local Syphon.framework, if one is around.
         if let Some(dir) = local_syphon_framework() {
             println!("cargo:rustc-link-arg=-Wl,-rpath,{}", dir.display());
@@ -43,7 +44,6 @@ fn main() {
 
 /// A Syphon.framework for dev runs, if available. Never required: without it,
 /// dyld falls back to /Library/Frameworks or a bundled copy in the .app.
-#[cfg(target_os = "macos")]
 fn local_syphon_framework() -> Option<std::path::PathBuf> {
     // 1. Explicit override
     if let Ok(dir) = std::env::var("SYPHON_FRAMEWORK_DIR") {

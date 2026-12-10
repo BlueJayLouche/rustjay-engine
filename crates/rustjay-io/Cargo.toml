@@ -54,7 +54,9 @@ wgpu-hal = { version = "30.0", features = ["metal"] }
 objc             = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.101", features = [
+# Must match wgpu-hal 30's `windows`: the Spout input hands a HANDLE to its
+# D3D11 shared-texture import. Bump with wgpu.
+windows = { version = "0.62", features = [
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Dxgi",
