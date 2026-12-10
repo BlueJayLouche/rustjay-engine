@@ -851,6 +851,7 @@ impl ProjectionStage for MatrixStage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_harness::init_wgpu;
 
     #[test]
     fn config_round_trip() {
@@ -1047,33 +1048,6 @@ mod tests {
     }
 
     // --- test helpers (mirror identity.rs) ---
-
-    async fn init_wgpu() -> (wgpu::Device, wgpu::Queue) {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::all(),
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: None,
-                force_fallback_adapter: false,
-                ..Default::default()
-            })
-            .await
-            .expect("no adapter");
-        adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::default(),
-                label: Some("Test Device"),
-                memory_hints: wgpu::MemoryHints::default(),
-                trace: wgpu::Trace::Off,
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            })
-            .await
-            .expect("no device")
-    }
 
     fn solid_texture(
         device: &wgpu::Device,
