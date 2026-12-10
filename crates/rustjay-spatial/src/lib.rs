@@ -201,6 +201,10 @@ impl SpatialScene {
                 None,
             );
             source_image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+            // Stand-ins: the host's texture replaces each in the render world
+            // (`bind_external_images`). Resized to match it, Bevy must not copy
+            // the stand-in over, as it can't be copied from (no COPY_SRC).
+            source_image.copy_on_resize = false;
             // A stand-in per surface, swapped for the host's texture on bind.
             let surface_images: Vec<_> = surface_names
                 .iter()
@@ -208,6 +212,7 @@ impl SpatialScene {
                     let mut image =
                         Image::new_target_texture(1, 1, rustjay_core::working_format(), None);
                     image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+                    image.copy_on_resize = false;
                     images.add(image)
                 })
                 .collect();
