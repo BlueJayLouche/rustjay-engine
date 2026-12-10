@@ -261,6 +261,7 @@ impl SpatialScene {
             .map(|spec| {
                 let mut image = Image::new_target_texture(1, 1, rustjay_core::working_format(), None);
                 image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+                image.copy_on_resize = false;
                 let image = app.world_mut().resource_mut::<Assets<Image>>().add(image);
                 let mut p = projector::Projector {
                     spec,
@@ -519,6 +520,13 @@ impl SpatialScene {
                 self.swap_image(image, source::external_gpu_image(texture, input.view, input.sampler));
                 self.projectors[i].aspect = texture.width() as f32 / texture.height().max(1) as f32;
                 self.probe.set_projector_source(device, i, Some((input.view, input.sampler)));
+                log::info!(
+                    "Projector {name} throws {}x{} {:?}, generation {}",
+                    texture.width(),
+                    texture.height(),
+                    texture.format(),
+                    input.generation
+                );
             }
             None => self.probe.set_projector_source(device, i, None),
         }
