@@ -129,7 +129,7 @@ pub fn apply_professional_theme(ctx: &Context) {
     style.visuals.hyperlink_color = amber;
     style.visuals.faint_bg_color = bg;
     style.visuals.extreme_bg_color = bg;
-    style.visuals.code_bg_color = surface_2;
+    style.visuals.code.bg_color = surface_2;
     style.visuals.warn_fg_color = amber;
     style.visuals.error_fg_color = Color32::from_rgb(0xe8, 0x63, 0x4a);
 

@@ -64,9 +64,9 @@ imgui-wgpu          = { package = "rustjay-imgui-wgpu", path = "vendor/imgui-wgp
 imgui-winit-support = "0.13"
 # 0.37 made default_fonts opt-in and split the symbol fonts (⚙ ✖ …) into
 # monochrome_emoji_fonts; these two restore 0.36's font set. Without them text panics.
-egui                = { version = "0.37", features = ["default_fonts", "monochrome_emoji_fonts"] }
-egui-wgpu           = "0.37"
-egui-winit          = "0.37"
+egui                = { version = "0.38", features = ["default_fonts", "monochrome_emoji_fonts"] }
+egui-wgpu           = "0.38"
+egui-winit          = "0.38"
 
 # Audio
 cpal    = "0.18"

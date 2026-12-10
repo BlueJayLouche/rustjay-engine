@@ -410,7 +410,7 @@ pub fn detect_contours(img: &image::GrayImage, params: &DetectionParams) -> Dete
 
 /// Detect surfaces from SVG data (extracts geometric paths directly).
 pub fn detect_from_svg(svg_data: &[u8]) -> Result<DetectionResult, ImportError> {
-    let tree = usvg::Tree::from_data(svg_data, &usvg::Options::default())
+    let tree = usvg::Tree::from_data(svg_data, &usvg::Options::default(), &usvg::Resolvers::default())
         .map_err(|e| ImportError::SvgParse(e.to_string()))?;
 
     let mut polylines: Vec<Vec<[f32; 2]>> = Vec::new();
