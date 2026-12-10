@@ -127,7 +127,12 @@ struct FieldParams {
     opacity: f32,
     replace: f32,
     additive: f32,
+    /// The part of the projected input to sample: `[u0, v0, u1, v1]`.
+    crop: [f32; 4],
 }
+
+/// The whole input.
+pub const FULL_CROP: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
 type CompletedReadback = (u64, Option<Instant>, Arc<[[f32; 4]]>);
 
@@ -191,6 +196,7 @@ pub struct ProbeEngine {
     artnet_sender: Option<DmxSender>,
     sacn_sender: Option<DmxSender>,
     projected_only: bool,
+    crop: [f32; 4],
     pub evaluations: u64,
     pub skipped_evaluations: u64,
     pub packed_frames: u64,
@@ -226,6 +232,7 @@ impl ProbeEngine {
                 opacity: 0.85,
                 replace: 1.0,
                 additive: 0.0,
+                crop: FULL_CROP,
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -236,6 +243,7 @@ impl ProbeEngine {
                 opacity: 0.45,
                 replace: 0.0,
                 additive: 1.0,
+                crop: FULL_CROP,
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -246,6 +254,7 @@ impl ProbeEngine {
                 opacity: 0.35,
                 replace: 0.0,
                 additive: 0.0,
+                crop: FULL_CROP,
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -353,6 +362,7 @@ impl ProbeEngine {
             artnet_sender,
             sacn_sender,
             projected_only: options.projected_only,
+            crop: FULL_CROP,
             evaluations: 0,
             skipped_evaluations: 0,
             packed_frames: 0,
@@ -369,6 +379,12 @@ impl ProbeEngine {
         self.sacn_sender = sacn;
         self.projected_only = options.projected_only;
         Ok(())
+    }
+
+    /// Sample only `crop` (`[u0, v0, u1, v1]`, 0 to 1 from the top left) of
+    /// the projected input, from the next evaluation on.
+    pub fn set_crop(&mut self, crop: [f32; 4]) {
+        self.crop = crop;
     }
 
     pub fn set_source(
@@ -501,6 +517,7 @@ impl ProbeEngine {
                     opacity,
                     replace,
                     additive,
+                    crop: self.crop,
                 }),
             );
         }

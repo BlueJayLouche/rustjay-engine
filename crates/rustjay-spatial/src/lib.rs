@@ -53,6 +53,7 @@ pub struct SpatialScene {
     target: Handle<Image>,
     source_image: Handle<Image>,
     cube_material: Handle<StandardMaterial>,
+    input_crop: [f32; 4],
     surfaces: Vec<Surface>,
     source: source::SourceTexture,
     presenter: source::TexturePresenter,
@@ -334,6 +335,7 @@ impl SpatialScene {
             target,
             source_image,
             cube_material,
+            input_crop: probe::FULL_CROP,
             surfaces,
             source,
             presenter,
@@ -429,7 +431,6 @@ impl SpatialScene {
             let gpu = source::external_gpu_image(texture, input.view, input.sampler);
             self.swap_image(image.id(), gpu);
         }
-        let [u0, v0, u1, v1] = uv_crop;
         if let Some(mut m) = self
             .apps
             .main
@@ -439,13 +440,29 @@ impl SpatialScene {
         {
             m.base_color = if input.is_some() { Color::WHITE } else { BLANK_SURFACE };
             m.base_color_texture = input.is_some().then_some(image);
-            m.uv_transform = Affine2::from_scale_angle_translation(
-                Vec2::new(u1 - u0, v1 - v0),
-                0.0,
-                Vec2::new(u0, v0),
-            );
+            m.uv_transform = crop_transform(uv_crop);
         }
         self.surfaces[index].bound = wanted;
+    }
+
+    /// Show only `crop` (`[u0, v0, u1, v1]`, 0 to 1 from the top left) of the
+    /// live input, to the probes and the generated cube: a host showing one
+    /// region of a larger picture. Cheap to call every frame.
+    pub fn crop_input(&mut self, crop: [f32; 4]) {
+        if self.input_crop == crop {
+            return;
+        }
+        self.input_crop = crop;
+        self.probe.set_crop(crop);
+        if let Some(mut m) = self
+            .apps
+            .main
+            .world_mut()
+            .resource_mut::<Assets<StandardMaterial>>()
+            .get_mut(&self.cube_material)
+        {
+            m.uv_transform = crop_transform(crop);
+        }
     }
 
     fn restore_fallback(&mut self) {
@@ -584,6 +601,11 @@ impl SpatialScene {
     pub fn probes(&self) -> &probe::ProbeEngine {
         &self.probe
     }
+}
+
+/// The UV transform that maps a mesh's 0–1 UVs onto `[u0, v0, u1, v1]`.
+fn crop_transform([u0, v0, u1, v1]: [f32; 4]) -> Affine2 {
+    Affine2::from_scale_angle_translation(Vec2::new(u1 - u0, v1 - v0), 0.0, Vec2::new(u0, v0))
 }
 
 fn bind_external_images(external: Res<ExternalImages>, mut images: ResMut<RenderAssets<GpuImage>>) {

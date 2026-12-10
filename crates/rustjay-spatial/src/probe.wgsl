@@ -3,6 +3,7 @@ struct FieldParams {
     opacity: f32,
     replace: f32,
     additive: f32,
+    crop: vec4<f32>,
 }
 
 @group(0) @binding(0) var<storage, read> positions: array<vec4<f32>>;
@@ -55,7 +56,7 @@ fn projected_input(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let p = positions[index].xyz;
-    let uv = vec2<f32>(p.x / 16.0 + 0.5, 0.5 - p.y / 16.0);
+    let uv = mix(params.crop.xy, params.crop.zw, vec2<f32>(p.x / 16.0 + 0.5, 0.5 - p.y / 16.0));
     let sample = textureSampleLevel(projected_texture, projected_sampler, uv, 0.0);
     contribute(index, sample);
 }
