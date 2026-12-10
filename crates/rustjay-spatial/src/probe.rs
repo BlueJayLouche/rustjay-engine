@@ -201,7 +201,6 @@ pub struct ProbeEngine {
     completed_frame: u64,
     packed_frame: u64,
     latest_colors: Arc<[[f32; 4]]>,
-    latest_frame: DmxFrame,
     latest_readback_at: Option<Instant>,
     last_evaluate_ms: f32,
     last_pack_ms: f32,
@@ -367,7 +366,6 @@ impl ProbeEngine {
             scheduled_frame: 0,
             completed_frame: 0,
             packed_frame: 0,
-            latest_frame: DmxFrame::new(),
             latest_colors: Arc::from(Vec::new()),
             latest_readback_at: None,
             last_evaluate_ms: 0.0,
@@ -392,20 +390,6 @@ impl ProbeEngine {
         self.sacn_sender = sacn;
         self.projected_only = options.projected_only;
         Ok(())
-    }
-
-    /// The newest evaluated colours as DMX, at the layout's patch: what a host
-    /// that sends the rig's DMX itself, merged with its other lighting, sends.
-    pub fn latest_frame(&self) -> &DmxFrame {
-        &self.latest_frame
-    }
-
-    /// Re-patch the fixtures from `universe` and `channel` (see
-    /// [`GeneratedLayout::patch_from`]). The next update packs at the new patch.
-    pub fn set_patch_start(&mut self, universe: u16, channel: u16) {
-        self.layout.patch_from(universe, channel);
-        self.latest_frame.clear();
-        self.packed_frame = 0;
     }
 
     /// Sample only `crop` (`[u0, v0, u1, v1]`, 0 to 1 from the top left) of
@@ -493,14 +477,13 @@ impl ProbeEngine {
             if let Some(sender) = &self.sacn_sender {
                 sender.submit(to_sacn_frame(&frame));
             }
-            self.latest_frame = frame;
             self.packed_frame = self.completed_frame;
             self.packed_frames += 1;
             if self.packed_frames == 1 || self.packed_frames.is_multiple_of(220) {
                 log::info!(
                     "Probe frame {}: {} universes, {} evaluations, {} skipped, first RGBA {:?}",
                     self.packed_frame,
-                    self.latest_frame.len(),
+                    frame.len(),
                     self.evaluations,
                     self.skipped_evaluations,
                     self.latest_colors[0]
@@ -736,9 +719,8 @@ pub fn build_dmx_frame(layout: &GeneratedLayout, colors: &[[f32; 4]]) -> DmxFram
         let channel_count = patch.channel_count();
         let mut channels = Vec::with_capacity(channel_count);
         for probe in &colors[first..first + patch.probe_count] {
-            let rgb = probe.map(linear_to_srgb);
             channels.extend(color_pipeline(
-                [to_byte(rgb[2]), to_byte(rgb[1]), to_byte(rgb[0]), 255],
+                display_bgra(*probe),
                 2.2,
                 &color,
                 profile,
@@ -772,6 +754,14 @@ fn linear_to_srgb(value: f32) -> f32 {
     } else {
         1.055 * value.powf(1.0 / 2.4) - 0.055
     }
+}
+
+/// A probe colour (linear) as the BGRA8 display bytes a lighting pipeline
+/// takes, such as `rustjay_lighting::color_pipeline`: what a host that patches
+/// the rig with its own fixture profiles feeds it, from `latest_colors`.
+pub fn display_bgra(color: [f32; 4]) -> [u8; 4] {
+    let rgb = color.map(linear_to_srgb);
+    [to_byte(rgb[2]), to_byte(rgb[1]), to_byte(rgb[0]), 255]
 }
 
 fn to_byte(value: f32) -> u8 {
@@ -883,6 +873,13 @@ mod tests {
         assert_eq!(layout.fixtures[1].start_channel, 5);
         assert_eq!(&data[..4], &[255, 0, 0, 255]);
         assert_eq!(&data[4..11], &[0, 255, 0, 0, 255, 0, 255]);
+    }
+
+    /// Hosts feed these bytes to a BGRA pipeline: blue first, red third.
+    #[test]
+    fn display_bgra_is_blue_green_red_alpha() {
+        assert_eq!(display_bgra([1.0, 0.0, 0.0, 1.0]), [0, 0, 255, 255]);
+        assert_eq!(display_bgra([0.0, 0.0, 1.0, 0.0]), [255, 0, 0, 255]);
     }
 
     /// Six 91-channel bars from universe 2 channel 500: the first does not fit
