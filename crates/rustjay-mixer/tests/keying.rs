@@ -5,6 +5,9 @@
 //! channel's key parameters. Every layer on a deck is grouped, so keying was
 //! silently a no-op for all of them. Both paths must key the same way.
 //!
+//! Also here, for the harness: the master output a host can sample is the
+//! picture that went to the target.
+//!
 //! GPU test: opt in with `RUSTJAY_GPU_TESTS=1`, like the ISF pixel tests.
 
 use rustjay_core::{EffectInput, EffectInstance, EngineState, RenderCtx, RenderTarget, Vertex};
@@ -213,4 +216,80 @@ fn a_grouped_layer_is_keyed_like_an_ungrouped_one() {
             "grouped={grouped}: the keyed-out grey layer must not cover the white one, got {px:?}"
         );
     }
+}
+
+/// `master_output` is nothing before a render, and afterwards exactly the
+/// picture that went to the target, with and without a master chain (the chain
+/// moves the result into another buffer).
+#[test]
+fn master_output_is_what_reached_the_target() {
+    let Some(gpu) = init_gpu() else { return };
+    let engine = EngineState::new();
+
+    for with_chain in [false, true] {
+        let mut mixer = Mixer::new();
+        mixer.use_crossfader = false;
+        assert!(mixer.master_output().is_none(), "nothing before a render");
+        mixer
+            .add_channel(Channel::new("base", "base", Box::new(SolidSource::new(&gpu, 0x40))))
+            .unwrap();
+        if with_chain {
+            // A master effect that paints white, so a stale buffer would show.
+            mixer.add_master_effect(Box::new(SolidSource::new(&gpu, 0xFF)));
+        }
+        let target = render_and_read(&gpu, &mut mixer, &engine);
+        let master = mixer.master_output().expect("a master after rendering");
+        let read = read_pixel(&gpu, master);
+        assert_eq!(read, target, "with_chain={with_chain}: master_output is the target's picture");
+    }
+}
+
+/// First pixel of `texture`.
+fn read_pixel(gpu: &Gpu, texture: &Texture) -> [u8; 4] {
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("readback"),
+        size: (ROW * SIZE) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture.texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(ROW),
+                rows_per_image: Some(SIZE),
+            },
+        },
+        wgpu::Extent3d {
+            width: SIZE,
+            height: SIZE,
+            depth_or_array_layers: 1,
+        },
+    );
+    gpu.queue.submit(Some(encoder.finish()));
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = std::sync::Arc::clone(&done);
+    buffer.slice(..).map_async(wgpu::MapMode::Read, move |res| {
+        res.expect("map_async");
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    while !done.load(std::sync::atomic::Ordering::SeqCst) {
+        gpu.device.poll(wgpu::PollType::Poll).ok();
+        std::thread::yield_now();
+    }
+    let data = buffer
+        .slice(..)
+        .get_mapped_range()
+        .expect("buffer mapped by map_async");
+    [data[0], data[1], data[2], data[3]]
 }
