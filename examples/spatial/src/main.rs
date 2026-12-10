@@ -131,6 +131,12 @@ impl EffectPlugin for SpatialEffect {
         if ctx.engine_state.input.is_active && std::env::var_os("SPATIAL_GENERATED").is_none() {
             if let Some(input) = ctx.input {
                 scene.bind_live_input(ctx.device, input);
+                // A host binds each surface to its own picture; this one shows
+                // the whole input on every surface.
+                let surfaces: Vec<String> = scene.surfaces().map(str::to_owned).collect();
+                for surface in surfaces {
+                    scene.bind_surface(&surface, Some(input), [0.0, 0.0, 1.0, 1.0]);
+                }
             }
         } else {
             scene.show_fallback(

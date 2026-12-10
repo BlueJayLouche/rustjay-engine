@@ -9,6 +9,9 @@ use crate::probe::GeneratedLayout;
 pub struct SpatialModel {
     pub path: PathBuf,
     pub layout: GeneratedLayout,
+    /// The model's surfaces, from nodes named `SURFACE_<name>`, in file order:
+    /// meshes a host shows a picture on, by name (see `SpatialScene::bind_surface`).
+    pub surfaces: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -30,9 +33,12 @@ impl SpatialModel {
             .next()
             .with_context(|| format!("glTF {} has no scene", path.display()))?;
         let mut bars = Vec::new();
+        let mut surfaces = Vec::new();
         for node in scene.nodes() {
-            collect_bars(node, Mat4::IDENTITY, &mut bars)?;
+            collect(node, Mat4::IDENTITY, &mut bars, &mut surfaces)?;
         }
+        // ponytail: a rig needs LEDs; a surfaces-only model needs the probe
+        // engine to accept zero probes (its buffers are sized by them).
         ensure!(
             !bars.is_empty(),
             "glTF {} has no LED_* nodes",
@@ -40,10 +46,11 @@ impl SpatialModel {
         );
         let layout = GeneratedLayout::from_bars(bars)?;
         log::info!(
-            "Imported {}: {} LED bars, {} probes",
+            "Imported {}: {} LED bars, {} probes, surfaces {:?}",
             path.display(),
             layout.fixtures.len(),
-            layout.probe_count()
+            layout.probe_count(),
+            surfaces
         );
         for fixture in &layout.fixtures {
             log::info!(
@@ -54,16 +61,34 @@ impl SpatialModel {
                 fixture.start_channel
             );
         }
-        Ok(Self { path, layout })
+        Ok(Self {
+            path,
+            layout,
+            surfaces,
+        })
     }
 }
 
-fn collect_bars(
+fn collect(
     node: gltf::Node<'_>,
     parent: Mat4,
     bars: &mut Vec<(String, Vec<[f32; 4]>)>,
+    surfaces: &mut Vec<String>,
 ) -> anyhow::Result<()> {
     let transform = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
+    if let Some(surface) = node.name().and_then(|name| name.strip_prefix("SURFACE_")) {
+        ensure!(!surface.is_empty(), "SURFACE_ needs a name after it, like SURFACE_Main");
+        let (meshes, unmapped) = count_uvs(&node);
+        ensure!(meshes > 0, "SURFACE_{surface} has no mesh to show a picture on");
+        ensure!(
+            unmapped == 0,
+            "SURFACE_{surface} has meshes without UVs; UV-unwrap them so the picture has a place to go"
+        );
+        // Several nodes may share a name: one surface across several meshes.
+        if !surfaces.iter().any(|s| s == surface) {
+            surfaces.push(surface.to_owned());
+        }
+    }
     if let Some(name) = node.name().filter(|name| name.starts_with("LED_")) {
         let extras = node
             .extras()
@@ -88,9 +113,24 @@ fn collect_bars(
         bars.push((name.to_owned(), positions));
     }
     for child in node.children() {
-        collect_bars(child, transform, bars)?;
+        collect(child, transform, bars, surfaces)?;
     }
     Ok(())
+}
+
+/// How many mesh primitives are at or under `node`, and how many of them have
+/// no UVs.
+fn count_uvs(node: &gltf::Node<'_>) -> (usize, usize) {
+    let mut counts = (0, 0);
+    for primitive in node.mesh().iter().flat_map(|mesh| mesh.primitives()) {
+        counts.0 += 1;
+        counts.1 += usize::from(primitive.get(&gltf::Semantic::TexCoords(0)).is_none());
+    }
+    for child in node.children() {
+        let (meshes, unmapped) = count_uvs(&child);
+        counts = (counts.0 + meshes, counts.1 + unmapped);
+    }
+    counts
 }
 
 fn validate_bar(name: &str, bar: &LedBar) -> anyhow::Result<()> {
@@ -115,6 +155,7 @@ mod tests {
         assert_eq!(model.layout.fixtures.len(), 12);
         assert_eq!(model.layout.probe_count(), 360);
         assert_eq!(model.layout.fixtures[0].name, "LED_00");
+        assert_eq!(model.surfaces, ["Main"]);
         for (actual, expected) in model.layout.positions[0]
             .into_iter()
             .zip([-2.0, -2.0, -2.0, 1.0])
