@@ -11,7 +11,13 @@ use rustjay_lighting::{
 };
 
 pub const PROBES_PER_FIXTURE: usize = 100;
-const READBACK_SLOTS: usize = 2;
+/// Evaluations whose colours can be on their way back from the GPU at once.
+///
+/// Each readback waits behind whatever the host queued before it, so in a
+/// busy host it takes more than a frame. With two slots, KOVVBOJ at ~50 fps
+/// skipped four evaluations in five. Still bounded, still newest-wins: more
+/// slots only mean the colours sent can be a frame or two older under load.
+const READBACK_SLOTS: usize = 4;
 
 /// Where a [`ProbeEngine`] sends what it evaluates, and what it evaluates.
 ///
@@ -567,7 +573,10 @@ impl ProbeEngine {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-        if let Some((frame, scheduled_at, colors)) = newest {
+        // Never step back to an older frame, should one finish after a newer.
+        if let Some((frame, scheduled_at, colors)) = newest
+            && frame > self.completed_frame
+        {
             self.completed_frame = frame;
             self.latest_readback_at = scheduled_at;
             self.latest_colors = colors;

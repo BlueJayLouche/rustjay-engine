@@ -20,7 +20,7 @@ frame copies:
   fallback animation, mesh rotation and probe evaluation.
 - Generated Fixtures own ordered Spatial Probes. Radial, noise and projected fields
   run as ordered compute dispatches into linear `vec4<f32>` probe colours.
-- Two-slot asynchronous readback is bounded, skips rather than queues when both
+- Four-slot asynchronous readback is bounded, skips rather than queues when all
   slots are pending, and selects the newest completed frame.
 - Completed colours drive a live gizmo preview and existing rustjay-lighting DMX
   packing and transport.
