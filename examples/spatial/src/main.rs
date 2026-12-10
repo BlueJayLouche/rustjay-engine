@@ -137,6 +137,13 @@ impl EffectPlugin for SpatialEffect {
                 for surface in surfaces {
                     scene.bind_surface(&surface, Some(input), [0.0, 0.0, 1.0, 1.0]);
                 }
+                // And every virtual projector throws it; with SPATIAL_PROJECTORS
+                // set, the LEDs take the projectors' light instead.
+                let projectors: Vec<String> = scene.projectors().map(str::to_owned).collect();
+                for projector in projectors {
+                    scene.bind_projector(ctx.device, &projector, Some(input));
+                }
+                scene.use_projectors(std::env::var_os("SPATIAL_PROJECTORS").is_some());
             }
         } else {
             scene.show_fallback(

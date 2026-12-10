@@ -140,6 +140,12 @@ struct FieldParams {
     additive: f32,
     /// The part of the projected input to sample: `[u0, v0, u1, v1]`.
     crop: [f32; 4],
+    /// `x`: how the projected input maps onto the probes. 0, the flat front
+    /// projection; 1, through `clip_from_world` (a virtual projector); 2,
+    /// dark.
+    projector: [f32; 4],
+    /// A virtual projector's clip space from world space (wgpu clip, columns).
+    clip_from_world: [[f32; 4]; 4],
 }
 
 /// The whole input.
@@ -208,6 +214,12 @@ pub struct ProbeEngine {
     sacn_sender: Option<DmxSender>,
     projected_only: bool,
     crop: [f32; 4],
+    /// Sample through the virtual projectors instead of the flat projection.
+    use_projectors: bool,
+    /// Each virtual projector's picture bind group and parameters, by index;
+    /// `None` while it has no picture.
+    projector_sources: Vec<Option<(wgpu::BindGroup, wgpu::Buffer)>>,
+    projector_matrices: Vec<[[f32; 4]; 4]>,
     pub evaluations: u64,
     pub skipped_evaluations: u64,
     pub packed_frames: u64,
@@ -244,6 +256,7 @@ impl ProbeEngine {
                 replace: 1.0,
                 additive: 0.0,
                 crop: FULL_CROP,
+                ..bytemuck::Zeroable::zeroed()
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -255,6 +268,7 @@ impl ProbeEngine {
                 replace: 0.0,
                 additive: 1.0,
                 crop: FULL_CROP,
+                ..bytemuck::Zeroable::zeroed()
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -266,6 +280,7 @@ impl ProbeEngine {
                 replace: 0.0,
                 additive: 0.0,
                 crop: FULL_CROP,
+                ..bytemuck::Zeroable::zeroed()
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -374,6 +389,9 @@ impl ProbeEngine {
             sacn_sender,
             projected_only: options.projected_only,
             crop: FULL_CROP,
+            use_projectors: false,
+            projector_sources: Vec::new(),
+            projector_matrices: Vec::new(),
             evaluations: 0,
             skipped_evaluations: 0,
             packed_frames: 0,
@@ -396,6 +414,52 @@ impl ProbeEngine {
     /// the projected input, from the next evaluation on.
     pub fn set_crop(&mut self, crop: [f32; 4]) {
         self.crop = crop;
+    }
+
+    /// Map the projected input through the virtual projectors (their
+    /// pictures, added where beams overlap) instead of the flat projection of
+    /// the bound source. Probes outside every lit beam go dark.
+    pub fn use_projectors(&mut self, on: bool) {
+        self.use_projectors = on;
+    }
+
+    /// Virtual projector `index`'s picture, or `None` for dark.
+    pub fn set_projector_source(
+        &mut self,
+        device: &wgpu::Device,
+        index: usize,
+        source: Option<(&wgpu::TextureView, &wgpu::Sampler)>,
+    ) {
+        if self.projector_sources.len() <= index {
+            self.projector_sources.resize_with(index + 1, || None);
+        }
+        self.projector_sources[index] = source.map(|(view, sampler)| {
+            let params = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Virtual Projector Probe Parameters"),
+                size: std::mem::size_of::<FieldParams>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let group = bind_group(
+                device,
+                &self.bind_group_layout,
+                &self._positions,
+                &self.colors,
+                &params,
+                view,
+                sampler,
+            );
+            (group, params)
+        });
+    }
+
+    /// Where virtual projector `index` throws from: its clip space from world
+    /// space (wgpu clip, column-major).
+    pub fn set_projector_matrix(&mut self, index: usize, clip_from_world: [[f32; 4]; 4]) {
+        if self.projector_matrices.len() <= index {
+            self.projector_matrices.resize(index + 1, [[0.0; 4]; 4]);
+        }
+        self.projector_matrices[index] = clip_from_world;
     }
 
     pub fn set_source(
@@ -516,10 +580,13 @@ impl ProbeEngine {
             (
                 &self.projected_params,
                 if projected_only { 1.0 } else { 0.35 },
-                if projected_only { 1.0 } else { 0.0 },
+                if projected_only || self.use_projectors { 1.0 } else { 0.0 },
                 0.0,
             ),
         ] {
+            // With projectors, the projected pass only clears to dark; each
+            // lit projector then adds its picture.
+            let dark = self.use_projectors && std::ptr::eq(buffer, &self.projected_params);
             queue.write_buffer(
                 buffer,
                 0,
@@ -529,9 +596,37 @@ impl ProbeEngine {
                     replace,
                     additive,
                     crop: self.crop,
+                    projector: [if dark { 2.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+                    ..bytemuck::Zeroable::zeroed()
                 }),
             );
         }
+        let projectors: Vec<&wgpu::BindGroup> = if self.use_projectors {
+            self.projector_sources
+                .iter()
+                .enumerate()
+                .filter_map(|(i, source)| {
+                    let (group, params) = source.as_ref()?;
+                    let clip_from_world = *self.projector_matrices.get(i)?;
+                    queue.write_buffer(
+                        params,
+                        0,
+                        bytemuck::bytes_of(&FieldParams {
+                            time,
+                            opacity: 1.0,
+                            replace: 0.0,
+                            additive: 1.0,
+                            crop: FULL_CROP,
+                            projector: [1.0, 0.0, 0.0, 0.0],
+                            clip_from_world,
+                        }),
+                    );
+                    Some(group)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Volumetric Probe Evaluation"),
         });
@@ -539,7 +634,10 @@ impl ProbeEngine {
             (&self.radial_pipeline, &self.radial_bind_group),
             (&self.noise_pipeline, &self.noise_bind_group),
             (&self.projected_pipeline, &self.projected_bind_group),
-        ] {
+        ]
+        .into_iter()
+        .chain(projectors.into_iter().map(|group| (&self.projected_pipeline, group)))
+        {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("Volumetric Content Dispatch"),
                 timestamp_writes: None,

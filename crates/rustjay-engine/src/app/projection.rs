@@ -68,6 +68,9 @@ pub struct ProjectorOutput {
     /// Offscreen texture used for recording (copy from surface before present).
     record_texture: Option<wgpu::Texture>,
     record_manager: Option<OutputManager>,
+    /// Copy every frame into `record_texture` for the host to sample (a 3D
+    /// previs of this projector), whether or not anything is recording.
+    capture: bool,
 }
 
 impl ProjectorOutput {
@@ -155,6 +158,7 @@ impl ProjectorOutput {
             fullscreen,
             record_texture: None,
             record_manager: None,
+            capture: false,
         })
     }
 
@@ -201,7 +205,10 @@ impl ProjectorOutput {
     ) {
         let surface_texture = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(st)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(st) => st,
+            | wgpu::CurrentSurfaceTexture::Suboptimal(st) => Some(st),
+            // A hidden window takes no frames, but a capturing projector still
+            // draws, into its capture, for the host's previs.
+            _ if self.capture => None,
             err => {
                 log::warn!("Projector surface unavailable: {err:?}");
                 return;
@@ -215,13 +222,19 @@ impl ProjectorOutput {
         let active_count = self.stages.iter().filter(|s| s.is_active()).count();
         if active_count == 0 {
             queue.submit(std::iter::once(encoder.finish()));
-            queue.present(surface_texture);
+            if let Some(surface_texture) = surface_texture {
+                queue.present(surface_texture);
+            }
             return;
         }
 
-        let surface_view = surface_texture
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let final_view = match &surface_texture {
+            Some(st) => st.texture.create_view(&wgpu::TextureViewDescriptor::default()),
+            None => self
+                .capture_texture(device)
+                .create_view(&wgpu::TextureViewDescriptor::default()),
+        };
+        let surface_view = &final_view;
         let views = &self.views;
 
         let mut active_idx = 0;
@@ -235,7 +248,7 @@ impl ProjectorOutput {
 
             let is_last_active = active_idx == active_count - 1;
             let out_view: &wgpu::TextureView = if is_last_active {
-                &surface_view
+                surface_view
             } else {
                 &views[active_idx % views.len()]
             };
@@ -264,38 +277,32 @@ impl ProjectorOutput {
 
         queue.submit(std::iter::once(encoder.finish()));
 
-        // Copy surface to the output texture before presenting, if any output
-        // sink (recorder, NDI, Syphon, …) is active.
-        // Guard on COPY_SRC: without it `copy_texture_to_texture` from the
-        // surface is a fatal wgpu validation error, so skip the copy instead.
         let has_output = self
             .record_manager
             .as_ref()
             .is_some_and(|m| m.has_active_output());
-        if has_output
+        // Hidden and capturing: the frame is already in the capture.
+        let Some(surface_texture) = surface_texture else {
+            if has_output
+                && let (Some(record_tex), Some(manager)) =
+                    (self.record_texture.as_ref(), self.record_manager.as_mut())
+            {
+                manager.submit_frame(record_tex, device, queue);
+            }
+            return;
+        };
+
+        // Copy surface to the output texture before presenting, if any output
+        // sink (recorder, NDI, Syphon, …) is active.
+        // Guard on COPY_SRC: without it `copy_texture_to_texture` from the
+        // surface is a fatal wgpu validation error, so skip the copy instead.
+        if (has_output || self.capture)
             && self
                 .surface_config
                 .usage
                 .contains(wgpu::TextureUsages::COPY_SRC)
         {
-            if self.record_texture.is_none() {
-                self.record_texture = Some(device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("Projector Record Texture"),
-                    size: wgpu::Extent3d {
-                        width: self.width.max(1),
-                        height: self.height.max(1),
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: self.surface_config.format,
-                    usage: wgpu::TextureUsages::COPY_DST
-                        | wgpu::TextureUsages::TEXTURE_BINDING
-                        | wgpu::TextureUsages::COPY_SRC,
-                    view_formats: &[],
-                }));
-            }
+            self.capture_texture(device);
             if let Some(ref record_tex) = self.record_texture {
                 let mut copy_encoder =
                     device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -321,13 +328,50 @@ impl ProjectorOutput {
                     },
                 );
                 queue.submit(std::iter::once(copy_encoder.finish()));
-                if let Some(ref mut manager) = self.record_manager {
+                if has_output && let Some(ref mut manager) = self.record_manager {
                     manager.submit_frame(record_tex, device, queue);
                 }
             }
         }
 
         queue.present(surface_texture);
+    }
+
+    /// The texture frames are copied (or, hidden, drawn) into for recording
+    /// and capture, made at the window's size on first use.
+    fn capture_texture(&mut self, device: &wgpu::Device) -> &wgpu::Texture {
+        self.record_texture.get_or_insert_with(|| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Projector Record Texture"),
+                size: wgpu::Extent3d {
+                    width: self.width.max(1),
+                    height: self.height.max(1),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.surface_config.format,
+                usage: wgpu::TextureUsages::COPY_DST
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+        })
+    }
+
+    /// Keep a copy of every frame the projector shows, for [`Self::captured`].
+    /// Costs a full-frame copy each frame while on.
+    pub fn set_capture(&mut self, on: bool) {
+        self.capture = on;
+    }
+
+    /// The newest copy of what the projector shows, while capture is on and
+    /// a frame has been drawn. A new texture after a resize. `None` where the
+    /// surface can't be copied from (no `COPY_SRC`).
+    pub fn captured(&self) -> Option<&wgpu::Texture> {
+        self.record_texture.as_ref().filter(|_| self.capture)
     }
 
     /// The projector's output manager, lazily created. Hosts the recorder and
@@ -1016,6 +1060,21 @@ impl ProjectionSubsystem {
 
     pub fn is_projector_ndi(&self, index: usize) -> bool {
         self.projectors.get(index).is_some_and(|p| p.is_ndi())
+    }
+
+    /// Keep a copy of projector `index`'s every frame, for
+    /// [`Self::projector_capture`]. Projectors are rendered after the host's
+    /// own render, so the copy is a frame behind.
+    pub fn set_projector_capture(&mut self, index: usize, on: bool) {
+        if let Some(proj) = self.projectors.get_mut(index) {
+            proj.set_capture(on);
+        }
+    }
+
+    /// The newest copy of what projector `index` shows, while its capture is
+    /// on. See [`ProjectorOutput::captured`].
+    pub fn projector_capture(&self, index: usize) -> Option<&wgpu::Texture> {
+        self.projectors.get(index)?.captured()
     }
 
     #[cfg(target_os = "macos")]

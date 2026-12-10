@@ -83,6 +83,12 @@ To use your own model, export SolidCraft through Blender or another converter as
   host shows a picture on it through the meshes' UVs, so they must be
   UV-unwrapped. This example shows its input on every surface; with no live
   input, surfaces stay blank. The sample's backdrop is `SURFACE_Main`.
+- Name a perspective camera `PROJECTOR_<name>` to make it a virtual projector: a
+  host throws a picture from it onto the set (its node's -Z, with the camera's
+  vertical field of view), lighting the faces turned towards it, and can have
+  the LEDs take its light instead of the flat projection. This example throws
+  its input from every projector; `SPATIAL_PROJECTORS=1` points the LEDs at
+  them. The sample's is `PROJECTOR_Projector`, in front of the cube.
 - See `crates/rustjay-spatial/assets/led-cube.gltf` for a complete single-file example.
 
 Select the resulting file with an absolute or repository-relative path:
