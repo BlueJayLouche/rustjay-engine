@@ -265,7 +265,7 @@ impl App {
         }
         if let Some(tex) = &self.tex {
             let avail = ui.available_size();
-            let (iw, ih) = (tex.size()[0] as f32, tex.size()[1] as f32);
+            let (iw, ih) = (tex.resolution()[0] as f32, tex.resolution()[1] as f32);
             let scale = (avail.x / iw).min(avail.y / ih).max(0.0);
             let size = egui::vec2(iw * scale, ih * scale);
             let resp = ui.image(egui::load::SizedTexture::new(tex.id(), size));

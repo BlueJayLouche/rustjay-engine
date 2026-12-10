@@ -22,6 +22,8 @@ syphon-core = { workspace = true }
 syphon-wgpu = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+# Must match wgpu-hal 30's `windows`: the Spout input hands a HANDLE to its
+# D3D11 shared-texture import. Bump with wgpu.
 windows = { version = "0.62", features = [
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",

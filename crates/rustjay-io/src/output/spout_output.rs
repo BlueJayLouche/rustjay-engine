@@ -261,241 +261,251 @@ impl SpoutOutput {
         height: u32,
         handle: HANDLE,
     ) -> anyhow::Result<(HANDLE, HANDLE)> {
-        // ── Global sender name list ───────────────────────────────────────────
-        // Layout: flat array of char[256] name slots, no count header.
-        // An empty slot (first byte == 0) marks the end of the list.
-        let map_name = windows::core::s!("SpoutSenderNames");
-        let map_size = (SPOUT_MAX_SENDERS * SPOUT_MAX_NAME_LEN) as u32;
-        let hmap = CreateFileMappingA(
-            INVALID_HANDLE_VALUE,
-            None,
-            PAGE_READWRITE,
-            0,
-            map_size,
-            map_name,
-        )?;
+        unsafe {
+            // ── Global sender name list ───────────────────────────────────────────
+            // Layout: flat array of char[256] name slots, no count header.
+            // An empty slot (first byte == 0) marks the end of the list.
+            let map_name = windows::core::s!("SpoutSenderNames");
+            let map_size = (SPOUT_MAX_SENDERS * SPOUT_MAX_NAME_LEN) as u32;
+            let hmap = CreateFileMappingA(
+                INVALID_HANDLE_VALUE,
+                None,
+                PAGE_READWRITE,
+                0,
+                map_size,
+                map_name,
+            )?;
 
-        let view = MapViewOfFile(hmap, FILE_MAP_ALL_ACCESS, 0, 0, 0);
-        if view.Value.is_null() {
-            CloseHandle(hmap).ok();
-            return Err(anyhow::anyhow!(
-                "[Spout] MapViewOfFile failed for SpoutSenderNames"
-            ));
-        }
-
-        {
-            // Validate mapping size before raw pointer writes
-            let mut mbi = MEMORY_BASIC_INFORMATION::default();
-            let mbi_size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
-            let queried = VirtualQuery(Some(view.Value), &mut mbi, mbi_size);
-            let mapped_size: usize = if queried == mbi_size {
-                mbi.RegionSize
-            } else {
-                0
-            };
-            let expected_size = SPOUT_MAX_SENDERS * SPOUT_MAX_NAME_LEN;
-            if mapped_size < expected_size {
-                UnmapViewOfFile(view).ok();
+            let view = MapViewOfFile(hmap, FILE_MAP_ALL_ACCESS, 0, 0, 0);
+            if view.Value.is_null() {
                 CloseHandle(hmap).ok();
                 return Err(anyhow::anyhow!(
-                    "[Spout] SpoutSenderNames mapping too small ({} < {})",
-                    mapped_size,
-                    expected_size
+                    "[Spout] MapViewOfFile failed for SpoutSenderNames"
                 ));
             }
 
-            let base = view.Value as *mut u8;
-            let name_bytes = self.sender_name.as_bytes();
-            let mut already_present = false;
+            {
+                // Validate mapping size before raw pointer writes
+                let mut mbi = MEMORY_BASIC_INFORMATION::default();
+                let mbi_size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+                let queried = VirtualQuery(Some(view.Value), &mut mbi, mbi_size);
+                let mapped_size: usize = if queried == mbi_size {
+                    mbi.RegionSize
+                } else {
+                    0
+                };
+                let expected_size = SPOUT_MAX_SENDERS * SPOUT_MAX_NAME_LEN;
+                if mapped_size < expected_size {
+                    UnmapViewOfFile(view).ok();
+                    CloseHandle(hmap).ok();
+                    return Err(anyhow::anyhow!(
+                        "[Spout] SpoutSenderNames mapping too small ({} < {})",
+                        mapped_size,
+                        expected_size
+                    ));
+                }
 
-            // Scan slots to check if our name is already registered
-            for i in 0..SPOUT_MAX_SENDERS {
-                let slot = base.add(i * SPOUT_MAX_NAME_LEN);
-                if *slot == 0 {
-                    break; // end of list sentinel
-                }
-                let mut len = 0usize;
-                while len < SPOUT_MAX_NAME_LEN {
-                    if *slot.add(len) == 0 {
-                        break;
-                    }
-                    len += 1;
-                }
-                if len == name_bytes.len() && std::slice::from_raw_parts(slot, len) == name_bytes {
-                    already_present = true;
-                    break;
-                }
-            }
+                let base = view.Value as *mut u8;
+                let name_bytes = self.sender_name.as_bytes();
+                let mut already_present = false;
 
-            if !already_present {
-                // Find the first empty slot
+                // Scan slots to check if our name is already registered
                 for i in 0..SPOUT_MAX_SENDERS {
                     let slot = base.add(i * SPOUT_MAX_NAME_LEN);
                     if *slot == 0 {
-                        let copy_len = name_bytes.len().min(SPOUT_MAX_NAME_LEN - 1);
-                        std::ptr::copy_nonoverlapping(name_bytes.as_ptr(), slot, copy_len);
-                        *slot.add(copy_len) = 0; // null-terminate
-                        // Mark the next slot as end-of-list if within bounds
-                        if i + 1 < SPOUT_MAX_SENDERS {
-                            *base.add((i + 1) * SPOUT_MAX_NAME_LEN) = 0;
+                        break; // end of list sentinel
+                    }
+                    let mut len = 0usize;
+                    while len < SPOUT_MAX_NAME_LEN {
+                        if *slot.add(len) == 0 {
+                            break;
                         }
-                        log::info!(
-                            "[Spout] Registered '{}' in SpoutSenderNames (slot {})",
-                            self.sender_name,
-                            i
-                        );
+                        len += 1;
+                    }
+                    if len == name_bytes.len()
+                        && std::slice::from_raw_parts(slot, len) == name_bytes
+                    {
+                        already_present = true;
                         break;
                     }
                 }
+
+                if !already_present {
+                    // Find the first empty slot
+                    for i in 0..SPOUT_MAX_SENDERS {
+                        let slot = base.add(i * SPOUT_MAX_NAME_LEN);
+                        if *slot == 0 {
+                            let copy_len = name_bytes.len().min(SPOUT_MAX_NAME_LEN - 1);
+                            std::ptr::copy_nonoverlapping(name_bytes.as_ptr(), slot, copy_len);
+                            *slot.add(copy_len) = 0; // null-terminate
+                            // Mark the next slot as end-of-list if within bounds
+                            if i + 1 < SPOUT_MAX_SENDERS {
+                                *base.add((i + 1) * SPOUT_MAX_NAME_LEN) = 0;
+                            }
+                            log::info!(
+                                "[Spout] Registered '{}' in SpoutSenderNames (slot {})",
+                                self.sender_name,
+                                i
+                            );
+                            break;
+                        }
+                    }
+                }
             }
+
+            UnmapViewOfFile(view).ok();
+            // Do NOT close hmap — keep it alive so the mapping persists.
+
+            // ── Per-sender info block ─────────────────────────────────────────────
+            // Map name = sender name, contains SharedTextureInfo (280 bytes).
+            let sender_cstr = std::ffi::CString::new(self.sender_name.as_str())
+                .map_err(|e| anyhow::anyhow!("[Spout] invalid sender name: {}", e))?;
+
+            let hmap2 = CreateFileMappingA(
+                INVALID_HANDLE_VALUE,
+                None,
+                PAGE_READWRITE,
+                0,
+                std::mem::size_of::<SharedTextureInfo>() as u32,
+                windows::core::PCSTR(sender_cstr.as_ptr() as *const u8),
+            )?;
+
+            let view2 = MapViewOfFile(hmap2, FILE_MAP_ALL_ACCESS, 0, 0, 0);
+            if view2.Value.is_null() {
+                CloseHandle(hmap2).ok();
+                return Err(anyhow::anyhow!(
+                    "[Spout] MapViewOfFile failed for sender info '{}'",
+                    self.sender_name
+                ));
+            }
+
+            // Spout2 stores the HANDLE as 32-bit via HandleToLong() (i32 truncation).
+            let handle_u32 = handle.0 as i32 as u32;
+
+            // Populate description with executable path for better receiver compatibility
+            let mut description = [0u8; 256];
+            if let Ok(exe_path) = std::env::current_exe() {
+                let path_str = exe_path.to_string_lossy();
+                let path_bytes = path_str.as_bytes();
+                let copy_len = path_bytes.len().min(255);
+                description[..copy_len].copy_from_slice(&path_bytes[..copy_len]);
+            }
+
+            let info_ptr = view2.Value as *mut SharedTextureInfo;
+            *info_ptr = SharedTextureInfo {
+                share_handle: handle_u32,
+                width,
+                height,
+                format: dxgi_format::B8G8R8A8_UNORM,
+                usage: 0,
+                description,
+                partner_id: 0,
+            };
+
+            UnmapViewOfFile(view2).ok();
+            // Do NOT close hmap2 — keep it alive so receivers can read sender info.
+
+            log::info!(
+                "[Spout] Sender info written for '{}' {}x{} (handle=0x{:08x})",
+                self.sender_name,
+                width,
+                height,
+                handle_u32,
+            );
+            Ok((hmap, hmap2))
         }
-
-        UnmapViewOfFile(view).ok();
-        // Do NOT close hmap — keep it alive so the mapping persists.
-
-        // ── Per-sender info block ─────────────────────────────────────────────
-        // Map name = sender name, contains SharedTextureInfo (280 bytes).
-        let sender_cstr = std::ffi::CString::new(self.sender_name.as_str())
-            .map_err(|e| anyhow::anyhow!("[Spout] invalid sender name: {}", e))?;
-
-        let hmap2 = CreateFileMappingA(
-            INVALID_HANDLE_VALUE,
-            None,
-            PAGE_READWRITE,
-            0,
-            std::mem::size_of::<SharedTextureInfo>() as u32,
-            windows::core::PCSTR(sender_cstr.as_ptr() as *const u8),
-        )?;
-
-        let view2 = MapViewOfFile(hmap2, FILE_MAP_ALL_ACCESS, 0, 0, 0);
-        if view2.Value.is_null() {
-            CloseHandle(hmap2).ok();
-            return Err(anyhow::anyhow!(
-                "[Spout] MapViewOfFile failed for sender info '{}'",
-                self.sender_name
-            ));
-        }
-
-        // Spout2 stores the HANDLE as 32-bit via HandleToLong() (i32 truncation).
-        let handle_u32 = handle.0 as i32 as u32;
-
-        // Populate description with executable path for better receiver compatibility
-        let mut description = [0u8; 256];
-        if let Ok(exe_path) = std::env::current_exe() {
-            let path_str = exe_path.to_string_lossy();
-            let path_bytes = path_str.as_bytes();
-            let copy_len = path_bytes.len().min(255);
-            description[..copy_len].copy_from_slice(&path_bytes[..copy_len]);
-        }
-
-        let info_ptr = view2.Value as *mut SharedTextureInfo;
-        *info_ptr = SharedTextureInfo {
-            share_handle: handle_u32,
-            width,
-            height,
-            format: dxgi_format::B8G8R8A8_UNORM,
-            usage: 0,
-            description,
-            partner_id: 0,
-        };
-
-        UnmapViewOfFile(view2).ok();
-        // Do NOT close hmap2 — keep it alive so receivers can read sender info.
-
-        log::info!(
-            "[Spout] Sender info written for '{}' {}x{} (handle=0x{:08x})",
-            self.sender_name,
-            width,
-            height,
-            handle_u32,
-        );
-        Ok((hmap, hmap2))
     }
 
     /// Remove this sender from the global `SpoutSenderNames` list.
     unsafe fn unregister_spout_sender(&self) {
-        let map_name = windows::core::s!("SpoutSenderNames");
-        let Ok(hmap) = CreateFileMappingA(
-            INVALID_HANDLE_VALUE,
-            None,
-            PAGE_READWRITE,
-            0,
-            (SPOUT_MAX_SENDERS * SPOUT_MAX_NAME_LEN) as u32,
-            map_name,
-        ) else {
-            return;
-        };
-
-        let view = MapViewOfFile(hmap, FILE_MAP_ALL_ACCESS, 0, 0, 0);
-        if !view.Value.is_null() {
-            // Validate mapping size before raw pointer writes
-            let mut mbi = MEMORY_BASIC_INFORMATION::default();
-            let mbi_size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
-            let queried = VirtualQuery(Some(view.Value), &mut mbi, mbi_size);
-            let mapped_size: usize = if queried == mbi_size {
-                mbi.RegionSize
-            } else {
-                0
-            };
-            let expected_size = SPOUT_MAX_SENDERS * SPOUT_MAX_NAME_LEN;
-            if mapped_size < expected_size {
-                UnmapViewOfFile(view).ok();
-                CloseHandle(hmap).ok();
+        unsafe {
+            let map_name = windows::core::s!("SpoutSenderNames");
+            let Ok(hmap) = CreateFileMappingA(
+                INVALID_HANDLE_VALUE,
+                None,
+                PAGE_READWRITE,
+                0,
+                (SPOUT_MAX_SENDERS * SPOUT_MAX_NAME_LEN) as u32,
+                map_name,
+            ) else {
                 return;
-            }
+            };
 
-            let base = view.Value as *mut u8;
-            let name_bytes = self.sender_name.as_bytes();
-
-            // Find our name in the flat slot array
-            let mut found_idx: Option<usize> = None;
-            let mut total_count = 0usize;
-            for i in 0..SPOUT_MAX_SENDERS {
-                let slot = base.add(i * SPOUT_MAX_NAME_LEN);
-                if *slot == 0 {
-                    total_count = i;
-                    break;
+            let view = MapViewOfFile(hmap, FILE_MAP_ALL_ACCESS, 0, 0, 0);
+            if !view.Value.is_null() {
+                // Validate mapping size before raw pointer writes
+                let mut mbi = MEMORY_BASIC_INFORMATION::default();
+                let mbi_size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+                let queried = VirtualQuery(Some(view.Value), &mut mbi, mbi_size);
+                let mapped_size: usize = if queried == mbi_size {
+                    mbi.RegionSize
+                } else {
+                    0
+                };
+                let expected_size = SPOUT_MAX_SENDERS * SPOUT_MAX_NAME_LEN;
+                if mapped_size < expected_size {
+                    UnmapViewOfFile(view).ok();
+                    CloseHandle(hmap).ok();
+                    return;
                 }
-                let mut len = 0usize;
-                while len < SPOUT_MAX_NAME_LEN {
-                    if *slot.add(len) == 0 {
+
+                let base = view.Value as *mut u8;
+                let name_bytes = self.sender_name.as_bytes();
+
+                // Find our name in the flat slot array
+                let mut found_idx: Option<usize> = None;
+                let mut total_count = 0usize;
+                for i in 0..SPOUT_MAX_SENDERS {
+                    let slot = base.add(i * SPOUT_MAX_NAME_LEN);
+                    if *slot == 0 {
+                        total_count = i;
                         break;
                     }
-                    len += 1;
+                    let mut len = 0usize;
+                    while len < SPOUT_MAX_NAME_LEN {
+                        if *slot.add(len) == 0 {
+                            break;
+                        }
+                        len += 1;
+                    }
+                    if found_idx.is_none()
+                        && len == name_bytes.len()
+                        && std::slice::from_raw_parts(slot, len) == name_bytes
+                    {
+                        found_idx = Some(i);
+                    }
+                    if i == SPOUT_MAX_SENDERS - 1 {
+                        total_count = SPOUT_MAX_SENDERS;
+                    }
                 }
-                if found_idx.is_none()
-                    && len == name_bytes.len()
-                    && std::slice::from_raw_parts(slot, len) == name_bytes
-                {
-                    found_idx = Some(i);
-                }
-                if i == SPOUT_MAX_SENDERS - 1 {
-                    total_count = SPOUT_MAX_SENDERS;
-                }
-            }
 
-            if let Some(idx) = found_idx {
-                // Compact: shift remaining entries down one slot
-                let remaining = total_count.saturating_sub(idx + 1);
-                if remaining > 0 {
-                    std::ptr::copy(
-                        base.add((idx + 1) * SPOUT_MAX_NAME_LEN),
-                        base.add(idx * SPOUT_MAX_NAME_LEN),
-                        remaining * SPOUT_MAX_NAME_LEN,
+                if let Some(idx) = found_idx {
+                    // Compact: shift remaining entries down one slot
+                    let remaining = total_count.saturating_sub(idx + 1);
+                    if remaining > 0 {
+                        std::ptr::copy(
+                            base.add((idx + 1) * SPOUT_MAX_NAME_LEN),
+                            base.add(idx * SPOUT_MAX_NAME_LEN),
+                            remaining * SPOUT_MAX_NAME_LEN,
+                        );
+                    }
+                    // Zero the vacated last slot (or the removed slot if it was last)
+                    let last = if total_count > 0 { total_count - 1 } else { 0 };
+                    std::ptr::write_bytes(
+                        base.add(last * SPOUT_MAX_NAME_LEN),
+                        0,
+                        SPOUT_MAX_NAME_LEN,
+                    );
+                    log::info!(
+                        "[Spout] Unregistered '{}' from SpoutSenderNames",
+                        self.sender_name
                     );
                 }
-                // Zero the vacated last slot (or the removed slot if it was last)
-                let last = if total_count > 0 { total_count - 1 } else { 0 };
-                std::ptr::write_bytes(base.add(last * SPOUT_MAX_NAME_LEN), 0, SPOUT_MAX_NAME_LEN);
-                log::info!(
-                    "[Spout] Unregistered '{}' from SpoutSenderNames",
-                    self.sender_name
-                );
-            }
 
-            UnmapViewOfFile(view).ok();
+                UnmapViewOfFile(view).ok();
+            }
+            CloseHandle(hmap).ok();
         }
-        CloseHandle(hmap).ok();
     }
 }
 

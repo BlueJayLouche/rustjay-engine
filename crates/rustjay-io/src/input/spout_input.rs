@@ -168,19 +168,72 @@ impl SpoutDiscovery {
 
 /// Read width/height from the per-sender named shared memory block.
 unsafe fn read_sender_dimensions(name: &str) -> (u32, u32) {
-    let Ok(cname) = std::ffi::CString::new(name) else {
-        return (0, 0);
-    };
-    let Ok(hmap) = OpenFileMappingA(
-        FILE_MAP_READ.0,
-        false,
-        windows::core::PCSTR(cname.as_ptr() as *const u8),
-    ) else {
-        return (0, 0);
-    };
+    unsafe {
+        let Ok(cname) = std::ffi::CString::new(name) else {
+            return (0, 0);
+        };
+        let Ok(hmap) = OpenFileMappingA(
+            FILE_MAP_READ.0,
+            false,
+            windows::core::PCSTR(cname.as_ptr() as *const u8),
+        ) else {
+            return (0, 0);
+        };
 
-    let view = MapViewOfFile(hmap, FILE_MAP_READ, 0, 0, 0);
-    let result = if !view.Value.is_null() {
+        let view = MapViewOfFile(hmap, FILE_MAP_READ, 0, 0, 0);
+        let result = if !view.Value.is_null() {
+            // Validate mapped region is large enough before dereferencing
+            let mut mbi = MEMORY_BASIC_INFORMATION::default();
+            let mbi_size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+            let queried = VirtualQuery(Some(view.Value), &mut mbi, mbi_size);
+            let mapped_size: usize = if queried == mbi_size {
+                mbi.RegionSize
+            } else {
+                0
+            };
+            if mapped_size >= std::mem::size_of::<SharedTextureInfo>() {
+                let info = &*(view.Value as *const SharedTextureInfo);
+                let dims = (info.width, info.height);
+                UnmapViewOfFile(view).ok();
+                dims
+            } else {
+                log::warn!(
+                    "[Spout] Sender '{}' shared memory too small ({} < {})",
+                    name,
+                    mapped_size,
+                    std::mem::size_of::<SharedTextureInfo>()
+                );
+                UnmapViewOfFile(view).ok();
+                (0, 0)
+            }
+        } else {
+            (0, 0)
+        };
+        CloseHandle(hmap).ok();
+        result
+    }
+}
+
+/// Read share handle and dimensions from a sender's named shared-memory block.
+unsafe fn read_sender_info(name: &str) -> anyhow::Result<(HANDLE, u32, u32)> {
+    unsafe {
+        let cname = std::ffi::CString::new(name)?;
+        let hmap = OpenFileMappingA(
+            FILE_MAP_READ.0,
+            false,
+            windows::core::PCSTR(cname.as_ptr() as *const u8),
+        )
+        .map_err(|_| anyhow::anyhow!("[Spout] sender '{}' not in shared memory", name))?;
+
+        let view = MapViewOfFile(hmap, FILE_MAP_READ, 0, 0, 0);
+        if view.Value.is_null() {
+            CloseHandle(hmap).ok();
+            return Err(anyhow::anyhow!(
+                "[Spout] MapViewOfFile failed for sender '{}'",
+                name
+            ));
+        }
+
         // Validate mapped region is large enough before dereferencing
         let mut mbi = MEMORY_BASIC_INFORMATION::default();
         let mbi_size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
@@ -190,87 +243,38 @@ unsafe fn read_sender_dimensions(name: &str) -> (u32, u32) {
         } else {
             0
         };
-        if mapped_size >= std::mem::size_of::<SharedTextureInfo>() {
-            let info = &*(view.Value as *const SharedTextureInfo);
-            let dims = (info.width, info.height);
+        if mapped_size < std::mem::size_of::<SharedTextureInfo>() {
             UnmapViewOfFile(view).ok();
-            dims
-        } else {
-            log::warn!(
+            CloseHandle(hmap).ok();
+            return Err(anyhow::anyhow!(
                 "[Spout] Sender '{}' shared memory too small ({} < {})",
                 name,
                 mapped_size,
                 std::mem::size_of::<SharedTextureInfo>()
-            );
-            UnmapViewOfFile(view).ok();
-            (0, 0)
+            ));
         }
-    } else {
-        (0, 0)
-    };
-    CloseHandle(hmap).ok();
-    result
-}
 
-/// Read share handle and dimensions from a sender's named shared-memory block.
-unsafe fn read_sender_info(name: &str) -> anyhow::Result<(HANDLE, u32, u32)> {
-    let cname = std::ffi::CString::new(name)?;
-    let hmap = OpenFileMappingA(
-        FILE_MAP_READ.0,
-        false,
-        windows::core::PCSTR(cname.as_ptr() as *const u8),
-    )
-    .map_err(|_| anyhow::anyhow!("[Spout] sender '{}' not in shared memory", name))?;
+        let info = &*(view.Value as *const SharedTextureInfo);
+        // Spout2 stores the HANDLE as 32-bit via HandleToLong (actually HandleToULong).
+        // Zero-extend to usize, then convert to handle pointer.
+        let handle = HANDLE(info.share_handle as usize as *mut _);
+        const MAX_SPOUT_DIM: u32 = 16384;
+        let width = info.width.min(MAX_SPOUT_DIM);
+        let height = info.height.min(MAX_SPOUT_DIM);
 
-    let view = MapViewOfFile(hmap, FILE_MAP_READ, 0, 0, 0);
-    if view.Value.is_null() {
-        CloseHandle(hmap).ok();
-        return Err(anyhow::anyhow!(
-            "[Spout] MapViewOfFile failed for sender '{}'",
-            name
-        ));
-    }
+        log::debug!(
+            "[Spout] Sender '{}': handle=0x{:08x}, {}x{}, fmt={}",
+            name,
+            info.share_handle,
+            width,
+            height,
+            info.format
+        );
 
-    // Validate mapped region is large enough before dereferencing
-    let mut mbi = MEMORY_BASIC_INFORMATION::default();
-    let mbi_size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
-    let queried = VirtualQuery(Some(view.Value), &mut mbi, mbi_size);
-    let mapped_size: usize = if queried == mbi_size {
-        mbi.RegionSize
-    } else {
-        0
-    };
-    if mapped_size < std::mem::size_of::<SharedTextureInfo>() {
         UnmapViewOfFile(view).ok();
         CloseHandle(hmap).ok();
-        return Err(anyhow::anyhow!(
-            "[Spout] Sender '{}' shared memory too small ({} < {})",
-            name,
-            mapped_size,
-            std::mem::size_of::<SharedTextureInfo>()
-        ));
+        Ok((handle, width, height))
     }
-
-    let info = &*(view.Value as *const SharedTextureInfo);
-    // Spout2 stores the HANDLE as 32-bit via HandleToLong (actually HandleToULong).
-    // Zero-extend to usize, then convert to handle pointer.
-    let handle = HANDLE(info.share_handle as usize as *mut _);
-    const MAX_SPOUT_DIM: u32 = 16384;
-    let width = info.width.min(MAX_SPOUT_DIM);
-    let height = info.height.min(MAX_SPOUT_DIM);
-
-    log::debug!(
-        "[Spout] Sender '{}': handle=0x{:08x}, {}x{}, fmt={}",
-        name,
-        info.share_handle,
-        width,
-        height,
-        info.format
-    );
-
-    UnmapViewOfFile(view).ok();
-    CloseHandle(hmap).ok();
-    Ok((handle, width, height))
 }
 
 /// Slots the GPU path cycles through. One copy is in flight at a time and the

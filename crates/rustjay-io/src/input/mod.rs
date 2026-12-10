@@ -738,11 +738,11 @@ impl InputManager {
         // Note: pixel data stays in SpoutInputReceiver's buffer and is
         // borrowed via spout_pixels() to avoid per-frame Vec moves.
         #[cfg(target_os = "windows")]
-        if let Some(ref mut spout) = self.spout_receiver {
-            if spout.try_receive_texture() {
-                self.resolution = spout.resolution();
-                self.has_new_frame = true;
-            }
+        if let Some(ref mut spout) = self.spout_receiver
+            && spout.try_receive_texture()
+        {
+            self.resolution = spout.resolution();
+            self.has_new_frame = true;
         }
     }
 
