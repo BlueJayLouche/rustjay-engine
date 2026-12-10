@@ -337,6 +337,14 @@ impl Mixer {
     }
 }
 
+/// Which of the master pass's buffers holds the finished picture.
+#[derive(Clone, Copy)]
+enum MasterOut {
+    AccA,
+    AccB,
+    Ping,
+}
+
 /// Parameter prefix for the transition effect.
 ///
 /// Fixed rather than uuid-keyed: there is exactly one transition, and a stable
@@ -559,6 +567,8 @@ pub struct Mixer {
     acc_a: Option<Texture>,
     acc_b: Option<Texture>,
     master_ping: Option<Texture>,
+    /// Which master-pass buffer holds this frame's finished picture.
+    last_master: Option<MasterOut>,
     /// Where the transition draws. Allocated only once decks are actually in
     /// use, like a group's own textures.
     transition_out: Option<Texture>,
@@ -590,6 +600,7 @@ impl Mixer {
             acc_a: None,
             acc_b: None,
             master_ping: None,
+            last_master: None,
             transition_out: None,
             size: [0, 0],
             generation: 0,
@@ -811,6 +822,20 @@ impl Mixer {
     pub fn deck_of_channel(&self, index: usize) -> Option<usize> {
         let gid = self.channels.get(index)?.group.as_deref()?;
         self.deck_of(gid)
+    }
+
+    /// This frame's finished master image, the master chain applied, as it went
+    /// to the target. `None` until the mixer has rendered. Only valid after
+    /// [`render_to`](EffectInstance::render_to) for the current frame.
+    ///
+    /// For a host that samples the master as well as showing it, e.g. as a
+    /// Spatial Scene's projected input.
+    pub fn master_output(&self) -> Option<&Texture> {
+        match self.last_master? {
+            MasterOut::AccA => self.acc_a.as_ref(),
+            MasterOut::AccB => self.acc_b.as_ref(),
+            MasterOut::Ping => self.master_ping.as_ref(),
+        }
     }
 
     /// One group's finished image, by uuid. See [`ChannelGroup::output`].
@@ -1922,6 +1947,14 @@ impl EffectInstance for Mixer {
             self.size,
             engine,
         );
+        // The chain ping-pongs, so the picture ends up in any of three buffers.
+        let finished = if std::ptr::eq(final_tex, master_ping) {
+            MasterOut::Ping
+        } else if std::ptr::eq(final_tex, acc_b) {
+            MasterOut::AccB
+        } else {
+            MasterOut::AccA
+        };
 
         let blit = self.blit.as_ref().unwrap();
         blit.blit(
@@ -1931,6 +1964,7 @@ impl EffectInstance for Mixer {
             target.view,
             ctx.vertex_buffer,
         );
+        self.last_master = Some(finished);
     }
 }
 
