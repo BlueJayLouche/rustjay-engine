@@ -7333,6 +7333,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustjay-spatial"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bevy",
+ "bytemuck",
+ "gltf",
+ "log",
+ "rustjay-core",
+ "rustjay-lighting",
+ "serde",
+ "serde_json",
+ "wgpu",
+]
+
+[[package]]
 name = "rustjay-sync"
 version = "0.2.0"
 dependencies = [
@@ -7781,16 +7797,13 @@ name = "spatial"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bevy",
  "bytemuck",
  "env_logger",
- "gltf",
  "log",
  "rustjay-core",
  "rustjay-engine",
  "rustjay-lighting",
- "serde",
- "serde_json",
+ "rustjay-spatial",
  "syphon-core",
  "wgpu",
 ]

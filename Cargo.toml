@@ -16,6 +16,7 @@ members = [
     "crates/rustjay-lighting",
     "crates/rustjay-ledmap",
     "crates/rustjay-laser",
+    "crates/rustjay-spatial",
     "crates/ledmap-studio",
     "examples/template",
     "examples/delta",
@@ -104,6 +105,7 @@ rustjay-api     = { path = "crates/rustjay-api",     version = "0.2.0" }
 rustjay-projection = { path = "crates/rustjay-projection", version = "0.2.0" }
 rustjay-lighting   = { path = "crates/rustjay-lighting",   version = "0.1.0" }
 rustjay-ledmap     = { path = "crates/rustjay-ledmap",     version = "0.1.0" }
+rustjay-spatial    = { path = "crates/rustjay-spatial",    version = "0.1.0" }
 syphon-core     = "0.4.1"
 syphon-wgpu     = "0.4.3"
 

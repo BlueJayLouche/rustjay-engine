@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use crate::probe::ProbeProfile;
+use rustjay_spatial::probe::ProbeProfile;
 
 #[derive(Clone, Copy)]
 struct FrameSample {

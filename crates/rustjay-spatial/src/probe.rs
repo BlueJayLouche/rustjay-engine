@@ -13,6 +13,21 @@ use rustjay_lighting::{
 pub const PROBES_PER_FIXTURE: usize = 100;
 const READBACK_SLOTS: usize = 2;
 
+/// Where a [`ProbeEngine`] sends what it evaluates, and what it evaluates.
+///
+/// Nothing is sent by default: putting light on a network is the caller's
+/// explicit choice.
+#[derive(Debug, Clone, Default)]
+pub struct ProbeOptions {
+    /// Art-Net destination for the packed frames.
+    pub artnet: Option<Dest>,
+    /// sACN destination. Every universe goes one up, as sACN has no universe 0.
+    pub sacn: Option<Dest>,
+    /// Only the projected input, without the radial and noise demonstration
+    /// fields over it.
+    pub projected_only: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FixturePatch {
     pub name: String,
@@ -169,6 +184,7 @@ pub struct ProbeEngine {
     last_pack_ms: f32,
     artnet_sender: Option<DmxSender>,
     sacn_sender: Option<DmxSender>,
+    projected_only: bool,
     pub evaluations: u64,
     pub skipped_evaluations: u64,
     pub packed_frames: u64,
@@ -180,7 +196,8 @@ impl ProbeEngine {
         layout: GeneratedLayout,
         source_view: &wgpu::TextureView,
         source_sampler: &wgpu::Sampler,
-    ) -> Self {
+        options: ProbeOptions,
+    ) -> anyhow::Result<Self> {
         let probe_count = layout.probe_count();
         let color_bytes = (probe_count * 16) as u64;
         let positions = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -302,32 +319,21 @@ impl ProbeEngine {
         let readback = (0..READBACK_SLOTS)
             .map(|_| ReadbackSlot::new(device, color_bytes))
             .collect();
-        let artnet_sender = std::env::var("SPATIAL_ARTNET_IP").ok().map(|address| {
-            let destination = if address.eq_ignore_ascii_case("broadcast") {
-                Dest::Broadcast
-            } else {
-                let ip = address
-                    .parse()
-                    .expect("SPATIAL_ARTNET_IP must be an IPv4 address");
-                Dest::Unicast(ip)
-            };
-            let transport = ArtNetTransport::new(destination).expect("Art-Net transport");
-            DmxSender::spawn(Box::new(transport), 44.0)
-        });
-        let sacn_sender = std::env::var("SPATIAL_SACN_IP").ok().map(|address| {
-            let destination = if address.eq_ignore_ascii_case("multicast") {
-                Dest::Multicast
-            } else {
-                let ip = address
-                    .parse()
-                    .expect("SPATIAL_SACN_IP must be an IPv4 address");
-                Dest::Unicast(ip)
-            };
-            let transport =
-                SacnTransport::new(destination, 100, "spatial").expect("sACN transport");
-            DmxSender::spawn(Box::new(transport), 44.0)
-        });
-        Self {
+        let artnet_sender = options
+            .artnet
+            .map(|destination| -> anyhow::Result<DmxSender> {
+                let transport = ArtNetTransport::new(destination)?;
+                Ok(DmxSender::spawn(Box::new(transport), 44.0))
+            })
+            .transpose()?;
+        let sacn_sender = options
+            .sacn
+            .map(|destination| -> anyhow::Result<DmxSender> {
+                let transport = SacnTransport::new(destination, 100, "spatial")?;
+                Ok(DmxSender::spawn(Box::new(transport), 44.0))
+            })
+            .transpose()?;
+        Ok(Self {
             layout,
             _positions: positions,
             colors,
@@ -353,10 +359,11 @@ impl ProbeEngine {
             last_pack_ms: 0.0,
             artnet_sender,
             sacn_sender,
+            projected_only: options.projected_only,
             evaluations: 0,
             skipped_evaluations: 0,
             packed_frames: 0,
-        }
+        })
     }
 
     pub fn set_source(
@@ -460,7 +467,7 @@ impl ProbeEngine {
             return;
         }
         let started = Instant::now();
-        let projected_only = std::env::var("SPATIAL_CONTENT").as_deref() == Ok("projected");
+        let projected_only = self.projected_only;
         for (buffer, opacity, replace, additive) in [
             (
                 &self.radial_params,
