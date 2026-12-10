@@ -3,8 +3,20 @@
 use crate::ProjectionStage;
 use rustjay_core::RenderCtx;
 
-/// Initialise a WGPU device and queue for tests.
+/// The device and queue every GPU test in this crate shares.
+///
+/// One, created once. Each test used to make its own instance and device, and
+/// tests run on parallel threads: on Linux CI's software Vulkan driver that
+/// many instances coming and going at once segfaulted the test binary, in some
+/// runs and not others. A shared device is also simply less work per test.
+/// Clones are cheap handles to the same device.
 pub async fn init_wgpu() -> (wgpu::Device, wgpu::Queue) {
+    static GPU: std::sync::OnceLock<(wgpu::Device, wgpu::Queue)> = std::sync::OnceLock::new();
+    // `get_or_init` runs exactly one initialiser; racing tests wait for it.
+    GPU.get_or_init(|| pollster::block_on(create_wgpu())).clone()
+}
+
+async fn create_wgpu() -> (wgpu::Device, wgpu::Queue) {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::all(),
         ..wgpu::InstanceDescriptor::new_without_display_handle()
