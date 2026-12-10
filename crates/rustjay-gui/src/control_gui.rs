@@ -97,7 +97,10 @@ pub struct ControlGui {
 impl ControlGui {
     pub fn new(shared_state: Arc<Mutex<EngineState>>) -> anyhow::Result<Self> {
         // `ndi_name` is only read by the `ndi`-gated UI below, `syphon_name` only on macOS.
-        #[cfg_attr(any(not(feature = "ndi"), not(target_os = "macos")), allow(unused_variables))]
+        #[cfg_attr(
+            any(not(feature = "ndi"), not(target_os = "macos")),
+            allow(unused_variables)
+        )]
         let (ndi_name, syphon_name) = {
             let state = shared_state.lock().unwrap_or_else(|e| e.into_inner());
             #[cfg(target_os = "macos")]
@@ -194,11 +197,7 @@ impl ControlGui {
     // The caller holds the EngineState lock (see App::about_to_wait's
     // FrameStateGuard), so audio devices are passed in — locking shared_state
     // here would self-deadlock the event loop.
-    pub fn update_device_lists(
-        &mut self,
-        input_manager: &InputManager,
-        audio_devices: &[String],
-    ) {
+    pub fn update_device_lists(&mut self, input_manager: &InputManager, audio_devices: &[String]) {
         self.webcam_devices = input_manager.webcam_devices().to_vec();
         #[cfg(feature = "ndi")]
         {
@@ -428,7 +427,12 @@ impl ControlGui {
 
         // Group membership — tabs that belong to each section.
         const SIGNAL: &[GuiTab] = &[GuiTab::Input, GuiTab::Output];
-        const PARAMETERS: &[GuiTab] = &[GuiTab::Color, GuiTab::Motion, GuiTab::Audio, GuiTab::Modulation];
+        const PARAMETERS: &[GuiTab] = &[
+            GuiTab::Color,
+            GuiTab::Motion,
+            GuiTab::Audio,
+            GuiTab::Modulation,
+        ];
         const CONTROL: &[GuiTab] = &[GuiTab::Midi, GuiTab::Osc, GuiTab::Web];
         const MANAGE: &[GuiTab] = &[GuiTab::Presets];
 
@@ -443,70 +447,74 @@ impl ControlGui {
             // ── Signal ─────────────────────────────────────────────────────
             if group_any(SIGNAL)
                 && let Some(_g) = ui.tab_item("Signal")
-                    && let Some(_inner) = ui.tab_bar("##signal") {
-                        for &tab in SIGNAL {
-                            self.render_inner_tab(
-                                ui,
-                                app_state,
-                                tab,
-                                &custom_info,
-                                current_tab,
-                                custom_tab_active,
-                                vis(tab),
-                            );
-                        }
-                    }
+                && let Some(_inner) = ui.tab_bar("##signal")
+            {
+                for &tab in SIGNAL {
+                    self.render_inner_tab(
+                        ui,
+                        app_state,
+                        tab,
+                        &custom_info,
+                        current_tab,
+                        custom_tab_active,
+                        vis(tab),
+                    );
+                }
+            }
 
             // ── Parameters ─────────────────────────────────────────────────
             if group_any(PARAMETERS)
                 && let Some(_g) = ui.tab_item("Parameters")
-                    && let Some(_inner) = ui.tab_bar("##params") {
-                        for &tab in PARAMETERS {
-                            self.render_inner_tab(
-                                ui,
-                                app_state,
-                                tab,
-                                &custom_info,
-                                current_tab,
-                                custom_tab_active,
-                                vis(tab),
-                            );
-                        }
-                    }
+                && let Some(_inner) = ui.tab_bar("##params")
+            {
+                for &tab in PARAMETERS {
+                    self.render_inner_tab(
+                        ui,
+                        app_state,
+                        tab,
+                        &custom_info,
+                        current_tab,
+                        custom_tab_active,
+                        vis(tab),
+                    );
+                }
+            }
 
             // ── Control ────────────────────────────────────────────────────
             if group_any(CONTROL)
                 && let Some(_g) = ui.tab_item("Control")
-                    && let Some(_inner) = ui.tab_bar("##control") {
-                        for &tab in CONTROL {
-                            self.render_inner_tab(
-                                ui,
-                                app_state,
-                                tab,
-                                &custom_info,
-                                current_tab,
-                                custom_tab_active,
-                                vis(tab),
-                            );
-                        }
-                    }
+                && let Some(_inner) = ui.tab_bar("##control")
+            {
+                for &tab in CONTROL {
+                    self.render_inner_tab(
+                        ui,
+                        app_state,
+                        tab,
+                        &custom_info,
+                        current_tab,
+                        custom_tab_active,
+                        vis(tab),
+                    );
+                }
+            }
 
             // ── Manage ─────────────────────────────────────────────────────
             if group_any(MANAGE)
                 && let Some(_g) = ui.tab_item("Manage")
-                    && let Some(_inner) = ui.tab_bar("##manage") {
-                        for &tab in MANAGE {
-                            self.render_inner_tab(
-                                ui,
-                                app_state,
-                                tab,
-                                &custom_info,
-                                current_tab,
-                                custom_tab_active,
-                                vis(tab),
-                            );
-                        }
-                    }
+                && let Some(_inner) = ui.tab_bar("##manage")
+            {
+                for &tab in MANAGE {
+                    self.render_inner_tab(
+                        ui,
+                        app_state,
+                        tab,
+                        &custom_info,
+                        current_tab,
+                        custom_tab_active,
+                        vis(tab),
+                    );
+                }
+            }
 
             // ── Custom non-replacing tabs appended as peer group tabs ──────
             for (idx, name, replaces) in &custom_info {
@@ -591,9 +599,10 @@ pub fn get_local_ip() -> Option<String> {
     use std::net::UdpSocket;
     if let Ok(socket) = UdpSocket::bind("0.0.0.0:0")
         && socket.connect("8.8.8.8:80").is_ok()
-            && let Ok(addr) = socket.local_addr() {
-                return Some(addr.ip().to_string());
-            }
+        && let Ok(addr) = socket.local_addr()
+    {
+        return Some(addr.ip().to_string());
+    }
     None
 }
 

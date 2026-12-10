@@ -379,8 +379,6 @@ mod tests {
         assert!(seq.current_pattern().tracks[0].active_gates.is_empty());
     }
 
-
-
     #[test]
     fn randomize_fills_and_clears_within_pattern_length() {
         let mut seq = SequencerEngine::new(1);
@@ -389,12 +387,19 @@ mod tests {
 
         seq.randomize_pattern(1.0, &[0]);
         let t = &seq.current_pattern().tracks[0];
-        assert!(t.steps[..16].iter().all(|s| s.active && s.gate_length == 1.0));
-        assert!(t.steps[20].active, "steps past the pattern length were touched");
+        assert!(t.steps[..16]
+            .iter()
+            .all(|s| s.active && s.gate_length == 1.0));
+        assert!(
+            t.steps[20].active,
+            "steps past the pattern length were touched"
+        );
 
         // Re-rolling at zero density wipes the lane rather than accumulating.
         seq.randomize_pattern(0.0, &[0]);
-        assert!(seq.current_pattern().tracks[0].steps[..16].iter().all(|s| !s.active));
+        assert!(seq.current_pattern().tracks[0].steps[..16]
+            .iter()
+            .all(|s| !s.active));
     }
 
     #[test]
@@ -431,7 +436,11 @@ mod tests {
 
         assert!(seq.position > start_playhead, "playhead did not advance");
         assert!(
-            h.cmds.lock().unwrap().iter().any(|c| matches!(c, PadCmd::Trigger(0))),
+            h.cmds
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| matches!(c, PadCmd::Trigger(0))),
             "no Trigger fired after Play from a running clock"
         );
     }
@@ -454,6 +463,10 @@ mod tests {
         // The next frame advances by only the small delta — the playhead stays
         // near 0 instead of snapping back to the global clock's 100+.
         seq.tick(100.6, &h);
-        assert!(seq.position < 0.2, "reset did not hold: position = {}", seq.position);
+        assert!(
+            seq.position < 0.2,
+            "reset did not hold: position = {}",
+            seq.position
+        );
     }
 }

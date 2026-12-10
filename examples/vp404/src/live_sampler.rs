@@ -221,9 +221,11 @@ impl LiveSampler {
         }
         let buf = slot.buf.as_ref().unwrap();
 
-        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("VP404 Sampler Copy"),
-        });
+        let mut enc = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("VP404 Sampler Copy"),
+            });
         enc.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 texture,
@@ -239,14 +241,21 @@ impl LiveSampler {
                     rows_per_image: Some(height),
                 },
             },
-            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
         );
         self.queue.submit(std::iter::once(enc.finish()));
 
         let state = Arc::new(AtomicU8::new(MAP_PENDING));
         slot.map_state = Arc::clone(&state);
         buf.slice(..).map_async(wgpu::MapMode::Read, move |res| {
-            state.store(if res.is_ok() { MAP_READY } else { MAP_FAILED }, Ordering::SeqCst);
+            state.store(
+                if res.is_ok() { MAP_READY } else { MAP_FAILED },
+                Ordering::SeqCst,
+            );
         });
         slot.submitted_at = now;
         self.pending.push_back(slot_idx);
@@ -279,7 +288,9 @@ impl LiveSampler {
                         continue;
                     };
                     let slice = buf.slice(..);
-                    let data = slice.get_mapped_range().expect("buffer mapped by map_async");
+                    let data = slice
+                        .get_mapped_range()
+                        .expect("buffer mapped by map_async");
                     // Strip row padding and swap BGRA→RGBA.
                     let mut rgba = Vec::with_capacity((width * height * 4) as usize);
                     for row in 0..height {
@@ -352,7 +363,9 @@ impl LiveSampler {
     }
 
     fn finish_recording(&mut self) {
-        let Some(rec) = self.recording.take() else { return };
+        let Some(rec) = self.recording.take() else {
+            return;
+        };
         self.reset_readbacks();
         self.state = SamplerState::Encoding;
         // Encode at the measured capture rate so playback is 1:1 wall-clock

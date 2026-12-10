@@ -750,36 +750,32 @@ impl<P: EffectPlugin> PluginRenderer<P> {
 
         if self.cached_texture_gen != frame.input_generation
             && let (Some(input_view), Some(input_sampler)) = (frame.input_view, frame.input_sampler)
-            {
-                self.cached_texture_bind_group =
-                    Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("Texture Bind Group"),
-                        layout: &self.texture_bind_group_layout,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: wgpu::BindingResource::TextureView(input_view),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: wgpu::BindingResource::Sampler(input_sampler),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 2,
-                                resource: wgpu::BindingResource::TextureView(
-                                    &self.dummy_feedback.view,
-                                ),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 3,
-                                resource: wgpu::BindingResource::Sampler(
-                                    &self.dummy_feedback.sampler,
-                                ),
-                            },
-                        ],
-                    }));
-                self.cached_texture_gen = frame.input_generation;
-            }
+        {
+            self.cached_texture_bind_group =
+                Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("Texture Bind Group"),
+                    layout: &self.texture_bind_group_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(input_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(input_sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::TextureView(&self.dummy_feedback.view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: wgpu::BindingResource::Sampler(&self.dummy_feedback.sampler),
+                        },
+                    ],
+                }));
+            self.cached_texture_gen = frame.input_generation;
+        }
 
         let Some(ref texture_bind_group) = self.cached_texture_bind_group else {
             return;
@@ -890,12 +886,13 @@ impl<P: EffectPlugin> PluginRenderer<P> {
 
             // Validate: PassInput::PreviousPass on pass 0 is a mistake.
             if let Some(first) = graph.passes.first()
-                && first.input == PassInput::PreviousPass {
-                    log::warn!(
-                        "[RenderGraph] pass[0] declares PreviousPass input — \
+                && first.input == PassInput::PreviousPass
+            {
+                log::warn!(
+                    "[RenderGraph] pass[0] declares PreviousPass input — \
                          no previous pass exists; will use dummy black texture"
-                    );
-                }
+                );
+            }
 
             for pass in &graph.passes {
                 let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1053,9 +1050,7 @@ impl<P: EffectPlugin> PluginRenderer<P> {
                     // at 60fps x pass count. Ceiling: only the first broken pass is
                     // named; per-pass flags if that ever stops being enough.
                     static WARNED: std::sync::Once = std::sync::Once::new();
-                    WARNED.call_once(|| {
-                        log::warn!("Pass {i} bind group missing, skipping render")
-                    });
+                    WARNED.call_once(|| log::warn!("Pass {i} bind group missing, skipping render"));
                     continue;
                 }
             };

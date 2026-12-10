@@ -4,8 +4,8 @@ use rustjay_control::{MidiMapping, OscServer};
 use rustjay_control::{WebCommand as WebServerCommand, WebConfig, WebServer};
 use rustjay_core::EffectPlugin;
 use rustjay_core::{
-    AudioCommand, EngineState, InputCommand, LinkCommand, MidiCommand, ModulationCommand, OscCommand,
-    OutputCommand, PresetCommand, ProDjCommand, WebCommand,
+    AudioCommand, EngineState, InputCommand, LinkCommand, MidiCommand, ModulationCommand,
+    OscCommand, OutputCommand, PresetCommand, ProDjCommand, WebCommand,
 };
 use std::sync::Arc;
 
@@ -262,11 +262,14 @@ impl<P: EffectPlugin> App<P> {
                             state.ndi_output.include_alpha,
                         )
                     };
-                    match engine.start_ndi_output(&name, include_alpha) { Err(e) => {
-                        log::error!("Failed to start NDI output: {:?}", e);
-                    } _ => {
-                        lock(&self.shared_state).ndi_output.is_active = true;
-                    }}
+                    match engine.start_ndi_output(&name, include_alpha) {
+                        Err(e) => {
+                            log::error!("Failed to start NDI output: {:?}", e);
+                        }
+                        _ => {
+                            lock(&self.shared_state).ndi_output.is_active = true;
+                        }
+                    }
                 }
             }
             #[cfg(feature = "ndi")]
@@ -280,11 +283,14 @@ impl<P: EffectPlugin> App<P> {
             OutputCommand::StartSyphon => {
                 if let Some(ref mut engine) = self.output_engine {
                     let name = lock(&self.shared_state).syphon_output.server_name.clone();
-                    match engine.start_syphon_output(&name) { Err(e) => {
-                        log::error!("Failed to start Syphon output: {:?}", e);
-                    } _ => {
-                        lock(&self.shared_state).syphon_output.enabled = true;
-                    }}
+                    match engine.start_syphon_output(&name) {
+                        Err(e) => {
+                            log::error!("Failed to start Syphon output: {:?}", e);
+                        }
+                        _ => {
+                            lock(&self.shared_state).syphon_output.enabled = true;
+                        }
+                    }
                 }
             }
             #[cfg(target_os = "macos")]
@@ -332,18 +338,25 @@ impl<P: EffectPlugin> App<P> {
                 }
                 lock(&self.shared_state).v4l2_output.enabled = false;
             }
-            OutputCommand::StartRecording { path, codec, audio_device } => {
+            OutputCommand::StartRecording {
+                path,
+                codec,
+                audio_device,
+            } => {
                 if self.output_engine.is_none() {
                     log::error!("Cannot record: the output window isn't running");
                 }
                 if let Some(ref mut engine) = self.output_engine {
                     let fps = lock(&self.shared_state).target_fps as f32;
                     let p = std::path::PathBuf::from(path);
-                    match engine.start_recording(&p, fps, codec, audio_device.as_deref()) { Err(e) => {
-                        log::error!("Failed to start recording: {}", e);
-                    } _ => {
-                        lock(&self.shared_state).recording_active = true;
-                    }}
+                    match engine.start_recording(&p, fps, codec, audio_device.as_deref()) {
+                        Err(e) => {
+                            log::error!("Failed to start recording: {}", e);
+                        }
+                        _ => {
+                            lock(&self.shared_state).recording_active = true;
+                        }
+                    }
                 }
             }
             OutputCommand::StopRecording => {
@@ -503,9 +516,10 @@ impl<P: EffectPlugin> App<P> {
             }
             MidiCommand::ClearMappings => {
                 if let Some(ref mut manager) = self.midi_manager
-                    && let Ok(mut state) = manager.state().lock() {
-                        state.mappings.clear();
-                    }
+                    && let Ok(mut state) = manager.state().lock()
+                {
+                    state.mappings.clear();
+                }
             }
             MidiCommand::Disconnect => {
                 if let Some(ref mut manager) = self.midi_manager {
@@ -517,24 +531,25 @@ impl<P: EffectPlugin> App<P> {
             }
             MidiCommand::RestoreMappings(snapshots) => {
                 if let Some(ref mut manager) = self.midi_manager
-                    && let Ok(mut midi_state) = manager.state().lock() {
-                        midi_state.mappings.clear();
-                        for s in snapshots {
-                            midi_state.mappings.push(MidiMapping::new(
-                                s.kind,
-                                s.selector,
-                                s.channel,
-                                &s.name,
-                                &s.param_path,
-                                s.min_value,
-                                s.max_value,
-                            ));
-                        }
-                        log::info!(
-                            "Restored {} MIDI mappings from preset",
-                            midi_state.mappings.len()
-                        );
+                    && let Ok(mut midi_state) = manager.state().lock()
+                {
+                    midi_state.mappings.clear();
+                    for s in snapshots {
+                        midi_state.mappings.push(MidiMapping::new(
+                            s.kind,
+                            s.selector,
+                            s.channel,
+                            &s.name,
+                            &s.param_path,
+                            s.min_value,
+                            s.max_value,
+                        ));
                     }
+                    log::info!(
+                        "Restored {} MIDI mappings from preset",
+                        midi_state.mappings.len()
+                    );
+                }
             }
             _ => {}
         }
@@ -598,11 +613,14 @@ impl<P: EffectPlugin> App<P> {
         match command {
             OscCommand::Start => {
                 if let Some(ref mut server) = self.osc_server {
-                    match server.start() { Err(e) => {
-                        log::error!("Failed to start OSC server: {}", e);
-                    } _ => {
-                        lock(&self.shared_state).osc_enabled = true;
-                    }}
+                    match server.start() {
+                        Err(e) => {
+                            log::error!("Failed to start OSC server: {}", e);
+                        }
+                        _ => {
+                            lock(&self.shared_state).osc_enabled = true;
+                        }
+                    }
                 }
             }
             OscCommand::Stop => {
@@ -627,9 +645,10 @@ impl<P: EffectPlugin> App<P> {
             }
             OscCommand::RefreshAddresses => {
                 if let Some(ref mut server) = self.osc_server
-                    && let Ok(mut state) = server.state().lock() {
-                        state.register_default_parameters();
-                    }
+                    && let Ok(mut state) = server.state().lock()
+                {
+                    state.register_default_parameters();
+                }
             }
             _ => {}
         }
@@ -684,9 +703,10 @@ impl<P: EffectPlugin> App<P> {
             }
             PresetCommand::Delete(index) => {
                 if let Some(ref mut bank) = self.preset_bank
-                    && let Err(e) = bank.delete_preset(index) {
-                        log::error!("Failed to delete preset: {}", e);
-                    }
+                    && let Err(e) = bank.delete_preset(index)
+                {
+                    log::error!("Failed to delete preset: {}", e);
+                }
                 self.sync_preset_names_to_state();
             }
             PresetCommand::ApplySlot(slot) => {
@@ -715,16 +735,18 @@ impl<P: EffectPlugin> App<P> {
             }
             PresetCommand::AssignSlot { preset_index, slot } => {
                 if let Some(ref mut bank) = self.preset_bank
-                    && let Err(e) = bank.assign_to_slot(preset_index, slot) {
-                        log::error!("Failed to assign slot: {}", e);
-                    }
+                    && let Err(e) = bank.assign_to_slot(preset_index, slot)
+                {
+                    log::error!("Failed to assign slot: {}", e);
+                }
                 self.sync_preset_names_to_state();
             }
             PresetCommand::Refresh => {
                 if let Some(ref mut bank) = self.preset_bank
-                    && let Err(e) = bank.refresh() {
-                        log::error!("Failed to refresh presets: {}", e);
-                    }
+                    && let Err(e) = bank.refresh()
+                {
+                    log::error!("Failed to refresh presets: {}", e);
+                }
                 self.sync_preset_names_to_state();
             }
             _ => {}
@@ -746,17 +768,20 @@ impl<P: EffectPlugin> App<P> {
         match command {
             WebCommand::Start => {
                 if let Some(ref mut server) = self.web_server {
-                    match server.start() { Err(e) => {
-                        log::error!("Failed to start web server: {}", e);
-                    } _ => {
-                        let token = server.get_token();
-                        let full_url = server.get_full_url();
-                        let mut state = lock(&self.shared_state);
-                        state.web_enabled = true;
-                        state.web_token = token;
-                        state.web_full_url = full_url.clone();
-                        log::info!("Web server started — access at {}", full_url);
-                    }}
+                    match server.start() {
+                        Err(e) => {
+                            log::error!("Failed to start web server: {}", e);
+                        }
+                        _ => {
+                            let token = server.get_token();
+                            let full_url = server.get_full_url();
+                            let mut state = lock(&self.shared_state);
+                            state.web_enabled = true;
+                            state.web_token = token;
+                            state.web_full_url = full_url.clone();
+                            log::info!("Web server started — access at {}", full_url);
+                        }
+                    }
                 }
             }
             WebCommand::Stop => {
@@ -964,11 +989,12 @@ impl<P: EffectPlugin> App<P> {
                         }
                         rustjay_control::ControlWebCommand::MidiUnlearn { cc, channel } => {
                             if let Some(ref m) = self.midi_manager
-                                && let Ok(mut midi_st) = m.state().lock() {
-                                    midi_st.mappings.retain(|mapping| {
-                                        !(mapping.selector == cc && mapping.channel == channel)
-                                    });
-                                }
+                                && let Ok(mut midi_st) = m.state().lock()
+                            {
+                                midi_st.mappings.retain(|mapping| {
+                                    !(mapping.selector == cc && mapping.channel == channel)
+                                });
+                            }
                         }
                         rustjay_control::ControlWebCommand::MidiRefreshDevices => {
                             if let Ok(mut state) = self.shared_state.lock() {
@@ -996,15 +1022,37 @@ impl<P: EffectPlugin> App<P> {
                             let uuid = format!("lfo_{slot}");
                             let mut mod_eng = mod_arc.lock().unwrap_or_else(|e| e.into_inner());
                             // Preserve runtime phase state so the LFO doesn't jump on config change (S1).
-                            let (existing_phase, existing_last_beat) = mod_eng.sources.iter()
+                            let (existing_phase, existing_last_beat) = mod_eng
+                                .sources
+                                .iter()
                                 .find(|s| s.uuid == uuid)
-                                .and_then(|s| if let rustjay_core::modulation::ModulationSource::LFO { phase, last_beat_phase, .. } = s.source { Some((phase, last_beat_phase)) } else { None })
+                                .and_then(|s| {
+                                    if let rustjay_core::modulation::ModulationSource::LFO {
+                                        phase,
+                                        last_beat_phase,
+                                        ..
+                                    } = s.source
+                                    {
+                                        Some((phase, last_beat_phase))
+                                    } else {
+                                        None
+                                    }
+                                })
                                 .unwrap_or((0.0, 0.0));
                             let waveform = match config.waveform {
-                                rustjay_core::lfo::Waveform::Sine => rustjay_core::modulation::LFOWaveform::Sine,
-                                rustjay_core::lfo::Waveform::Triangle => rustjay_core::modulation::LFOWaveform::Triangle,
-                                rustjay_core::lfo::Waveform::Square => rustjay_core::modulation::LFOWaveform::Square,
-                                rustjay_core::lfo::Waveform::Ramp | rustjay_core::lfo::Waveform::Saw => rustjay_core::modulation::LFOWaveform::Sawtooth,
+                                rustjay_core::lfo::Waveform::Sine => {
+                                    rustjay_core::modulation::LFOWaveform::Sine
+                                }
+                                rustjay_core::lfo::Waveform::Triangle => {
+                                    rustjay_core::modulation::LFOWaveform::Triangle
+                                }
+                                rustjay_core::lfo::Waveform::Square => {
+                                    rustjay_core::modulation::LFOWaveform::Square
+                                }
+                                rustjay_core::lfo::Waveform::Ramp
+                                | rustjay_core::lfo::Waveform::Saw => {
+                                    rustjay_core::modulation::LFOWaveform::Sawtooth
+                                }
                             };
                             let new_source = rustjay_core::modulation::ModulationSource::LFO {
                                 waveform,
@@ -1033,9 +1081,13 @@ impl<P: EffectPlugin> App<P> {
                             let uuid = format!("lfo_{slot}");
                             let mut mod_eng = mod_arc.lock().unwrap_or_else(|e| e.into_inner());
                             if let Some(entry) = mod_eng.sources.iter_mut().find(|s| s.uuid == uuid)
-                                && let rustjay_core::modulation::ModulationSource::LFO { enabled: ref mut e, .. } = entry.source {
-                                    *e = enabled;
-                                }
+                                && let rustjay_core::modulation::ModulationSource::LFO {
+                                    enabled: ref mut e,
+                                    ..
+                                } = entry.source
+                            {
+                                *e = enabled;
+                            }
                         }
                         rustjay_control::ModulationWebCommand::AudioRoute {
                             param_id,
@@ -1059,10 +1111,8 @@ impl<P: EffectPlugin> App<P> {
                                     &target,
                                 ) && let Some(param) = target.param_id()
                                 {
-                                    let mut m = state
-                                        .modulation
-                                        .lock()
-                                        .unwrap_or_else(|e| e.into_inner());
+                                    let mut m =
+                                        state.modulation.lock().unwrap_or_else(|e| e.into_inner());
                                     if let Some(mods) = m.assignments.get_mut(param)
                                         && let Some(a) =
                                             mods.iter_mut().find(|a| a.source_id == uuid)
@@ -1105,9 +1155,13 @@ impl<P: EffectPlugin> App<P> {
                                 state.audio.beat_phase = 0.0;
                                 if state.audio.tap_times.len() >= 2 {
                                     let n = state.audio.tap_times.len();
-                                    let avg_interval: f64 = state.audio.tap_times.windows(2)
+                                    let avg_interval: f64 = state
+                                        .audio
+                                        .tap_times
+                                        .windows(2)
                                         .map(|w| w[1] - w[0])
-                                        .sum::<f64>() / (n - 1) as f64;
+                                        .sum::<f64>()
+                                        / (n - 1) as f64;
                                     if avg_interval > 0.1 && avg_interval < 3.0 {
                                         state.audio.bpm = (60.0 / avg_interval) as f32;
                                         state.audio.tap_tempo_info =
@@ -1123,7 +1177,11 @@ impl<P: EffectPlugin> App<P> {
                             if let Some(mod_arc) = phase_reset_arc {
                                 let mut mod_eng = mod_arc.lock().unwrap_or_else(|e| e.into_inner());
                                 for entry in &mut mod_eng.sources {
-                                    if let rustjay_core::modulation::ModulationSource::LFO { ref mut phase, .. } = entry.source {
+                                    if let rustjay_core::modulation::ModulationSource::LFO {
+                                        ref mut phase,
+                                        ..
+                                    } = entry.source
+                                    {
                                         *phase = 0.0;
                                     }
                                 }
@@ -1281,25 +1339,26 @@ impl<P: EffectPlugin> App<P> {
 
                 // MIDI mapping change detection (WR-3.3 / WR-6)
                 if let Some(ref m) = self.midi_manager
-                    && let Ok(midi_st) = m.state().lock() {
-                        let current: Vec<rustjay_core::MidiMappingSnapshot> = midi_st
-                            .mappings
-                            .iter()
-                            .map(|m| rustjay_core::MidiMappingSnapshot {
-                                name: m.name.clone(),
-                                param_path: m.param_path.clone(),
-                                kind: m.kind,
-                                selector: m.selector,
-                                channel: m.channel,
-                                min_value: m.min_value,
-                                max_value: m.max_value,
-                            })
-                            .collect();
-                        if current != self.last_broadcast_mappings {
-                            self.last_broadcast_mappings = current;
-                            server.control_dirty = true;
-                        }
+                    && let Ok(midi_st) = m.state().lock()
+                {
+                    let current: Vec<rustjay_core::MidiMappingSnapshot> = midi_st
+                        .mappings
+                        .iter()
+                        .map(|m| rustjay_core::MidiMappingSnapshot {
+                            name: m.name.clone(),
+                            param_path: m.param_path.clone(),
+                            kind: m.kind,
+                            selector: m.selector,
+                            channel: m.channel,
+                            min_value: m.min_value,
+                            max_value: m.max_value,
+                        })
+                        .collect();
+                    if current != self.last_broadcast_mappings {
+                        self.last_broadcast_mappings = current;
+                        server.control_dirty = true;
                     }
+                }
             }
         }
     }

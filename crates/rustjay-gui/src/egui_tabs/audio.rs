@@ -32,9 +32,10 @@ impl EguiControlGui {
                     let device_names: Vec<&str> =
                         self.audio_devices.iter().map(|s| s.as_str()).collect();
                     if let Some(ref current) = selected_device
-                        && let Some(idx) = self.audio_devices.iter().position(|d| d == current) {
-                            self.selected_audio_device = idx;
-                        }
+                        && let Some(idx) = self.audio_devices.iter().position(|d| d == current)
+                    {
+                        self.selected_audio_device = idx;
+                    }
                     egui::ComboBox::from_id_salt("audio_dev")
                         .width(240.0)
                         .selected_text(
@@ -122,7 +123,7 @@ impl EguiControlGui {
                     }
 
                     {
-                        use rustjay_audio::{FFT_SIZES, FFT_SIZE_LABELS};
+                        use rustjay_audio::{FFT_SIZE_LABELS, FFT_SIZES};
                         let mut selected_idx = FFT_SIZES
                             .iter()
                             .position(|&s| s == current_fft_size)
@@ -139,12 +140,13 @@ impl EguiControlGui {
                                 }
                             });
                         if let Some(&new_size) = FFT_SIZES.get(selected_idx)
-                            && new_size != current_fft_size {
-                                let mut state =
-                                    self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                                state.audio.fft_size = new_size;
-                                state.audio_command = AudioCommand::SetFftSize(new_size);
-                            }
+                            && new_size != current_fft_size
+                        {
+                            let mut state =
+                                self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                            state.audio.fft_size = new_size;
+                            state.audio_command = AudioCommand::SetFftSize(new_size);
+                        }
                     }
 
                     if ui.checkbox(&mut normalize, "Normalize Bands").changed() {
@@ -196,7 +198,8 @@ impl EguiControlGui {
 
                     for &(label, variant) in sources {
                         if ui.radio_value(&mut sync_source, variant, label).changed() {
-                            let mut state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                            let mut state =
+                                self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
                             state.sync_source = variant;
                             #[cfg(feature = "link")]
                             {
@@ -222,23 +225,32 @@ impl EguiControlGui {
                     match sync_source {
                         SyncSource::Audio => {
                             let (bpm, tap_info) = {
-                                let state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                                let state =
+                                    self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
                                 (state.audio.bpm, state.audio.tap_tempo_info.clone())
                             };
                             ui.horizontal(|ui| {
                                 ui.label(format!("BPM: {:.1}", bpm));
                                 ui.add_space(16.0);
-                                if ui.button(egui::RichText::new("TAP").strong().size(16.0)).clicked() {
+                                if ui
+                                    .button(egui::RichText::new("TAP").strong().size(16.0))
+                                    .clicked()
+                                {
                                     self.handle_tap_tempo();
                                 }
-                                ui.label(egui::RichText::new(&tap_info).size(11.0).color(text_secondary()));
+                                ui.label(
+                                    egui::RichText::new(&tap_info)
+                                        .size(11.0)
+                                        .color(text_secondary()),
+                                );
                             });
                         }
 
                         #[cfg(feature = "link")]
                         SyncSource::AbletonLink => {
                             let (link_peers, link_bpm, link_phase, link_quantum, link_playing) = {
-                                let state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                                let state =
+                                    self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
                                 (
                                     state.link.num_peers,
                                     state.link.bpm,
@@ -247,24 +259,39 @@ impl EguiControlGui {
                                     state.link.is_playing,
                                 )
                             };
-                            ui.label(format!("BPM: {:.2}  |  Peers: {}  |  Playing: {}", link_bpm, link_peers, if link_playing { "Yes" } else { "No" }));
+                            ui.label(format!(
+                                "BPM: {:.2}  |  Peers: {}  |  Playing: {}",
+                                link_bpm,
+                                link_peers,
+                                if link_playing { "Yes" } else { "No" }
+                            ));
                             ui.label("Beat phase");
                             let progress = egui::ProgressBar::new(link_phase)
                                 .text(format!("{:.0}%", link_phase * 100.0))
                                 .desired_width(200.0);
                             ui.add(progress);
                             let mut quantum_f32 = link_quantum as f32;
-                            if ui.add(egui::Slider::new(&mut quantum_f32, 1.0..=16.0).text("Quantum").trailing_fill(true)).changed() {
-                                let mut state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut quantum_f32, 1.0..=16.0)
+                                        .text("Quantum")
+                                        .trailing_fill(true),
+                                )
+                                .changed()
+                            {
+                                let mut state =
+                                    self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
                                 state.link.quantum = quantum_f32 as f64;
-                                state.link_command = rustjay_core::LinkCommand::SetQuantum(quantum_f32 as f64);
+                                state.link_command =
+                                    rustjay_core::LinkCommand::SetQuantum(quantum_f32 as f64);
                             }
                         }
 
                         #[cfg(feature = "prodj")]
                         SyncSource::ProDj => {
                             let (prodj_devices, prodj_master_bpm, prodj_artist, prodj_title) = {
-                                let state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                                let state =
+                                    self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
                                 (
                                     state.prodj.devices.clone(),
                                     state.prodj.master_bpm,
@@ -278,22 +305,32 @@ impl EguiControlGui {
                             }
                             if !prodj_devices.is_empty() {
                                 for device in &prodj_devices {
-                                    let master_tag = if device.is_master { " [MASTER]" } else { "" };
+                                    let master_tag =
+                                        if device.is_master { " [MASTER]" } else { "" };
                                     let playing_tag = if device.is_playing { "▶" } else { "⏸" };
                                     ui.label(format!(
                                         "{} Deck {}: {}{} | BPM: {:.2}",
-                                        playing_tag, device.device_id, device.name, master_tag,
+                                        playing_tag,
+                                        device.device_id,
+                                        device.name,
+                                        master_tag,
                                         device.bpm.unwrap_or(0.0)
                                     ));
                                 }
                             } else {
-                                ui.label(egui::RichText::new("No devices discovered yet...").color(text_secondary()));
+                                ui.label(
+                                    egui::RichText::new("No devices discovered yet...")
+                                        .color(text_secondary()),
+                                );
                             }
                         }
 
                         #[allow(unreachable_patterns)]
                         _ => {
-                            ui.label(egui::RichText::new("Selected source is not compiled in.").color(text_secondary()));
+                            ui.label(
+                                egui::RichText::new("Selected source is not compiled in.")
+                                    .color(text_secondary()),
+                            );
                         }
                     }
 
@@ -301,10 +338,19 @@ impl EguiControlGui {
                     #[cfg(feature = "mtc")]
                     {
                         ui.add_space(12.0);
-                        ui.label(egui::RichText::new("MIDI Timecode (MTC)").color(accent_cyan()).strong());
+                        ui.label(
+                            egui::RichText::new("MIDI Timecode (MTC)")
+                                .color(accent_cyan())
+                                .strong(),
+                        );
                         let (running, playing, position, source) = {
                             let state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                            (state.mtc.running, state.mtc.playing, state.mtc.position, state.mtc.source_device.clone())
+                            (
+                                state.mtc.running,
+                                state.mtc.playing,
+                                state.mtc.position,
+                                state.mtc.source_device.clone(),
+                            )
                         };
                         let (status_color, status_text) = if playing {
                             (accent_green(), "Playing")
@@ -320,8 +366,16 @@ impl EguiControlGui {
                         if !source.is_empty() {
                             ui.label(format!("Source: {}", source));
                         }
-                        ui.label(format!("Position: {}  [{}]", position, position.frame_rate.name()));
-                        ui.label(egui::RichText::new("Listening on all MIDI ports automatically.").size(11.0).color(text_secondary()));
+                        ui.label(format!(
+                            "Position: {}  [{}]",
+                            position,
+                            position.frame_rate.name()
+                        ));
+                        ui.label(
+                            egui::RichText::new("Listening on all MIDI ports automatically.")
+                                .size(11.0)
+                                .color(text_secondary()),
+                        );
                     }
                 });
 
@@ -351,8 +405,7 @@ impl EguiControlGui {
                             // screen and the window opens at full width. The cap gives
                             // the row an intrinsic size; it still shrinks when the
                             // window is made narrower.
-                            let bar_w =
-                                (ui.available_width() - val_col - gap).clamp(20.0, 220.0);
+                            let bar_w = (ui.available_width() - val_col - gap).clamp(20.0, 220.0);
                             let rect = ui.available_rect_before_wrap();
                             let bar_rect = egui::Rect::from_min_size(
                                 egui::pos2(rect.min.x, rect.min.y + 3.0),

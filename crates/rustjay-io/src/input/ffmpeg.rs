@@ -29,8 +29,8 @@ pub fn detect_hap_codec(path: &Path) -> anyhow::Result<bool> {
     Ok(decoder.id().name() == "hap")
 }
 
-use ffmpeg::format::{input, Pixel};
 use ffmpeg::color::Space;
+use ffmpeg::format::{Pixel, input};
 use ffmpeg::media::Type;
 use ffmpeg::software::scaling::{context::Context, flag::Flags};
 use ffmpeg::util::frame::video::Video;
@@ -137,7 +137,11 @@ impl DecodeContext {
     /// G, B, R rather than luma and chroma. swscale ignores that and applies a
     /// BT.601 matrix anyway, which silently wrecks the colour: RGB(100,200,50)
     /// comes back as (162,247,63). So for those, pack the planes directly.
-    fn convert_to_rgba(&mut self, decoded: &Video, scratch: &mut Video) -> anyhow::Result<VideoFrame> {
+    fn convert_to_rgba(
+        &mut self,
+        decoded: &Video,
+        scratch: &mut Video,
+    ) -> anyhow::Result<VideoFrame> {
         if self.identity_gbr {
             return Ok(pack_gbr_planes(decoded));
         }
@@ -260,8 +264,7 @@ fn download_if_hardware(frame: &Video) -> anyhow::Result<Option<Video>> {
 /// claiming an identity colourspace falls through to swscale — wrong, but no
 /// more wrong than before, and it will say so in the log.
 fn is_identity_gbr(space: Space, format: Pixel) -> bool {
-    matches!(space, Space::RGB)
-        && matches!(format, Pixel::YUVA444P12LE | Pixel::YUV444P12LE)
+    matches!(space, Space::RGB) && matches!(format, Pixel::YUVA444P12LE | Pixel::YUV444P12LE)
 }
 
 /// Pack 12-bit planar GBR(A) to 8-bit RGBA. Plane 0 is G, 1 is B, 2 is R.
@@ -346,7 +349,11 @@ impl FfmpegDecoder {
         drop(decoder);
         drop(ictx);
 
-        let frame_time = if fps > 0.0 { 1.0 / fps as f64 } else { 1.0 / 30.0 };
+        let frame_time = if fps > 0.0 {
+            1.0 / fps as f64
+        } else {
+            1.0 / 30.0
+        };
         Ok(Self {
             path: path.to_path_buf(),
             width,
@@ -586,67 +593,66 @@ impl FfmpegDecoder {
         worker.request(self.position, std::mem::take(&mut self.force_seek));
         worker.take_frame()
     }
-
 }
 
 /// Open `path` and build everything the decode loop needs. Runs on the worker
 /// thread, so a slow file open never stalls a render.
 fn open_decode_context(path: &Path, zero_copy: bool) -> anyhow::Result<DecodeContext> {
-        let ictx = input(path)?;
-        let stream = ictx
-            .streams()
-            .best(Type::Video)
-            .ok_or_else(|| anyhow::anyhow!("No video stream"))?;
-        let stream_index = stream.index();
-        let time_base = stream.time_base();
-        let time_base = time_base.numerator() as f64 / time_base.denominator().max(1) as f64;
+    let ictx = input(path)?;
+    let stream = ictx
+        .streams()
+        .best(Type::Video)
+        .ok_or_else(|| anyhow::anyhow!("No video stream"))?;
+    let stream_index = stream.index();
+    let time_base = stream.time_base();
+    let time_base = time_base.numerator() as f64 / time_base.denominator().max(1) as f64;
 
-        let context = ffmpeg::codec::context::Context::from_parameters(stream.parameters())?;
-        let decoder = open_video_decoder(context)?;
+    let context = ffmpeg::codec::context::Context::from_parameters(stream.parameters())?;
+    let decoder = open_video_decoder(context)?;
 
-        let identity_gbr = is_identity_gbr(decoder.color_space(), decoder.format());
-        if matches!(decoder.color_space(), Space::RGB) && !identity_gbr {
-            log::warn!(
-                "FfmpegDecoder: {} declares an identity colourspace in {:?}, which swscale will \
+    let identity_gbr = is_identity_gbr(decoder.color_space(), decoder.format());
+    if matches!(decoder.color_space(), Space::RGB) && !identity_gbr {
+        log::warn!(
+            "FfmpegDecoder: {} declares an identity colourspace in {:?}, which swscale will \
                  convert as if it were YUV; colours will be wrong",
-                path.display(),
-                decoder.format()
-            );
-        }
-
-        // The zero-copy path converts YUV in a shader that knows exactly one
-        // matrix: BT.709, limited range. swscale reads each stream's real
-        // metadata, so anything else keeps going through it — correct colour
-        // beats a saved copy. Unspecified is BT.709 for HD by convention, and
-        // BT.601 below it.
-        let bt709 = match decoder.color_space() {
-            Space::BT709 => true,
-            // Unspecified means BT.709 at HD sizes and BT.601 below, by convention.
-            Space::Unspecified => decoder.height() >= 720,
-            _ => false,
-        };
-        let limited = decoder.color_range() != ffmpeg::color::Range::JPEG;
-        let zero_copy = zero_copy && !identity_gbr && bt709 && limited;
-        if !zero_copy {
-            log::debug!(
-                "FfmpegDecoder: {} is {:?}/{:?}, decoding through swscale rather than the \
-                 BT.709 shader path",
-                path.display(),
-                decoder.color_space(),
-                decoder.color_range()
-            );
-        }
-
-        Ok(DecodeContext {
-            input: ictx,
-            decoder,
-            scaler: None,
-            stream_index,
-            time_base,
-            identity_gbr,
-            zero_copy,
-        })
+            path.display(),
+            decoder.format()
+        );
     }
+
+    // The zero-copy path converts YUV in a shader that knows exactly one
+    // matrix: BT.709, limited range. swscale reads each stream's real
+    // metadata, so anything else keeps going through it — correct colour
+    // beats a saved copy. Unspecified is BT.709 for HD by convention, and
+    // BT.601 below it.
+    let bt709 = match decoder.color_space() {
+        Space::BT709 => true,
+        // Unspecified means BT.709 at HD sizes and BT.601 below, by convention.
+        Space::Unspecified => decoder.height() >= 720,
+        _ => false,
+    };
+    let limited = decoder.color_range() != ffmpeg::color::Range::JPEG;
+    let zero_copy = zero_copy && !identity_gbr && bt709 && limited;
+    if !zero_copy {
+        log::debug!(
+            "FfmpegDecoder: {} is {:?}/{:?}, decoding through swscale rather than the \
+                 BT.709 shader path",
+            path.display(),
+            decoder.color_space(),
+            decoder.color_range()
+        );
+    }
+
+    Ok(DecodeContext {
+        input: ictx,
+        decoder,
+        scaler: None,
+        stream_index,
+        time_base,
+        identity_gbr,
+        zero_copy,
+    })
+}
 
 impl DecodeContext {
     /// Decode the frame covering `position_secs`.
@@ -729,7 +735,6 @@ impl DecodeContext {
         }
     }
 }
-
 
 // ── Decode worker ──────────────────────────────────────────────────────────
 
@@ -828,11 +833,7 @@ fn decode_loop(
     let mut ctx = match open_decode_context(&path, true) {
         Ok(ctx) => ctx,
         Err(e) => {
-            log::warn!(
-                "FfmpegDecoder failed to open {}: {}",
-                path.display(),
-                e
-            );
+            log::warn!("FfmpegDecoder failed to open {}: {}", path.display(), e);
             return;
         }
     };
@@ -1086,7 +1087,12 @@ mod tests {
     fn packs_planes_as_gbr_not_yuv() {
         let mut frame = Video::new(Pixel::YUVA444P12LE, 2, 2);
         // 12-bit samples; the packer keeps the top 8 bits.
-        for (plane, value) in [(0usize, 200u16 << 4), (1, 50 << 4), (2, 100 << 4), (3, 4095)] {
+        for (plane, value) in [
+            (0usize, 200u16 << 4),
+            (1, 50 << 4),
+            (2, 100 << 4),
+            (3, 4095),
+        ] {
             let stride = frame.stride(plane);
             let data = frame.data_mut(plane);
             for y in 0..2 {

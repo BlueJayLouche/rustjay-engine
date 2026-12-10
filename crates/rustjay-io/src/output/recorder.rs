@@ -10,8 +10,8 @@ use crossbeam::channel::{Receiver, Sender, TrySendError};
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 
 /// Frames the writer thread may be behind before the render thread starts
@@ -57,30 +57,48 @@ impl RecorderCodec {
     fn ffmpeg_args(&self) -> Vec<&'static str> {
         match self {
             RecorderCodec::H264 => vec![
-                "-c:v", "libx264",
-                "-preset", "fast",
-                "-crf", "23",
-                "-pix_fmt", "yuv420p",
-                "-movflags", "+faststart",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "fast",
+                "-crf",
+                "23",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
             ],
             RecorderCodec::H265 => vec![
-                "-c:v", "libx265",
-                "-preset", "fast",
-                "-crf", "28",
-                "-pix_fmt", "yuv420p",
-                "-movflags", "+faststart",
+                "-c:v",
+                "libx265",
+                "-preset",
+                "fast",
+                "-crf",
+                "28",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
             ],
             RecorderCodec::AV1 => vec![
-                "-c:v", "libsvtav1",
-                "-preset", "8",
-                "-crf", "30",
-                "-pix_fmt", "yuv420p",
-                "-movflags", "+faststart",
+                "-c:v",
+                "libsvtav1",
+                "-preset",
+                "8",
+                "-crf",
+                "30",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
             ],
             RecorderCodec::ProRes422 => vec![
-                "-c:v", "prores_ks",
-                "-profile:v", "2", // 0=Proxy,1=LT,2=Normal,3=HQ
-                "-pix_fmt", "yuv422p10le",
+                "-c:v",
+                "prores_ks",
+                "-profile:v",
+                "2", // 0=Proxy,1=LT,2=Normal,3=HQ
+                "-pix_fmt",
+                "yuv422p10le",
             ],
         }
     }
@@ -135,7 +153,10 @@ impl Recorder {
         // leaves a 0-byte file behind. Steer it into a container that holds it.
         let mov;
         let path = if codec == RecorderCodec::ProRes422
-            && path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase)
+            && path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
                 != Some("mov".into())
         {
             mov = path.with_extension("mov");
@@ -358,7 +379,14 @@ impl Recorder {
 /// Length of a media file in seconds, or 0 if ffprobe can't say.
 fn duration(path: &Path) -> f64 {
     Command::new(crate::ffmpeg_tool("ffprobe"))
-        .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
+        ])
         .arg(path)
         .output()
         .ok()
@@ -368,7 +396,11 @@ fn duration(path: &Path) -> f64 {
 
 /// `<stem>.<tag>.<ext>` beside `path` — the temporary halves of a recording.
 fn sidecar(path: &Path, tag: &str, ext: &str) -> std::path::PathBuf {
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let stem = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
     path.with_file_name(format!("{stem}.{tag}.{ext}"))
 }
 
@@ -424,7 +456,10 @@ fn mux(video: &Path, audio: &Path, out: &Path) -> anyhow::Result<()> {
 fn log_stderr(child: &mut Child, tag: &'static str) {
     if let Some(stderr) = child.stderr.take() {
         std::thread::spawn(move || {
-            for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+            for line in std::io::BufReader::new(stderr)
+                .lines()
+                .map_while(Result::ok)
+            {
                 log::warn!("[{}] {}", tag, line);
             }
         });
@@ -461,12 +496,23 @@ impl AudioCapture {
             .find(|d| d.description().map(|x| x.name() == device).unwrap_or(false))
             .ok_or_else(|| anyhow::anyhow!("audio device '{device}' not found"))?;
         let config = dev.default_input_config()?;
-        let (rate, channels, format) =
-            (config.sample_rate(), config.channels(), config.sample_format());
+        let (rate, channels, format) = (
+            config.sample_rate(),
+            config.channels(),
+            config.sample_format(),
+        );
 
         let path = sidecar(near, "audio", "m4a");
         let mut child = Command::new(crate::ffmpeg_tool("ffmpeg"))
-            .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "f32le", "-ar"])
+            .args([
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "f32le",
+                "-ar",
+            ])
             .arg(rate.to_string())
             .arg("-ac")
             .arg(channels.to_string())
@@ -493,7 +539,12 @@ impl AudioCapture {
             let stream = match format {
                 cpal::SampleFormat::F32 => {
                     let tx = tx.clone();
-                    dev.build_input_stream(cfg, move |d: &[f32], _: &_| send(&tx, d.to_vec()), err, None)
+                    dev.build_input_stream(
+                        cfg,
+                        move |d: &[f32], _: &_| send(&tx, d.to_vec()),
+                        err,
+                        None,
+                    )
                 }
                 cpal::SampleFormat::I16 => {
                     let tx = tx.clone();
@@ -542,7 +593,12 @@ impl AudioCapture {
         });
 
         log::info!("[Recorder] capturing audio from '{device}' ({rate} Hz, {channels} ch)");
-        Ok(Self { child, stop, threads: vec![capture, writer], path })
+        Ok(Self {
+            child,
+            stop,
+            threads: vec![capture, writer],
+            path,
+        })
     }
 
     /// Stop capturing. Paired with [`Self::wait`] so the video pipe can close at

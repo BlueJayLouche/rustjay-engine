@@ -25,13 +25,13 @@ pub use rustjay_core::{
 #[cfg(feature = "link")]
 pub use rustjay_core::{LinkCommand, LinkState};
 #[cfg(feature = "egui")]
+pub use rustjay_gui::AnyEguiShell;
+#[cfg(feature = "egui")]
 pub use rustjay_gui::AnyEguiTab;
 pub use rustjay_gui::{AnyGuiTab, BuiltinTab};
-#[cfg(feature = "egui")]
-pub use rustjay_gui::AnyEguiShell;
-pub use rustjay_render::PreviousFrameTexture;
 /// Audio capture devices the disk recorder can record from (see `OutputCommand::StartRecording`).
 pub use rustjay_io::list_audio_devices;
+pub use rustjay_render::PreviousFrameTexture;
 
 use anyhow::Result;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -42,11 +42,13 @@ static WINDOW_ICON: OnceLock<winit::window::Icon> = OnceLock::new();
 /// [`window_attributes`] (the engine's own windows included). Call before `run*`.
 /// Windows + X11 only — macOS takes the bundle's `.icns`, Wayland a `.desktop` file.
 pub fn set_window_icon(png: &[u8]) {
-    let icon = image::load_from_memory(png).map_err(|e| e.to_string()).and_then(|img| {
-        let img = img.into_rgba8();
-        let (w, h) = img.dimensions();
-        winit::window::Icon::from_rgba(img.into_raw(), w, h).map_err(|e| e.to_string())
-    });
+    let icon = image::load_from_memory(png)
+        .map_err(|e| e.to_string())
+        .and_then(|img| {
+            let img = img.into_rgba8();
+            let (w, h) = img.dimensions();
+            winit::window::Icon::from_rgba(img.into_raw(), w, h).map_err(|e| e.to_string())
+        });
     match icon {
         Ok(icon) => {
             let _ = WINDOW_ICON.set(icon);
@@ -304,25 +306,25 @@ where
 
 pub mod prelude {
     #[cfg(feature = "gles2")]
-    pub use crate::gles2::{run_gles2_headless_with_tabs, Gles2Effect};
+    pub use crate::gles2::{Gles2Effect, run_gles2_headless_with_tabs};
     #[cfg(feature = "drm-gles2")]
     pub use crate::run_drm_gles2_headless_with_tabs;
+    pub use crate::{run, run_headless, run_headless_with_tabs, run_with_tabs};
     #[cfg(feature = "egui")]
     pub use crate::{run_with_egui_shell, run_with_egui_tabs};
     #[cfg(all(feature = "projection", feature = "egui"))]
     pub use crate::{run_with_projection_egui_shell, run_with_projection_egui_tabs};
-    pub use crate::{run, run_headless, run_headless_with_tabs, run_with_tabs};
     pub use rustjay_core::{
-        beat_division_to_hz, working_format, AudioCommand, EffectPlugin, EngineState, GuiTab,
+        AudioCommand, BEAT_DIVISION_NAMES, BEAT_DIVISIONS, EffectPlugin, EngineState, GuiTab,
         HsbParams, InputCommand, InputType, Lfo, LfoBank, LfoTarget, LinkCommand, MeshDescriptor,
         MeshTopology, MidiCommand, ModulationSource, OscCommand, OutputCommand, ParamCategory,
         ParamType, ParameterDescriptor, Pass, PassInput, PresetCommand, ProDjCommand, RenderGraph,
-        RenderHookCtx, Vertex, Waveform, WebCommand, BEAT_DIVISIONS, BEAT_DIVISION_NAMES,
+        RenderHookCtx, Vertex, Waveform, WebCommand, beat_division_to_hz, working_format,
     };
     #[cfg(feature = "egui")]
     pub use rustjay_gui::{
-        apply_param_map_overlay, key_color_picker, map_mode_active, param_map_overlay,
-        param_slider, param_slider_int, AnyEguiShell, AnyEguiTab, EguiControlGui,
+        AnyEguiShell, AnyEguiTab, EguiControlGui, apply_param_map_overlay, key_color_picker,
+        map_mode_active, param_map_overlay, param_slider, param_slider_int,
     };
     pub use rustjay_gui::{AnyGuiTab, BuiltinTab};
     pub use rustjay_render::{InputTexture, PreviousFrameTexture, Texture, WgpuEngine};
@@ -334,7 +336,9 @@ mod window_icon_tests {
     fn png_icon_reaches_window_attributes() {
         super::set_window_icon(b"not a png"); // warns, leaves the icon unset
         assert!(super::window_attributes().window_icon.is_none());
-        super::set_window_icon(include_bytes!("../../../examples/vp404/packaging/icon-256.png"));
+        super::set_window_icon(include_bytes!(
+            "../../../examples/vp404/packaging/icon-256.png"
+        ));
         assert!(super::window_attributes().window_icon.is_some());
     }
 }

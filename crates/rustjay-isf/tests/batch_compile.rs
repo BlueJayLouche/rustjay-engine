@@ -19,7 +19,6 @@ fn shaders_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("shaders")
 }
 
-
 /// Parse + compile one shader file. Err strings are categorized loosely for reporting.
 fn compile_one(path: &PathBuf) -> Result<rustjay_isf::Transpiled, String> {
     let src = std::fs::read_to_string(path).map_err(|e| format!("read: {e}"))?;
@@ -58,7 +57,11 @@ fn bundled_shaders_compile() {
         }
     }
     eprintln!("bundled shaders: {ok} ok, {} failed", failures.len());
-    assert!(failures.is_empty(), "compile failures:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "compile failures:\n{}",
+        failures.join("\n")
+    );
 }
 
 /// Informational extended-corpus run: never fails. Run with:
@@ -73,7 +76,9 @@ fn corpus_compile_rate() {
     // which is what the docs hand you — resolves against crates/rustjay-isf and panics.
     let dir = PathBuf::from(&dir);
     let dir = if dir.is_relative() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(dir)
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(dir)
     } else {
         dir
     };
@@ -93,7 +98,8 @@ fn corpus_compile_rate() {
             Err(e) => {
                 let cat = if e.starts_with("header-parse") || e.starts_with("read") {
                     "header-parse"
-                } else if e.contains("overloaded functions must have the same parameter precision") {
+                } else if e.contains("overloaded functions must have the same parameter precision")
+                {
                     "builtin-fn-redefine"
                 } else if e.contains("NotIOShareableType") {
                     "naga-array-varying"
@@ -112,7 +118,10 @@ fn corpus_compile_rate() {
     }
     let total = entries.len();
     eprintln!("\n=== corpus {} ===", dir.display());
-    eprintln!("{ok}/{total} OK ({:.1}%)", ok as f64 / total.max(1) as f64 * 100.0);
+    eprintln!(
+        "{ok}/{total} OK ({:.1}%)",
+        ok as f64 / total.max(1) as f64 * 100.0
+    );
     for (cat, names) in &categories {
         eprintln!("  [{cat}] ({}): {}", names.len(), names.join(", "));
     }
@@ -159,7 +168,10 @@ fn baked_dialect_shaders_do_not_get_the_y_flip() {
         }
     }
 
-    assert!(checked > 50, "expected the bundled corpus, compiled {checked}");
+    assert!(
+        checked > 50,
+        "expected the bundled corpus, compiled {checked}"
+    );
     assert!(
         wrongly_flipped.is_empty(),
         "these shaders have the wrong Y-flip setting: {wrongly_flipped:?}"

@@ -239,12 +239,11 @@ impl BlitPipeline {
                 texture_entry(2),
             ],
         });
-        let nv12_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("Mixer Blit NV12 Pipeline Layout"),
-                bind_group_layouts: &[Some(&nv12_layout)],
-                ..Default::default()
-            });
+        let nv12_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Mixer Blit NV12 Pipeline Layout"),
+            bind_group_layouts: &[Some(&nv12_layout)],
+            ..Default::default()
+        });
         let pipeline_nv12 = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Mixer Blit Pipeline (NV12)"),
             layout: Some(&nv12_pipeline_layout),

@@ -715,7 +715,10 @@ impl<P: EffectPlugin> WgpuEngine<P> {
             }
             if mapped.load(Ordering::SeqCst) {
                 let color = {
-                    let view = buffer.slice(..).get_mapped_range().expect("buffer mapped by map_async");
+                    let view = buffer
+                        .slice(..)
+                        .get_mapped_range()
+                        .expect("buffer mapped by map_async");
                     let bytes: &[u8] = &view;
                     if bytes.len() >= 4 {
                         // BGRA8: [b, g, r, a]
@@ -758,22 +761,19 @@ impl<P: EffectPlugin> WgpuEngine<P> {
             log::debug!(target: "fps", "{:.1}", self.fps_current);
 
             if let Ok(state) = self.shared_state.lock()
-                && let Ok(mut perf) = state.performance.lock() {
-                    perf.fps = self.fps_current;
-                    perf.frame_time_ms = if self.fps_current > 0.0 {
-                        1000.0 / self.fps_current
-                    } else {
-                        0.0
-                    };
-                    perf.gpu_encode_ms = pre_present
-                        .duration_since(render_start)
-                        .as_secs_f32()
-                        * 1000.0;
-                    perf.present_wait_ms = post_present
-                        .duration_since(pre_present)
-                        .as_secs_f32()
-                        * 1000.0;
-                }
+                && let Ok(mut perf) = state.performance.lock()
+            {
+                perf.fps = self.fps_current;
+                perf.frame_time_ms = if self.fps_current > 0.0 {
+                    1000.0 / self.fps_current
+                } else {
+                    0.0
+                };
+                perf.gpu_encode_ms =
+                    pre_present.duration_since(render_start).as_secs_f32() * 1000.0;
+                perf.present_wait_ms =
+                    post_present.duration_since(pre_present).as_secs_f32() * 1000.0;
+            }
         }
 
         self.frame_count += 1;

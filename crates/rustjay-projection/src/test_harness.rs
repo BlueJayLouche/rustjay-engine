@@ -206,7 +206,9 @@ pub fn readback_rgba8(
         device.poll(wgpu::PollType::Poll).ok();
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    let data = slice.get_mapped_range().expect("buffer mapped by map_async");
+    let data = slice
+        .get_mapped_range()
+        .expect("buffer mapped by map_async");
     let mut out = Vec::with_capacity((width * height * 4) as usize);
     for row in 0..height {
         let start = (row * bytes_per_row) as usize;

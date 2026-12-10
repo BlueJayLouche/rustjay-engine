@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crossbeam::channel::{bounded, RecvTimeoutError, Sender};
+use crossbeam::channel::{RecvTimeoutError, Sender, bounded};
 
 use crate::dmx::DmxFrame;
 use crate::transport::DmxTransport;
@@ -144,7 +144,10 @@ mod tests {
             "expected multiple keep-alive sends, got {}",
             values.len()
         );
-        assert!(values.iter().all(|&v| v == 42), "all sends carry latest frame");
+        assert!(
+            values.iter().all(|&v| v == 42),
+            "all sends carry latest frame"
+        );
     }
 
     #[test]

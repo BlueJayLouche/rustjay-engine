@@ -179,7 +179,7 @@ impl EguiControlGui {
                         .color(text_secondary()),
                 );
                 ui.text_edit_singleline(&mut self.v4l2_device_path)
-                .on_hover_text("V4L2 loopback device path");
+                    .on_hover_text("V4L2 loopback device path");
             }
 
             if !v4l2_active {

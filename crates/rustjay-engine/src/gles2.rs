@@ -321,7 +321,7 @@ impl drm::control::Device for DrmCard {}
 /// No compositor (weston/X11) is required.
 #[cfg(feature = "drm-gles2")]
 pub(crate) fn try_create_drm_gles2_context(drm_node: &str) -> Result<(Gles2State, u32, u32)> {
-    use drm::control::{connector, crtc, Device as DrmCtl};
+    use drm::control::{Device as DrmCtl, connector, crtc};
     use gbm::{AsRaw, BufferObjectFlags, Format};
     use khronos_egl as egl;
     use std::os::unix::io::{AsFd, AsRawFd};
@@ -496,7 +496,7 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
     use rustjay_audio::AudioAnalyzer;
     use rustjay_control::{MidiManager, MidiState, OscServer};
     use rustjay_control::{WebCommand as WebServerCommand, WebConfig, WebServer};
-    use rustjay_presets::{presets_dir_for, PresetBank};
+    use rustjay_presets::{PresetBank, presets_dir_for};
 
     // On Pi with a read-only root filesystem, the default config dir (~/.config)
     // is unwritable. Detect this before loading config and redirect to the FAT32
@@ -522,7 +522,9 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
                             log::info!(
                                 "Config dir {:?} is read-only; redirecting saves to {}. \
                                  Set XDG_CONFIG_HOME={} in the systemd unit to make this permanent.",
-                                cfg, boot, boot
+                                cfg,
+                                boot,
+                                boot
                             );
                         }
                         Err(e) => {
@@ -843,7 +845,14 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
                 } else {
                     Vec::new()
                 };
-                (mod_arc, bpm, stable_beat_phase, spectrum, volume, state.audio.sample_rate)
+                (
+                    mod_arc,
+                    bpm,
+                    stable_beat_phase,
+                    spectrum,
+                    volume,
+                    state.audio.sample_rate,
+                )
             };
             let audio = {
                 let mut values = rustjay_core::modulation::AudioValues::default();
@@ -910,9 +919,10 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
                 #[cfg(feature = "osc-feedback")]
                 for (i, desc) in descs.iter().enumerate() {
                     if let Some(addr) = state.param_osc_addresses.get(i)
-                        && let Some(v) = state.get_param_base(&desc.id) {
-                            osc_st.set_value(addr, v);
-                        }
+                        && let Some(v) = state.get_param_base(&desc.id)
+                    {
+                        osc_st.set_value(addr, v);
+                    }
                 }
             }
         }
@@ -1111,28 +1121,47 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
                                 let uuid = format!("lfo_{slot}");
                                 let mut state =
                                     shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                                let mut mod_eng = state.modulation.lock().unwrap_or_else(|e| e.into_inner());
-                                if let Some(idx) = mod_eng.sources.iter().position(|s| s.uuid == uuid) {
-                                    if let rustjay_core::modulation::ModulationSource::LFO { phase, last_beat_phase, .. } = &mod_eng.sources[idx].source {
-                                        let (existing_phase, existing_last_beat) = (*phase, *last_beat_phase);
+                                let mut mod_eng =
+                                    state.modulation.lock().unwrap_or_else(|e| e.into_inner());
+                                if let Some(idx) =
+                                    mod_eng.sources.iter().position(|s| s.uuid == uuid)
+                                {
+                                    if let rustjay_core::modulation::ModulationSource::LFO {
+                                        phase,
+                                        last_beat_phase,
+                                        ..
+                                    } = &mod_eng.sources[idx].source
+                                    {
+                                        let (existing_phase, existing_last_beat) =
+                                            (*phase, *last_beat_phase);
                                         let waveform = match config.waveform {
-                                            rustjay_core::lfo::Waveform::Sine => rustjay_core::modulation::LFOWaveform::Sine,
-                                            rustjay_core::lfo::Waveform::Triangle => rustjay_core::modulation::LFOWaveform::Triangle,
-                                            rustjay_core::lfo::Waveform::Square => rustjay_core::modulation::LFOWaveform::Square,
-                                            rustjay_core::lfo::Waveform::Ramp | rustjay_core::lfo::Waveform::Saw => rustjay_core::modulation::LFOWaveform::Sawtooth,
+                                            rustjay_core::lfo::Waveform::Sine => {
+                                                rustjay_core::modulation::LFOWaveform::Sine
+                                            }
+                                            rustjay_core::lfo::Waveform::Triangle => {
+                                                rustjay_core::modulation::LFOWaveform::Triangle
+                                            }
+                                            rustjay_core::lfo::Waveform::Square => {
+                                                rustjay_core::modulation::LFOWaveform::Square
+                                            }
+                                            rustjay_core::lfo::Waveform::Ramp
+                                            | rustjay_core::lfo::Waveform::Saw => {
+                                                rustjay_core::modulation::LFOWaveform::Sawtooth
+                                            }
                                         };
-                                        mod_eng.sources[idx].source = rustjay_core::modulation::ModulationSource::LFO {
-                                            waveform,
-                                            frequency: config.rate,
-                                            phase: existing_phase,
-                                            amplitude: config.amplitude,
-                                            bipolar: true,
-                                            tempo_sync: config.tempo_sync,
-                                            division: config.division,
-                                            phase_offset_degrees: config.phase_offset,
-                                            enabled: config.enabled,
-                                            last_beat_phase: existing_last_beat,
-                                        };
+                                        mod_eng.sources[idx].source =
+                                            rustjay_core::modulation::ModulationSource::LFO {
+                                                waveform,
+                                                frequency: config.rate,
+                                                phase: existing_phase,
+                                                amplitude: config.amplitude,
+                                                bipolar: true,
+                                                tempo_sync: config.tempo_sync,
+                                                division: config.division,
+                                                phase_offset_degrees: config.phase_offset,
+                                                enabled: config.enabled,
+                                                last_beat_phase: existing_last_beat,
+                                            };
                                     }
                                 }
                                 web_server.modulation_dirty = true;
@@ -1141,9 +1170,16 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
                                 let uuid = format!("lfo_{slot}");
                                 let mut state =
                                     shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                                let mut mod_eng = state.modulation.lock().unwrap_or_else(|e| e.into_inner());
-                                if let Some(idx) = mod_eng.sources.iter().position(|s| s.uuid == uuid) {
-                                    if let rustjay_core::modulation::ModulationSource::LFO { enabled: ref mut e, .. } = mod_eng.sources[idx].source {
+                                let mut mod_eng =
+                                    state.modulation.lock().unwrap_or_else(|e| e.into_inner());
+                                if let Some(idx) =
+                                    mod_eng.sources.iter().position(|s| s.uuid == uuid)
+                                {
+                                    if let rustjay_core::modulation::ModulationSource::LFO {
+                                        enabled: ref mut e,
+                                        ..
+                                    } = mod_eng.sources[idx].source
+                                    {
                                         *e = enabled;
                                     }
                                 }
@@ -1171,10 +1207,8 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
                                     &target,
                                 ) && let Some(param) = target.param_id()
                                 {
-                                    let mut m = state
-                                        .modulation
-                                        .lock()
-                                        .unwrap_or_else(|e| e.into_inner());
+                                    let mut m =
+                                        state.modulation.lock().unwrap_or_else(|e| e.into_inner());
                                     if let Some(mods) = m.assignments.get_mut(param)
                                         && let Some(a) =
                                             mods.iter_mut().find(|a| a.source_id == uuid)
@@ -1208,7 +1242,10 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
                                     let is_first_tap = now - state.audio.last_tap_time > 2.0;
                                     if is_first_tap {
                                         state.audio.tap_times.clear();
-                                        let mut mod_eng = state.modulation.lock().unwrap_or_else(|e| e.into_inner());
+                                        let mut mod_eng = state
+                                            .modulation
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner());
                                         for entry in mod_eng.sources.iter_mut() {
                                             if let rustjay_core::modulation::ModulationSource::LFO { phase, last_beat_phase, .. } = &mut entry.source {
                                                 *phase = 0.0;
@@ -1394,7 +1431,9 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
                 let descriptors = Arc::clone(&state.param_descriptors);
                 for (i, desc) in descriptors.iter().enumerate() {
                     if let Some(addr) = state.param_osc_addresses.get(i) {
-                        let id = addr.strip_prefix("/rustjay/").unwrap_or(addr.trim_start_matches('/'));
+                        let id = addr
+                            .strip_prefix("/rustjay/")
+                            .unwrap_or(addr.trim_start_matches('/'));
                         let value = state.get_param_base(&desc.id).unwrap_or(desc.default);
                         web_server.update_parameter(id, value);
                     }

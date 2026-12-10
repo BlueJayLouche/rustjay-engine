@@ -15,14 +15,14 @@ pub enum OscCommand {
     RefreshAddresses,
 }
 
-use rosc::{decoder, OscMessage, OscPacket, OscType};
 #[cfg(feature = "osc-feedback")]
 use rosc::encoder;
+use rosc::{OscMessage, OscPacket, OscType, decoder};
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
 };
 use std::thread;
 use std::time::Duration;
@@ -266,9 +266,10 @@ impl OscState {
     /// `address` must be the full OSC address (e.g. `"/rustjay/color/hue_shift"`).
     pub fn get_value_if_dirty(&mut self, address: &str) -> Option<f32> {
         if let Some(param) = self.parameters.get_mut(address)
-            && param.is_dirty() {
-                return Some(param.get_value());
-            }
+            && param.is_dirty()
+        {
+            return Some(param.get_value());
+        }
         None
     }
 
@@ -322,9 +323,10 @@ impl OscState {
             && let Ok(bytes) = encoder::encode(&OscPacket::Message(OscMessage {
                 addr: address.to_string(),
                 args: vec![OscType::Float(normalized)],
-            })) {
-                let _ = sock.send_to(&bytes, target);
-            }
+            }))
+        {
+            let _ = sock.send_to(&bytes, target);
+        }
     }
 
     /// Check if parameter exists
@@ -481,15 +483,16 @@ impl OscServer {
         #[cfg(feature = "osc-feedback")]
         if msg.addr.ends_with("/sync")
             && let Ok(mut st) = state.lock()
-            && msg.addr == format!("{}/sync", st.base_address) {
-                let port = msg.args.first().and_then(|a| match a {
-                    OscType::Int(p) => u16::try_from(*p).ok(),
-                    _ => None,
-                });
-                st.set_feedback_target((_peer, port.unwrap_or(9001)).into());
-                st.send_all_feedback();
-                return;
-            }
+            && msg.addr == format!("{}/sync", st.base_address)
+        {
+            let port = msg.args.first().and_then(|a| match a {
+                OscType::Int(p) => u16::try_from(*p).ok(),
+                _ => None,
+            });
+            st.set_feedback_target((_peer, port.unwrap_or(9001)).into());
+            st.send_all_feedback();
+            return;
+        }
 
         // A string argument is not a parameter — park it for the host to read.
         if let Some(OscType::String(text)) = msg.args.first()
@@ -515,10 +518,11 @@ impl OscServer {
         });
 
         if let Some(v) = value
-            && let Ok(mut state) = state.lock() {
-                state.update_parameter(&msg.addr, v);
-                log::debug!("OSC: {} = {}", msg.addr, v);
-            }
+            && let Ok(mut state) = state.lock()
+        {
+            state.update_parameter(&msg.addr, v);
+            log::debug!("OSC: {} = {}", msg.addr, v);
+        }
     }
 
     /// Check if server is running
@@ -563,7 +567,9 @@ mod feedback_tests {
         state.set_value("/rustjay/color/hue_shift", 90.0);
 
         let mut buf = [0u8; 256];
-        let (n, _) = controller.recv_from(&mut buf).expect("no feedback datagram");
+        let (n, _) = controller
+            .recv_from(&mut buf)
+            .expect("no feedback datagram");
         let (_, packet) = decoder::decode_udp(&buf[..n]).unwrap();
         let OscPacket::Message(msg) = packet else {
             panic!("expected message")

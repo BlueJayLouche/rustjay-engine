@@ -184,7 +184,11 @@ impl RotationPipeline {
         );
     }
 
-    pub fn create_bind_group(&self, device: &wgpu::Device, source_view: &wgpu::TextureView) -> wgpu::BindGroup {
+    pub fn create_bind_group(
+        &self,
+        device: &wgpu::Device,
+        source_view: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Rotation Bind Group"),
             layout: &self.bind_group_layout,

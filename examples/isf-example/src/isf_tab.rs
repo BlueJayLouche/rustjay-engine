@@ -33,9 +33,10 @@ impl AnyGuiTab for IsfTab {
     ) {
         // Keep the tab label in sync with the current shader name.
         if let Ok(name) = self.shader_name.lock()
-            && *name != self.cached_name {
-                self.cached_name = name.clone();
-            }
+            && *name != self.cached_name
+        {
+            self.cached_name = name.clone();
+        }
 
         if ui.button("Load Shader...") {
             let dir = self.shaders_dir.clone();
@@ -44,9 +45,10 @@ impl AnyGuiTab for IsfTab {
                 .set_title("Pick an ISF shader (.fs)")
                 .set_directory(&dir)
                 .pick_file()
-                && let Ok(mut guard) = self.pending_path.lock() {
-                    *guard = Some(path);
-                }
+                && let Ok(mut guard) = self.pending_path.lock()
+            {
+                *guard = Some(path);
+            }
         }
 
         ui.separator();

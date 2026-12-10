@@ -63,19 +63,34 @@ pub struct PadSnapshot {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SeqCmd {
-    ToggleStep { track: usize, step: usize },
-    SetStep { track: usize, step: usize, active: bool },
-    SetLength { steps: usize },
-    SelectPattern { index: usize },
+    ToggleStep {
+        track: usize,
+        step: usize,
+    },
+    SetStep {
+        track: usize,
+        step: usize,
+        active: bool,
+    },
+    SetLength {
+        steps: usize,
+    },
+    SelectPattern {
+        index: usize,
+    },
     /// Move the MIDI step-write cursor to a specific position.
-    SetEditStep { step: usize },
+    SetEditStep {
+        step: usize,
+    },
     /// Transport controls.
     Play,
     Stop,
     TogglePlay,
     ResetPosition,
     /// Enable/disable MIDI step-write record mode.
-    SetRecord { enabled: bool },
+    SetRecord {
+        enabled: bool,
+    },
 }
 
 #[cfg(feature = "api")]
@@ -83,7 +98,11 @@ impl SeqCmd {
     pub fn apply(self, seq: &mut SequencerEngine, edit_step: &mut usize) {
         match self {
             SeqCmd::ToggleStep { track, step } => seq.toggle_step(track, step),
-            SeqCmd::SetStep { track, step, active } => seq.set_step(track, step, active),
+            SeqCmd::SetStep {
+                track,
+                step,
+                active,
+            } => seq.set_step(track, step, active),
             SeqCmd::SetLength { steps } => {
                 if let Some(pat) = seq.patterns.get_mut(seq.current_pattern) {
                     pat.set_length(steps.clamp(1, 64));
@@ -136,7 +155,13 @@ pub fn build_snapshot(
         .map(|p| {
             p.tracks
                 .iter()
-                .map(|t| t.steps.iter().take(pattern_length).map(|s| s.active).collect())
+                .map(|t| {
+                    t.steps
+                        .iter()
+                        .take(pattern_length)
+                        .map(|s| s.active)
+                        .collect()
+                })
                 .collect()
         })
         .unwrap_or_default();

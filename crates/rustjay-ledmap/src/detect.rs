@@ -59,10 +59,18 @@ pub fn detect_blobs(luma: &[u8], w: usize, h: usize, threshold: u8) -> Vec<Blob>
             area += 1;
 
             // 4-connected neighbours.
-            if px > 0 { push_if(&mut stack, &mut visited, luma, threshold, idx - 1); }
-            if px + 1 < w { push_if(&mut stack, &mut visited, luma, threshold, idx + 1); }
-            if py > 0 { push_if(&mut stack, &mut visited, luma, threshold, idx - w); }
-            if py + 1 < h { push_if(&mut stack, &mut visited, luma, threshold, idx + w); }
+            if px > 0 {
+                push_if(&mut stack, &mut visited, luma, threshold, idx - 1);
+            }
+            if px + 1 < w {
+                push_if(&mut stack, &mut visited, luma, threshold, idx + 1);
+            }
+            if py > 0 {
+                push_if(&mut stack, &mut visited, luma, threshold, idx - w);
+            }
+            if py + 1 < h {
+                push_if(&mut stack, &mut visited, luma, threshold, idx + w);
+            }
         }
 
         if area >= 2 && sum_w > 0 {
@@ -118,8 +126,12 @@ mod tests {
     fn two_blobs_pick_brightest() {
         let (w, h) = (20, 10);
         let mut luma = vec![0u8; w * h];
-        for (px, py) in [(2, 2), (3, 2)] { luma[py * w + px] = 100; }
-        for (px, py) in [(15, 7), (16, 7)] { luma[py * w + px] = 255; }
+        for (px, py) in [(2, 2), (3, 2)] {
+            luma[py * w + px] = 100;
+        }
+        for (px, py) in [(15, 7), (16, 7)] {
+            luma[py * w + px] = 255;
+        }
         assert_eq!(detect_blobs(&luma, w, h, 32).len(), 2);
         let b = brightest_blob(&luma, w, h, 32).unwrap();
         assert!(b.x > 14.0, "brightest should be the right pair, x={}", b.x);

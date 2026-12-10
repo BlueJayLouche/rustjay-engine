@@ -87,8 +87,16 @@ impl Optimiser {
             // Travel to the new stroke dark: hold where we were, then hold at
             // the new start before lighting it.
             if let Some(previous) = out.last().copied() {
-                push_n(&mut out, LaserPoint::blanked(previous.x, previous.y, first.shape), self.blank_dwell);
-                push_n(&mut out, LaserPoint::blanked(first.x, first.y, first.shape), self.blank_dwell);
+                push_n(
+                    &mut out,
+                    LaserPoint::blanked(previous.x, previous.y, first.shape),
+                    self.blank_dwell,
+                );
+                push_n(
+                    &mut out,
+                    LaserPoint::blanked(first.x, first.y, first.shape),
+                    self.blank_dwell,
+                );
             }
 
             push_n(&mut out, *first, self.stroke_repeat);
@@ -103,7 +111,11 @@ impl Optimiser {
 
         // Leave the beam dark rather than parked lit on the final point.
         if let Some(last) = out.last().copied() {
-            push_n(&mut out, LaserPoint::blanked(last.x, last.y, last.shape), self.blank_dwell);
+            push_n(
+                &mut out,
+                LaserPoint::blanked(last.x, last.y, last.shape),
+                self.blank_dwell,
+            );
         }
         LaserFrame { points: out }
     }
@@ -135,7 +147,14 @@ mod tests {
     use super::*;
 
     fn lit(x: f32, y: f32, shape: u32) -> LaserPoint {
-        LaserPoint { x, y, r: 1.0, g: 1.0, b: 1.0, shape }
+        LaserPoint {
+            x,
+            y,
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            shape,
+        }
     }
 
     /// A square, whose four corners are all right angles.
@@ -154,9 +173,18 @@ mod tests {
     #[test]
     fn a_jump_between_strokes_travels_dark() {
         let frame = LaserFrame {
-            points: vec![lit(-0.9, 0.0, 0), lit(-0.8, 0.0, 0), lit(0.8, 0.0, 1), lit(0.9, 0.0, 1)],
+            points: vec![
+                lit(-0.9, 0.0, 0),
+                lit(-0.8, 0.0, 0),
+                lit(0.8, 0.0, 1),
+                lit(0.9, 0.0, 1),
+            ],
         };
-        let opt = Optimiser { corner_dwell: 0, stroke_repeat: 0, ..Optimiser::default() };
+        let opt = Optimiser {
+            corner_dwell: 0,
+            stroke_repeat: 0,
+            ..Optimiser::default()
+        };
 
         let out = opt.run(&frame);
 
@@ -167,9 +195,15 @@ mod tests {
             .iter()
             .position(|p| p.x > 0.0 && !p.is_blank())
             .expect("second stroke is drawn");
-        let last_of_first = out.points.iter().rposition(|p| p.x < 0.0 && !p.is_blank()).unwrap();
+        let last_of_first = out
+            .points
+            .iter()
+            .rposition(|p| p.x < 0.0 && !p.is_blank())
+            .unwrap();
         assert!(
-            out.points[last_of_first + 1..first_of_second].iter().all(LaserPoint::is_blank),
+            out.points[last_of_first + 1..first_of_second]
+                .iter()
+                .all(LaserPoint::is_blank),
             "{:?}",
             &out.points[last_of_first + 1..first_of_second]
         );
@@ -177,18 +211,27 @@ mod tests {
 
     #[test]
     fn a_sharp_corner_gets_dwell_and_a_straight_line_does_not() {
-        let opt = Optimiser { stroke_repeat: 0, blank_dwell: 0, ..Optimiser::default() };
+        let opt = Optimiser {
+            stroke_repeat: 0,
+            blank_dwell: 0,
+            ..Optimiser::default()
+        };
 
         let cornered = opt.run(&square()).points.len();
         let straight = opt
             .run(&LaserFrame {
-                points: (0..5).map(|i| lit(-0.5 + i as f32 * 0.25, 0.0, 0)).collect(),
+                points: (0..5)
+                    .map(|i| lit(-0.5 + i as f32 * 0.25, 0.0, 0))
+                    .collect(),
             })
             .points
             .len();
 
         assert_eq!(straight, 5, "a straight line needs no dwell");
-        assert!(cornered > 5, "a square's corners need dwell, got {cornered}");
+        assert!(
+            cornered > 5,
+            "a square's corners need dwell, got {cornered}"
+        );
     }
 
     #[test]
@@ -215,7 +258,9 @@ mod tests {
             ..Optimiser::default()
         };
 
-        let out = opt.run(&LaserFrame { points: vec![lit(0.0, 0.0, 0), lit(0.1, 0.0, 0)] });
+        let out = opt.run(&LaserFrame {
+            points: vec![lit(0.0, 0.0, 0), lit(0.1, 0.0, 0)],
+        });
 
         // 2 points, plus 3 repeats at each end.
         assert_eq!(out.points.len(), 8);
@@ -233,7 +278,10 @@ mod tests {
                 lit(0.5, 0.0, 1),
             ],
         };
-        let opt = Optimiser { skip_black: true, ..Optimiser::default() };
+        let opt = Optimiser {
+            skip_black: true,
+            ..Optimiser::default()
+        };
 
         let out = opt.run(&frame);
 
@@ -250,6 +298,11 @@ mod tests {
 
     #[test]
     fn an_empty_frame_stays_empty() {
-        assert!(Optimiser::default().run(&LaserFrame::default()).points.is_empty());
+        assert!(
+            Optimiser::default()
+                .run(&LaserFrame::default())
+                .points
+                .is_empty()
+        );
     }
 }

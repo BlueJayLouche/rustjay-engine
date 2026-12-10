@@ -168,11 +168,7 @@ mod tests {
         }
     }
 
-    fn recv_with_timeout(
-        sock: &UdpSocket,
-        buf: &mut [u8],
-        timeout: Duration,
-    ) -> Option<usize> {
+    fn recv_with_timeout(sock: &UdpSocket, buf: &mut [u8], timeout: Duration) -> Option<usize> {
         let start = Instant::now();
         while start.elapsed() < timeout {
             match sock.recv_from(buf) {

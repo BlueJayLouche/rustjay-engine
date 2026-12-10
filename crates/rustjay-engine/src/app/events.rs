@@ -82,7 +82,9 @@ impl DerefMut for FrameStateGuard<'_> {
 
 impl<P: EffectPlugin> App<P> {
     fn reconnect_audio_if_needed(&mut self) {
-        let Some(analyzer) = self.audio_analyzer.as_ref() else { return };
+        let Some(analyzer) = self.audio_analyzer.as_ref() else {
+            return;
+        };
         if !analyzer.take_stream_error()
             || self
                 .last_audio_reconnect_attempt
@@ -178,7 +180,7 @@ impl<P: EffectPlugin> ApplicationHandler<WindowAction> for App<P> {
             let instance = {
                 use raw_window_handle::HasDisplayHandle as _;
                 #[allow(unused_imports)] // Api trait is unused on the non-GL paths
-                use wgpu::hal::{api::Gles, Api as _, Instance as HalInstance};
+                use wgpu::hal::{Api as _, Instance as HalInstance, api::Gles};
 
                 let display_handle = event_loop.display_handle().ok();
 
@@ -205,7 +207,10 @@ impl<P: EffectPlugin> ApplicationHandler<WindowAction> for App<P> {
 
             // Desktop Linux (no GLES2 features): use the normal backend set — Vulkan on
             // NVIDIA/AMD/Intel. The GLES-HAL workaround above is only for Pi-class targets.
-            #[cfg(all(target_os = "linux", not(any(feature = "gles2", feature = "drm-gles2"))))]
+            #[cfg(all(
+                target_os = "linux",
+                not(any(feature = "gles2", feature = "drm-gles2"))
+            ))]
             let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
                 backends: wgpu::Backends::all(),
                 ..wgpu::InstanceDescriptor::new_without_display_handle()
@@ -413,9 +418,13 @@ impl<P: EffectPlugin> ApplicationHandler<WindowAction> for App<P> {
                 let device = self.wgpu_device.as_ref();
                 let queue = self.wgpu_queue.as_ref();
                 let adapter = self.wgpu_adapter.as_ref();
-                if let (Some(sub), Some(inst), Some(device), Some(queue), Some(adapter)) =
-                    (self.projection_subsystem.as_ref(), inst, device, queue, adapter)
-                {
+                if let (Some(sub), Some(inst), Some(device), Some(queue), Some(adapter)) = (
+                    self.projection_subsystem.as_ref(),
+                    inst,
+                    device,
+                    queue,
+                    adapter,
+                ) {
                     let mut sub = sub.lock().unwrap_or_else(|e| e.into_inner());
                     let notifications = sub.create_pending(
                         event_loop,
@@ -430,107 +439,101 @@ impl<P: EffectPlugin> ApplicationHandler<WindowAction> for App<P> {
             }
         }
 
-        if !self.nogui && self.control_window.is_none()
-            && let Some(ref engine) = self.output_engine {
-                let device = Arc::clone(&engine.device);
-                let queue = Arc::clone(&engine.queue);
+        if !self.nogui
+            && self.control_window.is_none()
+            && let Some(ref engine) = self.output_engine
+        {
+            let device = Arc::clone(&engine.device);
+            let queue = Arc::clone(&engine.queue);
 
-                let window_attrs = crate::window_attributes()
-                    .with_title(format!("{} - Control", self.config_manager.app_name))
-                    .with_inner_size(winit::dpi::LogicalSize::new(1200u32, 800u32))
-                    .with_resizable(true)
-                    .with_decorations(true);
+            let window_attrs = crate::window_attributes()
+                .with_title(format!("{} - Control", self.config_manager.app_name))
+                .with_inner_size(winit::dpi::LogicalSize::new(1200u32, 800u32))
+                .with_resizable(true)
+                .with_decorations(true);
 
-                let window = match event_loop.create_window(window_attrs) {
-                    Ok(w) => Arc::new(w),
-                    Err(e) => {
-                        log::error!("Failed to create control window: {}", e);
-                        return;
-                    }
-                };
-                self.control_window = Some(Arc::clone(&window));
+            let window = match event_loop.create_window(window_attrs) {
+                Ok(w) => Arc::new(w),
+                Err(e) => {
+                    log::error!("Failed to create control window: {}", e);
+                    return;
+                }
+            };
+            self.control_window = Some(Arc::clone(&window));
 
-                let adapter = match self.wgpu_adapter.as_ref() {
-                    Some(a) => a,
-                    None => {
-                        log::error!("wgpu adapter not initialized before control window");
-                        return;
-                    }
-                };
+            let adapter = match self.wgpu_adapter.as_ref() {
+                Some(a) => a,
+                None => {
+                    log::error!("wgpu adapter not initialized before control window");
+                    return;
+                }
+            };
 
-                let scale_factor = window.scale_factor();
-                if self.use_egui {
-                    #[cfg(feature = "egui")]
-                    match pollster::block_on(EguiRenderer::new(
-                        instance,
-                        adapter,
-                        device,
-                        queue,
-                        window,
-                        scale_factor,
-                    )) {
-                        Ok(mut renderer) => {
-                            match EguiControlGui::new(Arc::clone(&self.shared_state)) {
-                                Ok(mut gui) => {
-                                    let input_preview_id =
-                                        renderer.create_preview_texture(1920, 1080);
-                                    let second_input_preview_id =
-                                        renderer.create_preview_texture(1920, 1080);
-                                    let output_preview_id =
-                                        renderer.create_preview_texture(1920, 1080);
-                                    gui.set_input_preview_texture(input_preview_id);
-                                    gui.set_second_input_preview_texture(second_input_preview_id);
-                                    gui.set_output_preview_texture(output_preview_id);
-                                    log::info!("Created egui preview textures");
+            let scale_factor = window.scale_factor();
+            if self.use_egui {
+                #[cfg(feature = "egui")]
+                match pollster::block_on(EguiRenderer::new(
+                    instance,
+                    adapter,
+                    device,
+                    queue,
+                    window,
+                    scale_factor,
+                )) {
+                    Ok(mut renderer) => match EguiControlGui::new(Arc::clone(&self.shared_state)) {
+                        Ok(mut gui) => {
+                            let input_preview_id = renderer.create_preview_texture(1920, 1080);
+                            let second_input_preview_id =
+                                renderer.create_preview_texture(1920, 1080);
+                            let output_preview_id = renderer.create_preview_texture(1920, 1080);
+                            gui.set_input_preview_texture(input_preview_id);
+                            gui.set_second_input_preview_texture(second_input_preview_id);
+                            gui.set_output_preview_texture(output_preview_id);
+                            log::info!("Created egui preview textures");
 
-                                    gui.custom_tabs = std::mem::take(&mut self.custom_tabs_egui);
-                                    gui.shell = self.egui_shell.take();
+                            gui.custom_tabs = std::mem::take(&mut self.custom_tabs_egui);
+                            gui.shell = self.egui_shell.take();
 
-                                    self.egui_control_gui = Some(gui);
-                                    self.egui_renderer = Some(renderer);
-                                }
-                                Err(err) => {
-                                    log::error!("Failed to create egui control GUI: {}", err)
-                                }
-                            }
+                            self.egui_control_gui = Some(gui);
+                            self.egui_renderer = Some(renderer);
                         }
-                        Err(err) => log::error!("Failed to create egui renderer: {}", err),
-                    }
-                } else {
-                    match pollster::block_on(ImGuiRenderer::new(
-                        instance,
-                        adapter,
-                        device,
-                        queue,
-                        window,
-                        scale_factor,
-                    )) {
-                        Ok(mut renderer) => {
-                            match ControlGui::new(Arc::clone(&self.shared_state)) {
-                                Ok(mut gui) => {
-                                    let input_preview_id =
-                                        renderer.create_preview_texture(1920, 1080);
-                                    let second_input_preview_id =
-                                        renderer.create_preview_texture(1920, 1080);
-                                    let output_preview_id =
-                                        renderer.create_preview_texture(1920, 1080);
-                                    gui.set_input_preview_texture(input_preview_id);
-                                    gui.set_second_input_preview_texture(second_input_preview_id);
-                                    gui.set_output_preview_texture(output_preview_id);
-                                    log::info!("Created preview textures");
-
-                                    gui.custom_tabs = std::mem::take(&mut self.custom_tabs_imgui);
-
-                                    self.control_gui = Some(gui);
-                                    self.imgui_renderer = Some(renderer);
-                                }
-                                Err(err) => log::error!("Failed to create control GUI: {}", err),
-                            }
+                        Err(err) => {
+                            log::error!("Failed to create egui control GUI: {}", err)
                         }
-                        Err(err) => log::error!("Failed to create ImGui renderer: {}", err),
-                    }
+                    },
+                    Err(err) => log::error!("Failed to create egui renderer: {}", err),
+                }
+            } else {
+                match pollster::block_on(ImGuiRenderer::new(
+                    instance,
+                    adapter,
+                    device,
+                    queue,
+                    window,
+                    scale_factor,
+                )) {
+                    Ok(mut renderer) => match ControlGui::new(Arc::clone(&self.shared_state)) {
+                        Ok(mut gui) => {
+                            let input_preview_id = renderer.create_preview_texture(1920, 1080);
+                            let second_input_preview_id =
+                                renderer.create_preview_texture(1920, 1080);
+                            let output_preview_id = renderer.create_preview_texture(1920, 1080);
+                            gui.set_input_preview_texture(input_preview_id);
+                            gui.set_second_input_preview_texture(second_input_preview_id);
+                            gui.set_output_preview_texture(output_preview_id);
+                            log::info!("Created preview textures");
+
+                            gui.custom_tabs = std::mem::take(&mut self.custom_tabs_imgui);
+
+                            self.control_gui = Some(gui);
+                            self.imgui_renderer = Some(renderer);
+                        }
+                        Err(err) => log::error!("Failed to create control GUI: {}", err),
+                    },
+                    Err(err) => log::error!("Failed to create ImGui renderer: {}", err),
                 }
             }
+        }
     }
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: WindowAction) {
@@ -550,7 +553,8 @@ impl<P: EffectPlugin> ApplicationHandler<WindowAction> for App<P> {
                         self.output_occluded = false;
                         self.primary_output_hidden = false;
                         if fullscreen {
-                            window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+                            window
+                                .set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
                         }
                         window.set_cursor_visible(false);
                         log::info!("Output window shown");
@@ -572,262 +576,258 @@ impl<P: EffectPlugin> ApplicationHandler<WindowAction> for App<P> {
         event: WindowEvent,
     ) {
         if let Some(output_window) = self.output_window.as_ref()
-            && window_id == output_window.id() {
-                match event {
-                    WindowEvent::CloseRequested => {
-                        let window = Arc::clone(output_window);
-                        self.save_settings();
-                        window.set_visible(false);
-                        self.output_occluded = true;
-                        log::info!("Output window hidden");
+            && window_id == output_window.id()
+        {
+            match event {
+                WindowEvent::CloseRequested => {
+                    let window = Arc::clone(output_window);
+                    self.save_settings();
+                    window.set_visible(false);
+                    self.output_occluded = true;
+                    log::info!("Output window hidden");
+                }
+                WindowEvent::CursorEntered { .. } => {
+                    output_window.set_cursor_visible(false);
+                }
+                WindowEvent::KeyboardInput { ref event, .. } => {
+                    if let winit::keyboard::Key::Named(winit::keyboard::NamedKey::Shift) =
+                        &event.logical_key
+                    {
+                        self.shift_pressed = event.state == winit::event::ElementState::Pressed;
                     }
-                    WindowEvent::CursorEntered { .. } => {
-                        output_window.set_cursor_visible(false);
-                    }
-                    WindowEvent::KeyboardInput { ref event, .. } => {
-                        if let winit::keyboard::Key::Named(winit::keyboard::NamedKey::Shift) =
-                            &event.logical_key
-                        {
-                            self.shift_pressed = event.state == winit::event::ElementState::Pressed;
-                        }
-                        if event.state == winit::event::ElementState::Pressed {
-                            match &event.logical_key {
-                                // Escape leaves fullscreen, never quits — a
-                                // stray press mid-show must not kill the app.
-                                // Shift+Escape is the deliberate quit gesture.
-                                winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape)
-                                    if self.shift_pressed =>
-                                {
-                                    self.save_settings();
-                                    event_loop.exit();
+                    if event.state == winit::event::ElementState::Pressed {
+                        match &event.logical_key {
+                            // Escape leaves fullscreen, never quits — a
+                            // stray press mid-show must not kill the app.
+                            // Shift+Escape is the deliberate quit gesture.
+                            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape)
+                                if self.shift_pressed =>
+                            {
+                                self.save_settings();
+                                event_loop.exit();
+                            }
+                            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) => {
+                                let fullscreen = self
+                                    .shared_state
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .output_fullscreen;
+                                if fullscreen {
+                                    self.toggle_fullscreen();
                                 }
-                                winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) => {
-                                    let fullscreen = self
-                                        .shared_state
-                                        .lock()
-                                        .unwrap_or_else(|e| e.into_inner())
-                                        .output_fullscreen;
-                                    if fullscreen {
-                                        self.toggle_fullscreen();
+                            }
+                            winit::keyboard::Key::Character(ch) => {
+                                let key = ch.to_lowercase();
+                                if self.shift_pressed && key == "f" {
+                                    self.toggle_fullscreen();
+                                }
+                                if self.shift_pressed && key == "t" {
+                                    self.trigger_tap_tempo();
+                                }
+                            }
+                            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Space)
+                                if !self.shift_pressed =>
+                            {
+                                let mut state =
+                                    self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                                state.space_pressed = true;
+                            }
+                            winit::keyboard::Key::Named(named) if self.shift_pressed => {
+                                match named {
+                                    winit::keyboard::NamedKey::Space => {
+                                        let mut state = self
+                                            .shared_state
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner());
+                                        state.shift_space_pressed = true;
                                     }
-                                }
-                                winit::keyboard::Key::Character(ch) => {
-                                    let key = ch.to_lowercase();
-                                    if self.shift_pressed && key == "f" {
-                                        self.toggle_fullscreen();
-                                    }
-                                    if self.shift_pressed && key == "t" {
-                                        self.trigger_tap_tempo();
-                                    }
-                                }
-                                winit::keyboard::Key::Named(winit::keyboard::NamedKey::Space)
-                                    if !self.shift_pressed =>
-                                {
-                                    let mut state = self
-                                        .shared_state
-                                        .lock()
-                                        .unwrap_or_else(|e| e.into_inner());
-                                    state.space_pressed = true;
-                                }
-                                winit::keyboard::Key::Named(named) if self.shift_pressed => {
-                                    match named {
-                                        winit::keyboard::NamedKey::Space => {
+                                    _ => {
+                                        let slot = match named {
+                                            winit::keyboard::NamedKey::F1 => Some(1),
+                                            winit::keyboard::NamedKey::F2 => Some(2),
+                                            winit::keyboard::NamedKey::F3 => Some(3),
+                                            winit::keyboard::NamedKey::F4 => Some(4),
+                                            winit::keyboard::NamedKey::F5 => Some(5),
+                                            winit::keyboard::NamedKey::F6 => Some(6),
+                                            winit::keyboard::NamedKey::F7 => Some(7),
+                                            winit::keyboard::NamedKey::F8 => Some(8),
+                                            _ => None,
+                                        };
+                                        if let Some(s) = slot
+                                            && let Some(ref mut bank) = self.preset_bank
+                                        {
+                                            // Same flow as PresetCommand::LoadSlot —
+                                            // the plugin blob (vp404 clips) must
+                                            // restore here too, not just params.
+                                            let plugin_state = bank.get_slot(s).and_then(|idx| {
+                                                bank.presets
+                                                    .get(idx)
+                                                    .and_then(|p| p.plugin_state.clone())
+                                            });
                                             let mut state = self
                                                 .shared_state
                                                 .lock()
                                                 .unwrap_or_else(|e| e.into_inner());
-                                            state.shift_space_pressed = true;
-                                        }
-                                        _ => {
-                                            let slot = match named {
-                                                winit::keyboard::NamedKey::F1 => Some(1),
-                                                winit::keyboard::NamedKey::F2 => Some(2),
-                                                winit::keyboard::NamedKey::F3 => Some(3),
-                                                winit::keyboard::NamedKey::F4 => Some(4),
-                                                winit::keyboard::NamedKey::F5 => Some(5),
-                                                winit::keyboard::NamedKey::F6 => Some(6),
-                                                winit::keyboard::NamedKey::F7 => Some(7),
-                                                winit::keyboard::NamedKey::F8 => Some(8),
-                                                _ => None,
-                                            };
-                                            if let Some(s) = slot
-                                                && let Some(ref mut bank) = self.preset_bank {
-                                                    // Same flow as PresetCommand::LoadSlot —
-                                                    // the plugin blob (vp404 clips) must
-                                                    // restore here too, not just params.
-                                                    let plugin_state =
-                                                        bank.get_slot(s).and_then(|idx| {
-                                                            bank.presets
-                                                                .get(idx)
-                                                                .and_then(|p| p.plugin_state.clone())
-                                                        });
-                                                    let mut state = self
-                                                        .shared_state
-                                                        .lock()
-                                                        .unwrap_or_else(|e| e.into_inner());
-                                                    let _ = bank.apply_slot(s, &mut state);
-                                                    if let Some(plugin) = self
-                                                        .output_engine
-                                                        .as_ref()
-                                                        .map(|e| e.plugin())
-                                                        .or(self.plugin.as_ref())
-                                                    {
-                                                        if let Some(ref data) = plugin_state {
-                                                            plugin.deserialize_preset_state(
-                                                                data,
-                                                                &mut self.app_state,
-                                                            );
-                                                        }
-                                                        plugin.on_preset_applied(
-                                                            &mut self.app_state,
-                                                            &mut state,
-                                                        );
-                                                    }
+                                            let _ = bank.apply_slot(s, &mut state);
+                                            if let Some(plugin) = self
+                                                .output_engine
+                                                .as_ref()
+                                                .map(|e| e.plugin())
+                                                .or(self.plugin.as_ref())
+                                            {
+                                                if let Some(ref data) = plugin_state {
+                                                    plugin.deserialize_preset_state(
+                                                        data,
+                                                        &mut self.app_state,
+                                                    );
                                                 }
+                                                plugin.on_preset_applied(
+                                                    &mut self.app_state,
+                                                    &mut state,
+                                                );
+                                            }
                                         }
                                     }
                                 }
-                                _ => {}
                             }
+                            _ => {}
                         }
                     }
-                    WindowEvent::Occluded(occluded) => {
-                        self.output_occluded = occluded;
-                    }
-                    // Always reconfigure the surface on resize, even while
-                    // occluded: going fullscreen behind another app delivers
-                    // Resized while still Occluded(true), and skipping it leaves
-                    // the Metal surface at the old size → present stalls → freeze.
-                    // `engine.resize` already ignores 0×0 (minimize).
-                    WindowEvent::Resized(size) => {
-                        if let Some(ref mut engine) = self.output_engine {
-                            engine.resize(size.width, size.height);
-                        }
-                        #[cfg(feature = "gles2")]
-                        if size.width > 0
-                            && size.height > 0
-                            && let (Some(effect), Some(gles2)) =
-                                (self.gles2_effect.as_mut(), self.gles2_state.as_mut())
-                            && gles2.resize(size.width, size.height)
-                        {
-                            effect.on_resize(&gles2.gl, size.width, size.height);
-                        }
-                    }
-                    _ => {}
                 }
-                return;
+                WindowEvent::Occluded(occluded) => {
+                    self.output_occluded = occluded;
+                }
+                // Always reconfigure the surface on resize, even while
+                // occluded: going fullscreen behind another app delivers
+                // Resized while still Occluded(true), and skipping it leaves
+                // the Metal surface at the old size → present stalls → freeze.
+                // `engine.resize` already ignores 0×0 (minimize).
+                WindowEvent::Resized(size) => {
+                    if let Some(ref mut engine) = self.output_engine {
+                        engine.resize(size.width, size.height);
+                    }
+                    #[cfg(feature = "gles2")]
+                    if size.width > 0
+                        && size.height > 0
+                        && let (Some(effect), Some(gles2)) =
+                            (self.gles2_effect.as_mut(), self.gles2_state.as_mut())
+                        && gles2.resize(size.width, size.height)
+                    {
+                        effect.on_resize(&gles2.gl, size.width, size.height);
+                    }
+                }
+                _ => {}
             }
+            return;
+        }
 
         if let Some(control_window) = self.control_window.as_ref()
-            && window_id == control_window.id() {
-                if self.use_egui {
-                    #[cfg(feature = "egui")]
-                    if let Some(ref mut renderer) = self.egui_renderer {
-                        let winit_event = winit::event::Event::WindowEvent {
-                            window_id,
-                            event: event.clone(),
-                        };
-                        renderer.handle_event(&winit_event);
-                    }
-                } else if let Some(ref mut renderer) = self.imgui_renderer {
+            && window_id == control_window.id()
+        {
+            if self.use_egui {
+                #[cfg(feature = "egui")]
+                if let Some(ref mut renderer) = self.egui_renderer {
                     let winit_event = winit::event::Event::WindowEvent {
                         window_id,
                         event: event.clone(),
                     };
                     renderer.handle_event(&winit_event);
                 }
-                self.ui_needs_redraw = true;
+            } else if let Some(ref mut renderer) = self.imgui_renderer {
+                let winit_event = winit::event::Event::WindowEvent {
+                    window_id,
+                    event: event.clone(),
+                };
+                renderer.handle_event(&winit_event);
+            }
+            self.ui_needs_redraw = true;
 
-                match event {
-                    // macOS keeps the app in the Dock, which reopens the
-                    // window (`RecreateWindows`). Nothing else can bring it
-                    // back, so elsewhere closing it quits; `exiting` saves.
-                    WindowEvent::CloseRequested if cfg!(target_os = "macos") => {
-                        let window = Arc::clone(control_window);
-                        self.save_settings();
-                        window.set_visible(false);
-                        self.control_visible = false;
-                        log::info!("Control window hidden");
+            match event {
+                // macOS keeps the app in the Dock, which reopens the
+                // window (`RecreateWindows`). Nothing else can bring it
+                // back, so elsewhere closing it quits; `exiting` saves.
+                WindowEvent::CloseRequested if cfg!(target_os = "macos") => {
+                    let window = Arc::clone(control_window);
+                    self.save_settings();
+                    window.set_visible(false);
+                    self.control_visible = false;
+                    log::info!("Control window hidden");
+                }
+                WindowEvent::CloseRequested => event_loop.exit(),
+                WindowEvent::KeyboardInput { ref event, .. } => {
+                    if let winit::keyboard::Key::Named(winit::keyboard::NamedKey::Shift) =
+                        &event.logical_key
+                    {
+                        self.shift_pressed = event.state == winit::event::ElementState::Pressed;
                     }
-                    WindowEvent::CloseRequested => event_loop.exit(),
-                    WindowEvent::KeyboardInput { ref event, .. } => {
-                        if let winit::keyboard::Key::Named(winit::keyboard::NamedKey::Shift) =
-                            &event.logical_key
-                        {
-                            self.shift_pressed = event.state == winit::event::ElementState::Pressed;
-                        }
-                        if event.state == winit::event::ElementState::Pressed {
-                            match &event.logical_key {
-                                // Nothing to leave here — plain Escape is
-                                // ignored; Shift+Escape is the quit gesture.
-                                winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) => {
-                                    if self.shift_pressed {
-                                        self.save_settings();
-                                        event_loop.exit();
-                                    }
+                    if event.state == winit::event::ElementState::Pressed {
+                        match &event.logical_key {
+                            // Nothing to leave here — plain Escape is
+                            // ignored; Shift+Escape is the quit gesture.
+                            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) => {
+                                if self.shift_pressed {
+                                    self.save_settings();
+                                    event_loop.exit();
                                 }
-                                winit::keyboard::Key::Character(ch) => {
-                                    let key = ch.to_lowercase();
-                                    if self.shift_pressed && key == "t" {
-                                        self.trigger_tap_tempo();
-                                    }
-                                }
-                                winit::keyboard::Key::Named(winit::keyboard::NamedKey::Space) => {
-                                    let mut state = self
-                                        .shared_state
-                                        .lock()
-                                        .unwrap_or_else(|e| e.into_inner());
-                                    if self.shift_pressed {
-                                        state.shift_space_pressed = true;
-                                    } else {
-                                        state.space_pressed = true;
-                                    }
-                                }
-                                _ => {}
                             }
+                            winit::keyboard::Key::Character(ch) => {
+                                let key = ch.to_lowercase();
+                                if self.shift_pressed && key == "t" {
+                                    self.trigger_tap_tempo();
+                                }
+                            }
+                            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Space) => {
+                                let mut state =
+                                    self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                                if self.shift_pressed {
+                                    state.shift_space_pressed = true;
+                                } else {
+                                    state.space_pressed = true;
+                                }
+                            }
+                            _ => {}
                         }
                     }
-                    WindowEvent::Resized(size) if self.control_visible => {
-                        if self.use_egui {
-                            #[cfg(feature = "egui")]
-                            if let Some(ref mut renderer) = self.egui_renderer {
-                                renderer.resize(size.width, size.height);
-                            }
-                        } else if let Some(ref mut renderer) = self.imgui_renderer {
+                }
+                WindowEvent::Resized(size) if self.control_visible => {
+                    if self.use_egui {
+                        #[cfg(feature = "egui")]
+                        if let Some(ref mut renderer) = self.egui_renderer {
                             renderer.resize(size.width, size.height);
                         }
+                    } else if let Some(ref mut renderer) = self.imgui_renderer {
+                        renderer.resize(size.width, size.height);
                     }
-                    WindowEvent::ScaleFactorChanged { scale_factor, .. }
-                        if self.control_visible =>
-                    {
-                        if self.use_egui {
-                            #[cfg(feature = "egui")]
-                            if let Some(ref mut renderer) = self.egui_renderer {
-                                renderer.set_scale_factor(scale_factor);
-                                let window_size = control_window.inner_size();
-                                let logical_width = window_size.width as f32 / scale_factor as f32;
-                                let logical_height =
-                                    window_size.height as f32 / scale_factor as f32;
-                                renderer.set_display_size(logical_width, logical_height);
-                            }
-                        } else if let Some(ref mut renderer) = self.imgui_renderer {
+                }
+                WindowEvent::ScaleFactorChanged { scale_factor, .. } if self.control_visible => {
+                    if self.use_egui {
+                        #[cfg(feature = "egui")]
+                        if let Some(ref mut renderer) = self.egui_renderer {
                             renderer.set_scale_factor(scale_factor);
                             let window_size = control_window.inner_size();
                             let logical_width = window_size.width as f32 / scale_factor as f32;
                             let logical_height = window_size.height as f32 / scale_factor as f32;
                             renderer.set_display_size(logical_width, logical_height);
                         }
+                    } else if let Some(ref mut renderer) = self.imgui_renderer {
+                        renderer.set_scale_factor(scale_factor);
+                        let window_size = control_window.inner_size();
+                        let logical_width = window_size.width as f32 / scale_factor as f32;
+                        let logical_height = window_size.height as f32 / scale_factor as f32;
+                        renderer.set_display_size(logical_width, logical_height);
                     }
-                    _ => {}
                 }
+                _ => {}
             }
+        }
 
         #[cfg(feature = "projection")]
         if let Some(sub) = self.projection_subsystem.as_ref()
-            && let Some(ref device) = self.wgpu_device {
-                let mut sub = sub.lock().unwrap_or_else(|e| e.into_inner());
-                sub.handle_window_event(window_id, &event, device, &mut self.shift_pressed);
-            }
+            && let Some(ref device) = self.wgpu_device
+        {
+            let mut sub = sub.lock().unwrap_or_else(|e| e.into_inner());
+            sub.handle_window_event(window_id, &event, device, &mut self.shift_pressed);
+        }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
@@ -910,9 +910,13 @@ impl<P: EffectPlugin> ApplicationHandler<WindowAction> for App<P> {
             let device = self.wgpu_device.as_ref();
             let queue = self.wgpu_queue.as_ref();
             let adapter = self.wgpu_adapter.as_ref();
-            if let (Some(sub), Some(inst), Some(device), Some(queue), Some(adapter)) =
-                (self.projection_subsystem.as_ref(), inst, device, queue, adapter)
-            {
+            if let (Some(sub), Some(inst), Some(device), Some(queue), Some(adapter)) = (
+                self.projection_subsystem.as_ref(),
+                inst,
+                device,
+                queue,
+                adapter,
+            ) {
                 let mut sub = sub.lock().unwrap_or_else(|e| e.into_inner());
                 if sub.pending_len() > 0 {
                     let notifications = sub.create_pending(
@@ -963,20 +967,20 @@ impl<P: EffectPlugin> ApplicationHandler<WindowAction> for App<P> {
             self.ui_needs_redraw || now.duration_since(self.last_ui_render) >= UI_RENDER_INTERVAL;
 
         let pre_render = std::time::Instant::now();
-        if !gles2_rendered
-            && let Some(ref mut engine) = self.output_engine {
-                engine.render(self.output_occluded, &mut self.app_state);
-                if ui_due {
-                    self.update_preview_textures();
-                }
+        if !gles2_rendered && let Some(ref mut engine) = self.output_engine {
+            engine.render(self.output_occluded, &mut self.app_state);
+            if ui_due {
+                self.update_preview_textures();
             }
+        }
 
         {
             let cpu_update_ms = pre_render.duration_since(frame_start).as_secs_f32() * 1000.0;
             if let Ok(state) = self.shared_state.lock()
-                && let Ok(mut perf) = state.performance.lock() {
-                    perf.cpu_update_ms = cpu_update_ms;
-                }
+                && let Ok(mut perf) = state.performance.lock()
+            {
+                perf.cpu_update_ms = cpu_update_ms;
+            }
         }
 
         #[cfg(feature = "projection")]

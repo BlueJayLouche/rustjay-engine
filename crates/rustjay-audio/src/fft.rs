@@ -8,8 +8,8 @@
 #![allow(clippy::too_many_arguments, clippy::ptr_arg)]
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 // ---------------------------------------------------------------------------
 // Lock-free audio output (written by real-time callback, read by main thread)
@@ -228,7 +228,11 @@ pub fn process_audio_frame(
     let spectrum_len = magnitudes_buf.len();
     if output.spectrum.len() == spectrum_len {
         let bin_hz = sample_rate / fft_size as f32;
-        for (i, (m, s)) in magnitudes_buf.iter().zip(output.spectrum.iter()).enumerate() {
+        for (i, (m, s)) in magnitudes_buf
+            .iter()
+            .zip(output.spectrum.iter())
+            .enumerate()
+        {
             let freq = i as f32 * bin_hz;
             let pink_gain = if pink_noise_shaping {
                 pink_gain_for_freq(freq)
@@ -297,9 +301,7 @@ pub fn calculate_bands(magnitudes: &[f32], sample_rate: f32) -> [f32; 8] {
 
 /// Returns 1.0 for frequencies outside 20 Hz–16 kHz (no boost).
 pub fn pink_gain_for_freq(freq: f32) -> f32 {
-    const PINK_GAINS: [f32; 8] = [
-        1.0, 1.15, 1.30, 1.50, 1.80, 2.20, 2.60, 3.00,
-    ];
+    const PINK_GAINS: [f32; 8] = [1.0, 1.15, 1.30, 1.50, 1.80, 2.20, 2.60, 3.00];
     let band = if freq < 20.0 {
         None
     } else if freq < 60.0 {

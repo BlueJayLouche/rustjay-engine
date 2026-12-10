@@ -1,7 +1,7 @@
 //! Texture types for wgpu. All textures use BGRA8 format.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 static TEXTURE_GEN: AtomicU64 = AtomicU64::new(1);
 

@@ -366,7 +366,8 @@ pub struct ModulationSnapshot {
     /// Legacy LFO bank shim.
     pub lfos: Vec<rustjay_core::lfo::Lfo>,
     pub sources: Vec<rustjay_core::modulation::ModulationSourceEntry>,
-    pub assignments: std::collections::HashMap<String, Vec<rustjay_core::modulation::ParamModulation>>,
+    pub assignments:
+        std::collections::HashMap<String, Vec<rustjay_core::modulation::ParamModulation>>,
     pub audio_routes: Vec<rustjay_core::routing::AudioRoute>,
     pub audio_routing_enabled: bool,
     pub bpm: f32,
@@ -470,10 +471,7 @@ pub fn build_snapshot(state: &rustjay_core::EngineState) -> EngineSnapshot {
             input_height: state.resolution.input_height,
         },
         performance: {
-            let perf = state
-                .performance
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let perf = state.performance.lock().unwrap_or_else(|e| e.into_inner());
             PerformanceSnapshot {
                 fps: perf.fps,
                 frame_time_ms: perf.frame_time_ms,
@@ -490,8 +488,13 @@ pub fn build_snapshot(state: &rustjay_core::EngineState) -> EngineSnapshot {
                 .iter()
                 .enumerate()
                 .map(|(i, d)| {
-                    state.get_param(&d.id)
-                        .unwrap_or(state.custom_param_bases.get(i).copied().unwrap_or(d.default))
+                    state.get_param(&d.id).unwrap_or(
+                        state
+                            .custom_param_bases
+                            .get(i)
+                            .copied()
+                            .unwrap_or(d.default),
+                    )
                 })
                 .collect(),
         },
