@@ -47,6 +47,7 @@ const MAX_PREVIEW_PROBES: usize = 1_000;
 /// thread, as rustjay's plugin hooks already do.
 pub struct SpatialScene {
     apps: SubApps,
+    camera: Entity,
     target: Handle<Image>,
     source_image: Handle<Image>,
     cube_material: Handle<StandardMaterial>,
@@ -255,7 +256,7 @@ impl SpatialScene {
         ));
         app.world_mut()
             .spawn((PointLight::default(), Transform::from_xyz(4.0, 6.0, 4.0)));
-        app.world_mut().spawn((
+        let camera = app.world_mut().spawn((
             Camera3d::default(),
             Camera {
                 clear_color: Color::srgb(0.015, 0.02, 0.035).into(),
@@ -263,7 +264,7 @@ impl SpatialScene {
             },
             RenderTarget::Image(target.clone().into()),
             Transform::from_xyz(5.0, 4.0, 7.0).looking_at(Vec3::ZERO, Vec3::Y),
-        ));
+        )).id();
 
         app.finish();
         app.cleanup();
@@ -282,6 +283,7 @@ impl SpatialScene {
         log::info!("Rustjay source texture shared with Bevy material and volumetric probe input");
         Ok(Self {
             apps: std::mem::take(app.sub_apps_mut()),
+            camera,
             target,
             source_image,
             cube_material,
@@ -464,6 +466,27 @@ impl SpatialScene {
             log::info!("Bevy camera rendered directly to rustjay target");
         }
         true
+    }
+
+    /// Point the scene's camera from `eye` at `target`, in Spatial Coordinates
+    /// (metres, Y up). Plain arrays, so a host needs no Bevy types to orbit it.
+    pub fn look_at(&mut self, eye: [f32; 3], target: [f32; 3]) {
+        if let Some(mut transform) = self.apps.main.world_mut().get_mut::<Transform>(self.camera) {
+            *transform = Transform::from_translation(Vec3::from(eye))
+                .looking_at(Vec3::from(target), Vec3::Y);
+        }
+    }
+
+    /// Change where the probes' DMX goes and what they evaluate, while running.
+    /// A destination that fails leaves the previous ones sending.
+    pub fn set_probe_options(&mut self, options: probe::ProbeOptions) -> anyhow::Result<()> {
+        self.probe.set_options(options)
+    }
+
+    /// Show or hide the coloured mark at each probe.
+    pub fn set_probe_preview(&mut self, on: bool) {
+        let mut configs = self.apps.main.world_mut().resource_mut::<GizmoConfigStore>();
+        configs.config_mut::<DefaultGizmoConfigGroup>().0.enabled = on;
     }
 
     /// The probe engine: its layout, latest colours and timings.

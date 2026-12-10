@@ -319,20 +319,7 @@ impl ProbeEngine {
         let readback = (0..READBACK_SLOTS)
             .map(|_| ReadbackSlot::new(device, color_bytes))
             .collect();
-        let artnet_sender = options
-            .artnet
-            .map(|destination| -> anyhow::Result<DmxSender> {
-                let transport = ArtNetTransport::new(destination)?;
-                Ok(DmxSender::spawn(Box::new(transport), 44.0))
-            })
-            .transpose()?;
-        let sacn_sender = options
-            .sacn
-            .map(|destination| -> anyhow::Result<DmxSender> {
-                let transport = SacnTransport::new(destination, 100, "spatial")?;
-                Ok(DmxSender::spawn(Box::new(transport), 44.0))
-            })
-            .transpose()?;
+        let (artnet_sender, sacn_sender) = senders(&options)?;
         Ok(Self {
             layout,
             _positions: positions,
@@ -364,6 +351,18 @@ impl ProbeEngine {
             skipped_evaluations: 0,
             packed_frames: 0,
         })
+    }
+
+    /// Change where frames go and what is evaluated, while running. The new
+    /// senders are built first, so a destination that fails leaves the old
+    /// ones sending.
+    pub fn set_options(&mut self, options: ProbeOptions) -> anyhow::Result<()> {
+        let (artnet, sacn) = senders(&options)?;
+        // Dropping a sender stops its thread.
+        self.artnet_sender = artnet;
+        self.sacn_sender = sacn;
+        self.projected_only = options.projected_only;
+        Ok(())
     }
 
     pub fn set_source(
@@ -576,6 +575,27 @@ impl ProbeEngine {
     }
 }
 
+/// One sender per destination the options name, at the probes' 44 Hz.
+fn senders(options: &ProbeOptions) -> anyhow::Result<(Option<DmxSender>, Option<DmxSender>)> {
+    let artnet = options
+        .artnet
+        .clone()
+        .map(|destination| -> anyhow::Result<DmxSender> {
+            let transport = ArtNetTransport::new(destination)?;
+            Ok(DmxSender::spawn(Box::new(transport), 44.0))
+        })
+        .transpose()?;
+    let sacn = options
+        .sacn
+        .clone()
+        .map(|destination| -> anyhow::Result<DmxSender> {
+            let transport = SacnTransport::new(destination, 100, "spatial")?;
+            Ok(DmxSender::spawn(Box::new(transport), 44.0))
+        })
+        .transpose()?;
+    Ok((artnet, sacn))
+}
+
 fn advance_evaluation_deadline(now: Instant, next: Instant, interval: Duration) -> Instant {
     let next = next + interval;
     if now > next + interval {
@@ -744,6 +764,21 @@ mod tests {
         assert_eq!(&frame.get(1).unwrap()[..3], &[255, 0, 0]);
         assert_eq!(&frame.get(2).unwrap()[..3], &[255, 0, 0]);
         assert!(frame.get(3).is_none());
+    }
+
+    /// Nothing goes on a network unless asked, and each named destination
+    /// gets exactly its own sender.
+    #[test]
+    fn senders_follow_the_options() {
+        let (artnet, sacn) = senders(&ProbeOptions::default()).expect("no destinations");
+        assert!(artnet.is_none() && sacn.is_none());
+        let loopback = Dest::Unicast(std::net::Ipv4Addr::LOCALHOST);
+        let (artnet, sacn) = senders(&ProbeOptions {
+            artnet: Some(loopback),
+            ..Default::default()
+        })
+        .expect("loopback Art-Net");
+        assert!(artnet.is_some() && sacn.is_none());
     }
 
     #[test]
