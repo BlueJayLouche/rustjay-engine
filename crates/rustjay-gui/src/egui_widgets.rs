@@ -52,6 +52,7 @@ pub fn hud_frame<R>(
     egui::Frame::NONE
         .fill(surface_2())
         .stroke(Stroke::new(1.0_f32, hair_2()))
+        .corner_radius(crate::egui_theme::palette().radius.saturating_mul(2))
         .inner_margin(egui::Margin::same(pad as i8))
         .show(ui, |ui| {
             let r = add_contents(ui);
@@ -423,7 +424,7 @@ pub fn status_pill(ui: &mut Ui, label: &str, state: PillState) -> Response {
     let painter = ui.painter();
     painter.rect_stroke(
         rect,
-        0.0,
+        crate::egui_theme::palette().radius,
         Stroke::new(1.0_f32, hair_2()),
         egui::StrokeKind::Inside,
     );

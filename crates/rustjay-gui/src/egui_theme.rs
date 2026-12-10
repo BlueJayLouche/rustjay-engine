@@ -15,13 +15,35 @@
 
 use egui::{Color32, Context, CornerRadius, FontFamily, FontId, Stroke, Style, TextStyle, Visuals};
 
-/// Apply the HUD theme to the egui context.
+/// The UI face of a [`Palette::proportional`] preset: Figtree, under the SIL
+/// Open Font License (`assets/fonts/Figtree-OFL.txt`).
+pub const UI_FAMILY: &str = "Figtree";
+/// Its semibold, for headings.
+pub const UI_STRONG_FAMILY: &str = "Figtree SemiBold";
+
 /// egui's bundled fonts, plus Hack (already bundled as the monospace face) as the
 /// last Proportional fallback. Ubuntu-Light has no arrows or shapes (→ ← ▼ ● ≡), so
 /// without this they draw as boxes. Apps adding their own fonts start from this.
+///
+/// Figtree comes as two *named* families, [`UI_FAMILY`] and [`UI_STRONG_FAMILY`],
+/// each falling back through the Proportional chain for the glyphs it lacks.
+/// Named rather than put in front of Proportional, so an app's existing
+/// proportional text keeps its face unless it picks a preset that asks for Figtree.
 pub fn font_definitions() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     fonts.families.entry(FontFamily::Proportional).or_default().push("Hack".to_owned());
+    let fallback = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    for (family, data) in [
+        (UI_FAMILY, &include_bytes!("../assets/fonts/Figtree-Regular.ttf")[..]),
+        (UI_STRONG_FAMILY, &include_bytes!("../assets/fonts/Figtree-SemiBold.ttf")[..]),
+    ] {
+        fonts
+            .font_data
+            .insert(family.to_owned(), std::sync::Arc::new(egui::FontData::from_static(data)));
+        let mut chain = vec![family.to_owned()];
+        chain.extend(fallback.iter().cloned());
+        fonts.families.insert(FontFamily::Name(family.into()), chain);
+    }
     fonts
 }
 
@@ -44,7 +66,11 @@ pub fn apply_professional_theme(ctx: &Context) {
 
     // ── Global visuals ───────────────────────────────────────────────────────
     style.visuals = Visuals::dark();
-    style.visuals.override_text_color = Some(ink);
+    // The HUD presets paint every word in ink, whatever the widget's state. A
+    // preset with a `chosen_ink` leaves text to each widget instead: egui bakes
+    // an override into the text before the widget sees it, so it is the only
+    // way a chosen tab's text can take that ink.
+    style.visuals.override_text_color = p.chosen_ink.is_none().then_some(ink);
     style.visuals.panel_fill = bg;
     style.visuals.window_fill = surface;
     style.visuals.window_stroke = Stroke::new(1.0_f32, hair_2);
@@ -81,7 +107,7 @@ pub fn apply_professional_theme(ctx: &Context) {
 
     // Selection (highlighted slider fill, selected list rows)
     style.visuals.selection.bg_fill = amber;
-    style.visuals.selection.stroke = Stroke::new(1.0_f32, amber);
+    style.visuals.selection.stroke = Stroke::new(1.0_f32, p.chosen_ink.unwrap_or(amber));
 
     style.visuals.hyperlink_color = amber;
     style.visuals.faint_bg_color = bg;
@@ -90,32 +116,54 @@ pub fn apply_professional_theme(ctx: &Context) {
     style.visuals.warn_fg_color = amber;
     style.visuals.error_fg_color = Color32::from_rgb(0xe8, 0x63, 0x4a);
 
-    // Square corners — the defining structural choice of the HUD look
-    style.visuals.window_corner_radius = CornerRadius::ZERO;
-    style.visuals.menu_corner_radius = CornerRadius::ZERO;
-    style.visuals.widgets.noninteractive.corner_radius = CornerRadius::ZERO;
-    style.visuals.widgets.inactive.corner_radius = CornerRadius::ZERO;
-    style.visuals.widgets.hovered.corner_radius = CornerRadius::ZERO;
-    style.visuals.widgets.active.corner_radius = CornerRadius::ZERO;
-    style.visuals.widgets.open.corner_radius = CornerRadius::ZERO;
+    // Corners: square for the HUD presets, the defining structural choice of
+    // that look; rounded for the ones that set a radius. Windows and menus
+    // take twice a widget's, as cards round more than the buttons on them.
+    let widget = CornerRadius::same(p.radius);
+    let window = CornerRadius::same(p.radius.saturating_mul(2));
+    style.visuals.window_corner_radius = window;
+    style.visuals.menu_corner_radius = window;
+    style.visuals.widgets.noninteractive.corner_radius = widget;
+    style.visuals.widgets.inactive.corner_radius = widget;
+    style.visuals.widgets.hovered.corner_radius = widget;
+    style.visuals.widgets.active.corner_radius = widget;
+    style.visuals.widgets.open.corner_radius = widget;
     style.visuals.window_shadow = egui::epaint::Shadow::NONE;
     style.visuals.popup_shadow = egui::epaint::Shadow::NONE;
     style.visuals.collapsing_header_frame = true;
     style.visuals.indent_has_left_vline = true;
 
     // ── Typography ───────────────────────────────────────────────────────────
-    // Monospace as the default everywhere — gives the instrument feel.
-    style.text_styles = [
-        (TextStyle::Heading, FontId::new(15.0, FontFamily::Monospace)),
-        (TextStyle::Body, FontId::new(12.5, FontFamily::Monospace)),
-        (
-            TextStyle::Monospace,
-            FontId::new(12.5, FontFamily::Monospace),
-        ),
-        (TextStyle::Button, FontId::new(12.0, FontFamily::Monospace)),
-        (TextStyle::Small, FontId::new(10.5, FontFamily::Monospace)),
-    ]
-    .into();
+    // Monospace everywhere gives the HUD its instrument feel; a proportional
+    // preset sets words in Figtree instead, and keeps numbers monospace
+    // (`drag_value_text_style`) so a value does not shuffle sideways as its
+    // digits change.
+    style.text_styles = if p.proportional {
+        let ui = FontFamily::Name(UI_FAMILY.into());
+        [
+            (TextStyle::Heading, FontId::new(15.0, FontFamily::Name(UI_STRONG_FAMILY.into()))),
+            (TextStyle::Body, FontId::new(13.0, ui.clone())),
+            (TextStyle::Monospace, FontId::new(12.5, FontFamily::Monospace)),
+            (TextStyle::Button, FontId::new(13.0, ui.clone())),
+            (TextStyle::Small, FontId::new(11.0, ui)),
+        ]
+        .into()
+    } else {
+        [
+            (TextStyle::Heading, FontId::new(15.0, FontFamily::Monospace)),
+            (TextStyle::Body, FontId::new(12.5, FontFamily::Monospace)),
+            (
+                TextStyle::Monospace,
+                FontId::new(12.5, FontFamily::Monospace),
+            ),
+            (TextStyle::Button, FontId::new(12.0, FontFamily::Monospace)),
+            (TextStyle::Small, FontId::new(10.5, FontFamily::Monospace)),
+        ]
+        .into()
+    };
+    if p.proportional {
+        style.drag_value_text_style = TextStyle::Monospace;
+    }
 
     // ── Spacing ──────────────────────────────────────────────────────────────
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);
@@ -168,9 +216,21 @@ pub struct Palette {
 
     pub bg_hover: Color32,
     pub bg_active: Color32,
+    /// Text on the accent, where egui fills a chosen tab or row with it.
+    /// `None` keeps the HUD's every-word-in-ink, chosen text included; Noir
+    /// sets near-black, which reads at about 6:1 on its magenta where its
+    /// light ink manages under 3:1.
+    pub chosen_ink: Option<Color32>,
 
     /// Eight FFT band colours, low to high.
     pub fft_bands: [Color32; 8],
+
+    // Shape and type, not colour: a preset is a whole look.
+    /// Corner radius of a widget, in points; windows, menus and cards take
+    /// twice it. 0 is the HUD's square edge.
+    pub radius: u8,
+    /// Words in Figtree rather than monospace. Numbers stay monospace.
+    pub proportional: bool,
 }
 
 impl Palette {
@@ -193,6 +253,7 @@ impl Palette {
         cool: Color32::from_rgb(0x7e, 0xc6, 0xd6),
         bg_hover: Color32::from_rgb(0x18, 0x1f, 0x27),
         bg_active: Color32::from_rgb(0x22, 0x2c, 0x37),
+        chosen_ink: None,
         fft_bands: [
             Color32::from_rgb(0xe8, 0x63, 0x4a),
             Color32::from_rgb(0xe8, 0x83, 0x3a),
@@ -203,6 +264,8 @@ impl Palette {
             Color32::from_rgb(0x7e, 0xc6, 0xd6),
             Color32::from_rgb(0xa8, 0xa0, 0xd8),
         ],
+        radius: 0,
+        proportional: false,
     };
 
     /// KOVVBOJ. Same dark ground, saturated accents.
@@ -225,9 +288,35 @@ impl Palette {
         ..Self::HUD_AMBER
     };
 
+    /// KOVVBOJ's accents on a quieter ground: near-black panes behind hairline
+    /// borders, a violet-grey ink ramp, rounded corners and Figtree for words.
+    /// The ground and ink follow sikemux's Aura Noir (DESIGN.md, MIT).
+    pub const KOVVBOJ_NOIR: Self = Self {
+        bg: Color32::from_rgb(0x06, 0x06, 0x07),
+        surface: Color32::from_rgb(0x0b, 0x0b, 0x0d),
+        surface_2: Color32::from_rgb(0x15, 0x15, 0x17),
+        hair: Color32::from_rgb(0x16, 0x16, 0x18),
+        hair_2: Color32::from_rgb(0x1e, 0x1e, 0x21),
+        hair_3: Color32::from_rgb(0x2c, 0x2c, 0x31),
+        ink: Color32::from_rgb(0xe7, 0xe5, 0xef),
+        ink_2: Color32::from_rgb(0xbd, 0xba, 0xc8),
+        ink_3: Color32::from_rgb(0x8b, 0x88, 0x98),
+        ink_4: Color32::from_rgb(0x56, 0x54, 0x61),
+        accent_dim: Color32::from_rgb(0x8f, 0x2a, 0x75),
+        bg_hover: Color32::from_rgb(0x19, 0x19, 0x1c),
+        bg_active: Color32::from_rgb(0x23, 0x23, 0x27),
+        chosen_ink: Some(Color32::from_rgb(0x0b, 0x0b, 0x0d)),
+        radius: 5,
+        proportional: true,
+        ..Self::KOVVBOJ
+    };
+
     /// Every shipped preset, as (id, display name). `id` is what gets persisted.
-    pub const PRESETS: [(&'static str, &'static str); 2] =
-        [("hud_amber", "HUD Amber"), ("kovvboj", "KOVVBOJ")];
+    pub const PRESETS: [(&'static str, &'static str); 3] = [
+        ("hud_amber", "HUD Amber"),
+        ("kovvboj", "KOVVBOJ"),
+        ("kovvboj_noir", "KOVVBOJ Noir"),
+    ];
 
     /// Look a preset up by its persisted id. Unknown ids fall back to the
     /// default rather than failing — a workspace naming a preset this build
@@ -235,7 +324,26 @@ impl Palette {
     pub fn by_id(id: &str) -> Self {
         match id {
             "kovvboj" => Self::KOVVBOJ,
+            "kovvboj_noir" => Self::KOVVBOJ_NOIR,
             _ => Self::HUD_AMBER,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Palette;
+
+    /// A preset added to `PRESETS` without a `by_id` arm would persist an id
+    /// that silently loads as HUD Amber.
+    #[test]
+    fn every_preset_loads_by_its_own_id() {
+        for (id, name) in Palette::PRESETS {
+            let loaded = Palette::by_id(id);
+            assert!(
+                id == "hud_amber" || loaded != Palette::HUD_AMBER,
+                "{name} ({id}) has no by_id arm"
+            );
         }
     }
 }
