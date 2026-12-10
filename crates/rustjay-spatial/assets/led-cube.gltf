@@ -19,7 +19,8 @@
         9,
         10,
         11,
-        12
+        12,
+        13
       ]
     }
   ],
@@ -325,6 +326,15 @@
         3.6,
         1
       ]
+    },
+    {
+      "name": "PROJECTOR_Projector",
+      "camera": 0,
+      "translation": [
+        0,
+        0.5,
+        9
+      ]
     }
   ],
   "meshes": [
@@ -497,6 +507,18 @@
       "componentType": 5123,
       "count": 6,
       "type": "SCALAR"
+    }
+  ],
+  "cameras": [
+    {
+      "name": "Projector lens",
+      "type": "perspective",
+      "perspective": {
+        "yfov": 0.5,
+        "aspectRatio": 1.7778,
+        "znear": 0.05,
+        "zfar": 100
+      }
     }
   ]
 }

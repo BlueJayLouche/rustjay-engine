@@ -12,6 +12,20 @@ pub struct SpatialModel {
     /// The model's surfaces, from nodes named `SURFACE_<name>`, in file order:
     /// meshes a host shows a picture on, by name (see `SpatialScene::bind_surface`).
     pub surfaces: Vec<String>,
+    /// The model's virtual projectors, from camera nodes named
+    /// `PROJECTOR_<name>`, in file order.
+    pub projectors: Vec<ProjectorSpec>,
+}
+
+/// A virtual projector as the glTF places it: where it is, which way it
+/// looks (its node's -Z, up +Y, as a glTF camera), and its lens.
+#[derive(Debug, Clone)]
+pub struct ProjectorSpec {
+    pub name: String,
+    /// The node's world transform.
+    pub world: Mat4,
+    /// Vertical field of view, in radians.
+    pub yfov: f32,
 }
 
 #[derive(Deserialize)]
@@ -34,8 +48,9 @@ impl SpatialModel {
             .with_context(|| format!("glTF {} has no scene", path.display()))?;
         let mut bars = Vec::new();
         let mut surfaces = Vec::new();
+        let mut projectors = Vec::new();
         for node in scene.nodes() {
-            collect(node, Mat4::IDENTITY, &mut bars, &mut surfaces)?;
+            collect(node, Mat4::IDENTITY, &mut bars, &mut surfaces, &mut projectors)?;
         }
         // ponytail: a rig needs LEDs; a surfaces-only model needs the probe
         // engine to accept zero probes (its buffers are sized by them).
@@ -46,11 +61,12 @@ impl SpatialModel {
         );
         let layout = GeneratedLayout::from_bars(bars)?;
         log::info!(
-            "Imported {}: {} LED bars, {} probes, surfaces {:?}",
+            "Imported {}: {} LED bars, {} probes, surfaces {:?}, projectors {:?}",
             path.display(),
             layout.fixtures.len(),
             layout.probe_count(),
-            surfaces
+            surfaces,
+            projectors.iter().map(|p: &ProjectorSpec| &p.name).collect::<Vec<_>>()
         );
         for fixture in &layout.fixtures {
             log::info!(
@@ -65,6 +81,7 @@ impl SpatialModel {
             path,
             layout,
             surfaces,
+            projectors,
         })
     }
 }
@@ -74,8 +91,27 @@ fn collect(
     parent: Mat4,
     bars: &mut Vec<(String, Vec<[f32; 4]>)>,
     surfaces: &mut Vec<String>,
+    projectors: &mut Vec<ProjectorSpec>,
 ) -> anyhow::Result<()> {
     let transform = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
+    if let Some(projector) = node.name().and_then(|name| name.strip_prefix("PROJECTOR_")) {
+        ensure!(!projector.is_empty(), "PROJECTOR_ needs a name after it, like PROJECTOR_Left");
+        let Some(yfov) = node.camera().and_then(|camera| match camera.projection() {
+            gltf::camera::Projection::Perspective(lens) => Some(lens.yfov()),
+            gltf::camera::Projection::Orthographic(_) => None,
+        }) else {
+            bail!("PROJECTOR_{projector} needs a perspective camera: it is the projector's lens");
+        };
+        ensure!(
+            !projectors.iter().any(|p| p.name == projector),
+            "two nodes are called PROJECTOR_{projector}"
+        );
+        projectors.push(ProjectorSpec {
+            name: projector.to_owned(),
+            world: transform,
+            yfov,
+        });
+    }
     if let Some(surface) = node.name().and_then(|name| name.strip_prefix("SURFACE_")) {
         ensure!(!surface.is_empty(), "SURFACE_ needs a name after it, like SURFACE_Main");
         let (meshes, unmapped) = count_uvs(&node);
@@ -113,7 +149,7 @@ fn collect(
         bars.push((name.to_owned(), positions));
     }
     for child in node.children() {
-        collect(child, transform, bars, surfaces)?;
+        collect(child, transform, bars, surfaces, projectors)?;
     }
     Ok(())
 }
@@ -156,6 +192,12 @@ mod tests {
         assert_eq!(model.layout.probe_count(), 360);
         assert_eq!(model.layout.fixtures[0].name, "LED_00");
         assert_eq!(model.surfaces, ["Main"]);
+        let [projector] = model.projectors.as_slice() else {
+            panic!("one projector, got {}", model.projectors.len());
+        };
+        assert_eq!(projector.name, "Projector");
+        assert_eq!(projector.world.w_axis.truncate(), Vec3::new(0.0, 0.5, 9.0));
+        assert!((projector.yfov - 0.5).abs() < 1e-6);
         for (actual, expected) in model.layout.positions[0]
             .into_iter()
             .zip([-2.0, -2.0, -2.0, 1.0])

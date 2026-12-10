@@ -4,6 +4,9 @@ struct FieldParams {
     replace: f32,
     additive: f32,
     crop: vec4<f32>,
+    // x: 0 flat front projection, 1 through clip_from_world, 2 dark.
+    projector: vec4<f32>,
+    clip_from_world: mat4x4<f32>,
 }
 
 @group(0) @binding(0) var<storage, read> positions: array<vec4<f32>>;
@@ -56,7 +59,23 @@ fn projected_input(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let p = positions[index].xyz;
-    let uv = mix(params.crop.xy, params.crop.zw, vec2<f32>(p.x / 16.0 + 0.5, 0.5 - p.y / 16.0));
+    if params.projector.x > 1.5 {
+        contribute(index, vec4<f32>(0.0));
+        return;
+    }
+    var uv = mix(params.crop.xy, params.crop.zw, vec2<f32>(p.x / 16.0 + 0.5, 0.5 - p.y / 16.0));
+    if params.projector.x > 0.5 {
+        // A virtual projector: only probes inside its frustum take its picture.
+        let clip = params.clip_from_world * vec4<f32>(p, 1.0);
+        if clip.w <= 0.0 {
+            return;
+        }
+        let ndc = clip.xy / clip.w;
+        if abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0 {
+            return;
+        }
+        uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    }
     let sample = textureSampleLevel(projected_texture, projected_sampler, uv, 0.0);
     contribute(index, sample);
 }

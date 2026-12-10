@@ -15,7 +15,10 @@ use std::{
 
 pub mod model;
 pub mod probe;
+mod projector;
 pub mod source;
+
+pub use projector::ProjectorAdjust;
 
 pub use rustjay_lighting::Dest;
 
@@ -55,6 +58,7 @@ pub struct SpatialScene {
     cube_material: Handle<StandardMaterial>,
     input_crop: [f32; 4],
     surfaces: Vec<Surface>,
+    projectors: Vec<projector::Projector>,
     source: source::SourceTexture,
     presenter: source::TexturePresenter,
     probe: probe::ProbeEngine,
@@ -179,6 +183,7 @@ impl SpatialScene {
         )
         .add_systems(Startup, report_scene)
         .add_systems(Update, (spin, draw_probe_preview, link_surfaces));
+        projector::setup(&mut app);
 
         let imported_scene: Option<Handle<WorldAsset>> = model.as_ref().map(|model| {
             let path =
@@ -250,6 +255,32 @@ impl SpatialScene {
                 bound: None,
             })
             .collect();
+        let projectors: Vec<projector::Projector> = model
+            .iter()
+            .flat_map(|m| m.projectors.clone())
+            .map(|spec| {
+                let mut image = Image::new_target_texture(1, 1, rustjay_core::working_format(), None);
+                image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+                let image = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+                let mut p = projector::Projector {
+                    spec,
+                    adjust: ProjectorAdjust::default(),
+                    aspect: 16.0 / 9.0,
+                    image: image.clone(),
+                    material: Handle::default(),
+                    generation: None,
+                };
+                p.material = app
+                    .world_mut()
+                    .resource_mut::<Assets<projector::ProjectorLight>>()
+                    .add(projector::ProjectorLight { params: p.uniform(), image });
+                p
+            })
+            .collect();
+        app.insert_resource(projector::ProjectorLights(
+            projectors.iter().map(|p| p.material.clone()).collect(),
+        ));
+        app.insert_resource(projector::ProjectorFrusta(projectors.iter().map(projector::outline).collect()));
         app.insert_resource(SurfaceMaterials(
             surfaces
                 .iter()
@@ -342,6 +373,7 @@ impl SpatialScene {
             cube_material,
             input_crop: probe::FULL_CROP,
             surfaces,
+            projectors,
             source,
             presenter,
             probe,
@@ -448,6 +480,71 @@ impl SpatialScene {
             m.uv_transform = crop_transform(uv_crop);
         }
         self.surfaces[index].bound = wanted;
+    }
+
+    /// The model's virtual projectors, by name: `PROJECTOR_<name>` cameras.
+    pub fn projectors(&self) -> impl Iterator<Item = &str> {
+        self.projectors.iter().map(|p| p.spec.name.as_str())
+    }
+
+    /// Nudge projector `name` from where the model put it. Cheap to call
+    /// every frame: it only moves on a change.
+    pub fn adjust_projector(&mut self, name: &str, adjust: ProjectorAdjust) {
+        let Some(i) = self.projectors.iter().position(|p| p.spec.name == name) else {
+            return;
+        };
+        if self.projectors[i].adjust != adjust {
+            self.projectors[i].adjust = adjust;
+            self.refresh_projector(i);
+        }
+    }
+
+    /// Throw `input` from projector `name`, onto the set and (with
+    /// [`Self::use_projectors`]) into the probes; `None` leaves it dark. Its
+    /// aspect follows the picture's. Cheap to call every frame: it only
+    /// rebinds on a new generation. A name the model has no projector for does
+    /// nothing.
+    pub fn bind_projector(&mut self, device: &wgpu::Device, name: &str, input: Option<EffectInput<'_>>) {
+        let Some(i) = self.projectors.iter().position(|p| p.spec.name == name) else {
+            return;
+        };
+        let input = input.and_then(|input| Some((input.texture?, input)));
+        let generation = input.as_ref().map(|(_, input)| input.generation);
+        if self.projectors[i].generation == generation {
+            return;
+        }
+        match &input {
+            Some((texture, input)) => {
+                let image = self.projectors[i].image.id();
+                self.swap_image(image, source::external_gpu_image(texture, input.view, input.sampler));
+                self.projectors[i].aspect = texture.width() as f32 / texture.height().max(1) as f32;
+                self.probe.set_projector_source(device, i, Some((input.view, input.sampler)));
+            }
+            None => self.probe.set_projector_source(device, i, None),
+        }
+        self.projectors[i].generation = generation;
+        self.refresh_projector(i);
+    }
+
+    /// Have the probes take the virtual projectors' light (added where beams
+    /// overlap, dark outside every lit beam) instead of the flat projection of
+    /// the live input.
+    pub fn use_projectors(&mut self, on: bool) {
+        self.probe.use_projectors(on);
+    }
+
+    /// Tell everything that draws projector `i` where it now is.
+    fn refresh_projector(&mut self, i: usize) {
+        let p = &self.projectors[i];
+        let (uniform, clip_from_world, outline) =
+            (p.uniform(), p.clip_from_world(), projector::outline(p));
+        let material = p.material.clone();
+        self.probe.set_projector_matrix(i, clip_from_world.to_cols_array_2d());
+        let world = self.apps.main.world_mut();
+        if let Some(mut light) = world.resource_mut::<Assets<projector::ProjectorLight>>().get_mut(&material) {
+            light.params = uniform;
+        }
+        world.resource_mut::<projector::ProjectorFrusta>().0[i] = outline;
     }
 
     /// Show only `crop` (`[u0, v0, u1, v1]`, 0 to 1 from the top left) of the
