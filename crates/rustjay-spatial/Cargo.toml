@@ -1,0 +1,27 @@
+[package]
+name = "rustjay-spatial"
+version = "0.1.0"
+edition = "2024"
+description = "Spatial Scenes for rustjay-engine: embedded Bevy, LED fixtures in 3D, volumetric probes to DMX"
+license = "MIT"
+repository = "https://github.com/BlueJayLouche/rustjay-engine"
+keywords = ["dmx", "led", "3d", "bevy", "lighting"]
+categories = ["multimedia"]
+publish = false
+
+[dependencies]
+rustjay-core     = { workspace = true }
+rustjay-lighting = { workspace = true }
+wgpu             = { workspace = true }
+bytemuck         = { workspace = true }
+anyhow           = { workspace = true }
+log              = { workspace = true }
+serde            = { workspace = true }
+serde_json       = { workspace = true }
+gltf = { version = "1.4", default-features = false, features = ["extras", "names"] }
+bevy = { version = "0.20.1", default-features = false, features = [
+    "default_app",
+    "std",
+    "multi_threaded",
+    "3d_bevy_render",
+] }

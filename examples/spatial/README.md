@@ -1,6 +1,9 @@
 # Spatial example
 
-Embedded-Bevy Spatial Scene integration example for rustjay-engine. It proves one
+Embedded-Bevy Spatial Scene integration example for rustjay-engine. The scene
+itself, glTF import, probes and DMX packing live in the `rustjay-spatial` crate;
+this example is a thin host that configures it from `SPATIAL_*` environment
+variables. It proves one
 shared wgpu instance/adapter/device/queue and both texture directions without CPU
 frame copies:
 
@@ -47,7 +50,7 @@ SPATIAL_WEBCAM=0 SPATIAL_SHOW_INPUT=1 cargo run -p spatial
 Run the included twelve-edge cube with generated content:
 
 ```sh
-SPATIAL_MODEL=examples/spatial/assets/led-cube.gltf \
+SPATIAL_MODEL=crates/rustjay-spatial/assets/led-cube.gltf \
 SPATIAL_GENERATED=1 RUST_LOG=info cargo run -p spatial
 ```
 
@@ -56,7 +59,7 @@ active in the example's settings. To see only the projected source, without the
 radial and noise demonstration fields:
 
 ```sh
-SPATIAL_MODEL=examples/spatial/assets/led-cube.gltf \
+SPATIAL_MODEL=crates/rustjay-spatial/assets/led-cube.gltf \
 SPATIAL_GENERATED=1 SPATIAL_CONTENT=projected \
 RUST_LOG=info cargo run -p spatial
 ```
@@ -76,7 +79,7 @@ To use your own model, export SolidCraft through Blender or another converter as
 - Add numeric custom properties `pixels` (1–170) and `length` (metres, greater
   than zero). In Blender these are Object Custom Properties; enable custom
   properties/extras in the glTF exporter.
-- See `assets/led-cube.gltf` for a complete single-file example.
+- See `crates/rustjay-spatial/assets/led-cube.gltf` for a complete single-file example.
 
 Select the resulting file with an absolute or repository-relative path:
 
