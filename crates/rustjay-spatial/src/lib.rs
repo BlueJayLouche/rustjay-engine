@@ -36,8 +36,6 @@ use bevy::{
 };
 use rustjay_core::{EffectInput, GpuContext};
 
-const WIDTH: u32 = 1920;
-const HEIGHT: u32 = 1080;
 const MAX_PREVIEW_PROBES: usize = 1_000;
 
 /// A running Spatial Scene: an embedded Bevy world rendering into a target the
@@ -174,7 +172,7 @@ impl SpatialScene {
         let (target, source_image) = {
             let mut images = app.world_mut().resource_mut::<Assets<Image>>();
             let mut target =
-                Image::new_target_texture(WIDTH, HEIGHT, rustjay_core::working_format(), None);
+                Image::new_target_texture(options.size[0], options.size[1], rustjay_core::working_format(), None);
             target.asset_usage = RenderAssetUsages::RENDER_WORLD;
             target.texture_descriptor.usage |= wgpu::TextureUsages::COPY_SRC;
             let target = images.add(target);
@@ -566,6 +564,9 @@ pub struct SceneOptions {
     pub probes: probe::ProbeOptions,
     /// Draw a mark at each probe in its evaluated colour, at most 1,000 of them.
     pub probe_preview: bool,
+    /// The camera's render size, in pixels. Render what is shown: a host
+    /// showing a 720p view should not pay for a 1080p render.
+    pub size: [u32; 2],
 }
 
 impl Default for SceneOptions {
@@ -573,6 +574,7 @@ impl Default for SceneOptions {
         Self {
             probes: probe::ProbeOptions::default(),
             probe_preview: true,
+            size: [1920, 1080],
         }
     }
 }

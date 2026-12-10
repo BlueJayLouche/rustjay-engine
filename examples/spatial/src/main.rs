@@ -175,6 +175,7 @@ fn main() -> anyhow::Result<()> {
             projected_only: std::env::var("SPATIAL_CONTENT").as_deref() == Ok("projected"),
         },
         probe_preview: std::env::var("SPATIAL_PROBE_PREVIEW").as_deref() != Ok("0"),
+        ..SceneOptions::default()
     };
     rustjay_engine::run(SpatialEffect {
         fixture_count,
