@@ -13,11 +13,21 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 /// Frames the writer thread may be behind before the render thread starts
 /// dropping them. A little slack absorbs an encoder hiccup; more would only
 /// delay the drop while hoarding frames.
 const QUEUE_FRAMES: usize = 3;
+
+/// For a take's first second the queue may hold [`STARTUP_QUEUE_FRAMES`]:
+/// ffmpeg reads nothing until its encoder is open (VideoToolbox takes longer
+/// than [`QUEUE_FRAMES`] last at 60 fps), so every take lost its first frames.
+/// The render thread still never waits.
+/// ponytail: the slack costs memory while it fills, ~400 MB at 4K; a smaller
+/// first-frame buffer (or pre-opening the encoder) if that ever bites.
+const STARTUP_GRACE: Duration = Duration::from_secs(1);
+const STARTUP_QUEUE_FRAMES: usize = 12;
 
 /// Target codec for the recorder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,12 +195,28 @@ pub struct Recorder {
     height: u32,
     _fps: f32,
     frame_count: u64,
+    /// Until then the queue may hold [`STARTUP_QUEUE_FRAMES`].
+    startup_until: Instant,
     /// Live audio recording alongside, muxed in on [`Recorder::finish`].
     audio: Option<AudioCapture>,
     /// Where the video encoder writes — a sidecar when there's audio to mux.
     video_path: std::path::PathBuf,
     /// Where the finished recording belongs.
     final_path: std::path::PathBuf,
+}
+
+/// Queue a frame for the writer, or hand it back to be counted as dropped
+/// when the queue is full: [`QUEUE_FRAMES`] once a take is under way, more
+/// before `startup_until`.
+fn hand_over(
+    frames: &Sender<Vec<u8>>,
+    frame: Vec<u8>,
+    startup_until: Instant,
+) -> Result<(), TrySendError<Vec<u8>>> {
+    if frames.len() >= QUEUE_FRAMES && Instant::now() >= startup_until {
+        return Err(TrySendError::Full(frame));
+    }
+    frames.try_send(frame)
 }
 
 impl Recorder {
@@ -298,7 +324,7 @@ impl Recorder {
         // frame at 1080p, blocking the render thread whenever ffmpeg fell
         // behind. It lives on this thread now; the render thread only hands a
         // buffer over, and the writer hands it back for reuse.
-        let (frames_tx, frames_rx) = crossbeam::channel::bounded::<Vec<u8>>(QUEUE_FRAMES);
+        let (frames_tx, frames_rx) = crossbeam::channel::bounded::<Vec<u8>>(STARTUP_QUEUE_FRAMES);
         let (spare_tx, spare) = crossbeam::channel::bounded::<Vec<u8>>(QUEUE_FRAMES + 1);
         let failed = Arc::new(AtomicBool::new(false));
         let writer_failed = Arc::clone(&failed);
@@ -340,6 +366,7 @@ impl Recorder {
             height,
             _fps: fps,
             frame_count: 0,
+            startup_until: Instant::now() + STARTUP_GRACE,
             audio,
             video_path,
             final_path: path.to_path_buf(),
@@ -360,7 +387,8 @@ impl Recorder {
     ///
     /// Never blocks. When the encoder is behind, the frame is dropped and
     /// counted rather than the render thread waiting on it: the show keeps its
-    /// framerate, and ffmpeg pads the gap from the wallclock timestamps.
+    /// framerate, and ffmpeg pads the gap from the wallclock timestamps. A
+    /// take's first second has more room, while ffmpeg opens its encoder.
     pub fn encode_frame(&mut self, frame: Vec<u8>) -> bool {
         if frame.len() != (self.width * self.height * 4) as usize {
             log::warn!(
@@ -377,7 +405,7 @@ impl Recorder {
             return false;
         };
 
-        match frames.try_send(frame) {
+        match hand_over(frames, frame, self.startup_until) {
             Ok(()) => {
                 self.frame_count += 1;
                 true
@@ -421,7 +449,7 @@ impl Recorder {
         let dropped = self.dropped.load(Ordering::Relaxed);
         if dropped > 0 {
             log::warn!(
-                "[Recorder] {dropped} frame(s) dropped while encoding — the file is short by that many"
+                "[Recorder] {dropped} frame(s) dropped while encoding — ffmpeg repeated the frame before each gap"
             );
         }
         let audio_path = audio.and_then(AudioCapture::wait);
@@ -736,5 +764,32 @@ impl Drop for Recorder {
         if let Some(ref mut child) = self.child {
             let _ = child.kill();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ffmpeg opens its encoder before reading a byte: a writer that starts
+    /// draining 150 ms late must not cost the take its first frames.
+    #[test]
+    fn a_slow_starting_encoder_keeps_the_first_frames() {
+        let take = |startup_until: Instant| {
+            let (tx, rx) = crossbeam::channel::bounded::<Vec<u8>>(STARTUP_QUEUE_FRAMES);
+            let writer = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(150));
+                rx.iter().count()
+            });
+            let dropped = (0..10)
+                .filter(|_| hand_over(&tx, vec![0; 4], startup_until).is_err())
+                .count();
+            drop(tx);
+            (dropped, writer.join().unwrap())
+        };
+        assert_eq!(take(Instant::now() + STARTUP_GRACE), (0, 10));
+        let (dropped, written) = take(Instant::now());
+        assert!(dropped > 0, "past the grace a full queue drops");
+        assert_eq!(dropped + written, 10);
     }
 }
