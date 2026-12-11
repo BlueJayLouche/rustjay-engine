@@ -1,0 +1,41 @@
+# Weekly RustSec check, shared by rustjay-engine, KOVVBOJ and cuePool. A report,
+# not a gate: it opens (or comments on) one issue when Cargo.lock has
+# advisories. Callers grant `issues: write`.
+name: Rust advisories
+
+on:
+  workflow_call:
+
+jobs:
+  audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: Audit
+        id: audit
+        run: |
+          set +e
+          cargo audit > audit.txt 2>&1
+          echo "status=$?" >> "$GITHUB_OUTPUT"
+          cat audit.txt
+      - name: Open or update the advisories issue
+        if: steps.audit.outputs.status != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Security advisories in Cargo.lock"
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          { printf 'The weekly `cargo audit` found advisories ([run](%s)). Update the crate, or ignore the advisory in `.cargo/audit.toml` with a reason.\n\n```\n' "$run"; tail -c 60000 audit.txt; printf '\n```\n'; } > body.md
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file body.md
+          else
+            gh issue create --title "$title" --body-file body.md
+          fi

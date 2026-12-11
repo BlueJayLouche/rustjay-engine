@@ -32,6 +32,7 @@ members = [
     "examples/decklink",
     "examples/videowall",
     "examples/vp404",
+    "xtask",
 ]
 resolver = "3"
 

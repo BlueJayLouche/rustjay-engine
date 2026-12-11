@@ -31,6 +31,22 @@ Not lazy about: understanding the problem (read it fully and trace the real flow
 
 Source: https://github.com/DietrichGebert/ponytail
 
+## Gates
+
+Before opening a pull request, run `cargo xtask gates` (everything the required
+CI checks run; see CONTRIBUTING.md) and report the result in the pull request
+template. Don't weaken or remove a gate to make a change pass.
+
+- A bug fix brings a regression test that fails without it, or says why there's
+  no seam (and opens an issue for one), plus the escape note the template asks for.
+- A change that touches unsafe/FFI, GPU interop, network outputs (DMX, NDI,
+  Syphon, Spout), recording, or saved-file migrations gets an adversarial
+  review before merging (a separate reviewer briefed to break it); post its
+  verdict on the pull request and resolve the findings.
+- New bundled assets need their credit (`cargo xtask credits`); new crates need
+  a layer (`cargo xtask layers`); files may not grow past the size ratchet
+  (`cargo xtask file-size`).
+
 ## Agent skills
 
 ### CuePool
