@@ -266,28 +266,6 @@ impl EguiRenderer {
             }
         }
 
-        // Get surface texture
-        let surface_texture = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            _ => {
-                // Bailing out here still has to settle the frame's texture
-                // delta: `set` was applied above, and dropping the rest
-                // unhandled trips the `Drop` assert in a debug build. The
-                // window being occluded must not take the app down.
-                self.surface.configure(&self.device, &self.surface_config);
-                for id in &full_output.textures_delta.free {
-                    self.renderer.free_texture(id);
-                }
-                full_output.textures_delta.clear();
-                return Ok(());
-            }
-        };
-
-        let surface_view = surface_texture
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-
         let screen_descriptor = egui_wgpu::ScreenDescriptor {
             size_in_pixels: [self.surface_config.width, self.surface_config.height],
             pixels_per_point: self.scale_factor as f32,
@@ -308,6 +286,36 @@ impl EguiRenderer {
             &paint_jobs,
             &screen_descriptor,
         );
+
+        // Get surface texture
+        let surface_texture = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            _ => {
+                // Bailing out here still has to settle the frame's texture
+                // delta: `set` was applied above, and dropping the rest
+                // unhandled trips the `Drop` assert in a debug build. The
+                // window being occluded must not take the app down.
+                self.surface.configure(&self.device, &self.surface_config);
+                // A covered or minimised window has no surface texture, but a
+                // screenshot draws into its own: still take it.
+                let mut submissions = extra_cmd_bufs;
+                submissions.push(encoder.finish());
+                self.queue.submit(submissions);
+                if !screenshots.is_empty() {
+                    self.capture(&paint_jobs, &screen_descriptor, screenshots);
+                }
+                for id in &full_output.textures_delta.free {
+                    self.renderer.free_texture(id);
+                }
+                full_output.textures_delta.clear();
+                return Ok(());
+            }
+        };
+
+        let surface_view = surface_texture
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
 
         // Render
         {
