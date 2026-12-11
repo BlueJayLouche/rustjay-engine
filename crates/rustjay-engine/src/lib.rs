@@ -78,28 +78,35 @@ pub fn run<P: EffectPlugin>(plugin: P) -> Result<()> {
     run_with_tabs(plugin, vec![])
 }
 
-/// Parse `--web-token <token>` and `--bind <host>` from `std::env::args()` and
-/// apply them to the engine state before the app starts.
-fn apply_cli_args(state: &mut EngineState) {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
+/// Apply the launch flags to the engine state:
+///
+/// - `--web`: start the web control server (and the REST API, with `api`) at launch
+/// - `--web-port <port>`, `--bind <host>`, `--web-token <token>`: where it
+///   listens and the token it asks for
+///
+/// Called at the end of [`config::Settings::apply_to_state`], so a flag wins
+/// over the saved settings it would otherwise be overwritten by.
+pub(crate) fn apply_cli_args(state: &mut EngineState, args: impl IntoIterator<Item = String>) {
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--web" => state.web_command = rustjay_core::WebCommand::Start,
             "--web-token" => {
-                i += 1;
-                if i < args.len() {
-                    state.web_token = args[i].clone();
+                if let Some(token) = args.next() {
+                    state.web_token = token;
                 }
             }
             "--bind" => {
-                i += 1;
-                if i < args.len() {
-                    state.web_host = args[i].clone();
+                if let Some(host) = args.next() {
+                    state.web_host = host;
                 }
             }
+            "--web-port" => match args.next().map(|p| p.parse()) {
+                Some(Ok(port)) => state.web_port = port,
+                _ => log::warn!("--web-port wants a port number; keeping {}", state.web_port),
+            },
             _ => {}
         }
-        i += 1;
     }
 }
 
@@ -118,8 +125,7 @@ fn apply_cli_args(state: &mut EngineState) {
 /// }
 /// ```
 pub fn run_with_tabs<P: EffectPlugin>(plugin: P, tabs: Vec<Box<dyn AnyGuiTab>>) -> Result<()> {
-    let mut state = EngineState::new();
-    apply_cli_args(&mut state);
+    let state = EngineState::new();
     let shared_state = Arc::new(Mutex::new(state));
     app::run_app(shared_state, plugin, tabs, false)
 }
@@ -148,8 +154,7 @@ pub fn run_with_projection<P: EffectPlugin, F: FnOnce(&mut ProjectionSubsystem)>
     tabs: Vec<Box<dyn AnyGuiTab>>,
     setup: F,
 ) -> Result<()> {
-    let mut state = EngineState::new();
-    apply_cli_args(&mut state);
+    let state = EngineState::new();
     let shared_state = Arc::new(Mutex::new(state));
     app::run_app_with_projection(shared_state, plugin, tabs, false, setup)
 }
@@ -171,8 +176,7 @@ pub fn run_headless_with_tabs<P: EffectPlugin>(
     plugin: P,
     tabs: Vec<Box<dyn AnyGuiTab>>,
 ) -> Result<()> {
-    let mut state = EngineState::new();
-    apply_cli_args(&mut state);
+    let state = EngineState::new();
     let shared_state = Arc::new(Mutex::new(state));
     app::run_app(shared_state, plugin, tabs, true)
 }
@@ -196,8 +200,7 @@ pub fn run_with_egui_tabs<P: EffectPlugin>(
     plugin: P,
     tabs: Vec<Box<dyn AnyEguiTab>>,
 ) -> Result<()> {
-    let mut state = EngineState::new();
-    apply_cli_args(&mut state);
+    let state = EngineState::new();
     let shared_state = Arc::new(Mutex::new(state));
     app::run_egui_app(shared_state, plugin, tabs, None)
 }
@@ -224,8 +227,7 @@ pub fn run_with_egui_shell<P: EffectPlugin>(
     plugin: P,
     shell: Box<dyn rustjay_gui::AnyEguiShell>,
 ) -> Result<()> {
-    let mut state = EngineState::new();
-    apply_cli_args(&mut state);
+    let state = EngineState::new();
     let shared_state = Arc::new(Mutex::new(state));
     app::run_egui_app(shared_state, plugin, Vec::new(), Some(shell))
 }
@@ -240,8 +242,7 @@ pub fn run_with_projection_egui_shell<P: EffectPlugin, F: FnOnce(&mut Projection
     shell: Box<dyn rustjay_gui::AnyEguiShell>,
     setup: F,
 ) -> Result<()> {
-    let mut state = EngineState::new();
-    apply_cli_args(&mut state);
+    let state = EngineState::new();
     let shared_state = Arc::new(Mutex::new(state));
     app::run_egui_app_with_projection(shared_state, plugin, Vec::new(), Some(shell), false, setup)
 }
@@ -275,8 +276,7 @@ pub fn run_with_projection_egui_tabs<P: EffectPlugin, F: FnOnce(&mut ProjectionS
     tabs: Vec<Box<dyn AnyEguiTab>>,
     setup: F,
 ) -> Result<()> {
-    let mut state = EngineState::new();
-    apply_cli_args(&mut state);
+    let state = EngineState::new();
     let shared_state = Arc::new(Mutex::new(state));
     app::run_egui_app_with_projection(shared_state, plugin, tabs, None, false, setup)
 }
@@ -340,5 +340,41 @@ mod window_icon_tests {
             "../../../examples/vp404/packaging/icon-256.png"
         ));
         assert!(super::window_attributes().window_icon.is_some());
+    }
+}
+
+#[cfg(test)]
+mod cli_args_tests {
+    use rustjay_core::{EngineState, WebCommand};
+
+    fn applied(args: &[&str]) -> EngineState {
+        let mut state = EngineState::new();
+        super::apply_cli_args(&mut state, args.iter().map(|a| a.to_string()));
+        state
+    }
+
+    #[test]
+    fn launch_flags_set_up_the_web_server() {
+        let state = applied(&[
+            "--web",
+            "--web-port",
+            "9123",
+            "--bind",
+            "0.0.0.0",
+            "--web-token",
+            "t0k",
+        ]);
+        assert!(matches!(state.web_command, WebCommand::Start));
+        assert_eq!(state.web_port, 9123);
+        assert_eq!(state.web_host, "0.0.0.0");
+        assert_eq!(state.web_token, "t0k");
+    }
+
+    #[test]
+    fn a_bad_or_missing_value_leaves_the_setting_alone() {
+        let port = EngineState::new().web_port;
+        let state = applied(&["--web-port", "lots", "--bind"]);
+        assert_eq!(state.web_port, port);
+        assert!(matches!(state.web_command, WebCommand::None));
     }
 }
