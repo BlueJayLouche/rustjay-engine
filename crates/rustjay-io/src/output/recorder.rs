@@ -102,6 +102,65 @@ impl RecorderCodec {
             ],
         }
     }
+
+    /// On macOS, H.264 and H.265 through Apple's hardware encoder, when this
+    /// ffmpeg has it: libx264 at `fast` encodes busy 4K at about 15 fps on an
+    /// Apple Silicon Mac, VideoToolbox H.264 at about 64 and H.265 at about
+    /// 110, and they leave the CPU to the show. Their quality is set by
+    /// bitrate rather than CRF, so it scales with the frame. Software
+    /// encoding is allowed, so a Mac without the hardware still records.
+    fn videotoolbox_args(&self, width: u32, height: u32, fps: f32) -> Option<Vec<String>> {
+        if !cfg!(target_os = "macos") {
+            return None;
+        }
+        let (encoder, bits_per_pixel, tag) = match self {
+            RecorderCodec::H264 => ("h264_videotoolbox", 0.1, None),
+            RecorderCodec::H265 => ("hevc_videotoolbox", 0.06, Some("hvc1")),
+            _ => return None,
+        };
+        if !ffmpeg_has_encoder(encoder) {
+            return None;
+        }
+        let kbps = (f64::from(width) * f64::from(height) * f64::from(fps) * bits_per_pixel
+            / 1000.0)
+            .round();
+        let mut args: Vec<String> = [
+            "-c:v",
+            encoder,
+            "-b:v",
+            &format!("{kbps}k"),
+            "-realtime",
+            "1",
+            "-allow_sw",
+            "1",
+            "-pix_fmt",
+            "nv12",
+            "-movflags",
+            "+faststart",
+        ]
+        .map(String::from)
+        .into();
+        if let Some(tag) = tag {
+            // So QuickTime plays it.
+            args.extend(["-tag:v".into(), tag.into()]);
+        }
+        Some(args)
+    }
+}
+
+/// Whether the ffmpeg recordings use lists `encoder`. Asked once.
+fn ffmpeg_has_encoder(encoder: &str) -> bool {
+    static ENCODERS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ENCODERS
+        .get_or_init(|| {
+            Command::new(crate::ffmpeg_tool("ffmpeg"))
+                .args(["-hide_banner", "-encoders"])
+                .output()
+                .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+                .unwrap_or_default()
+        })
+        .split_whitespace()
+        .any(|word| word == encoder)
 }
 
 /// Active disk recorder.
@@ -209,7 +268,15 @@ impl Recorder {
             None => path.to_path_buf(),
         };
 
-        cmd.args(codec.ffmpeg_args());
+        match codec.videotoolbox_args(width, height, fps) {
+            Some(args) => {
+                log::info!("[Recorder] encoding with VideoToolbox: {}", args[1]);
+                cmd.args(args);
+            }
+            None => {
+                cmd.args(codec.ffmpeg_args());
+            }
+        }
         cmd.args(["-fps_mode", "cfr", "-r"])
             .arg(format!("{}", fps))
             .arg("-an");
