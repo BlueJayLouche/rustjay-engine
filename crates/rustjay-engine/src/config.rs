@@ -360,6 +360,8 @@ impl AppSettings {
                 );
             }
         }
+        // Last, so `--bind` and friends win over the saved web settings above.
+        crate::apply_cli_args(state, std::env::args().skip(1));
     }
 
     pub fn from_state(state: &EngineState) -> Self {

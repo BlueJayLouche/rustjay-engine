@@ -236,15 +236,17 @@ impl EguiRenderer {
         });
 
         // egui-winit leaves viewport commands to the integration, so a Close
-        // from the UI would otherwise go nowhere.
-        self.close_requested |= full_output
-            .viewport_output
-            .get(&egui::ViewportId::ROOT)
-            .is_some_and(|v| {
-                v.commands
-                    .iter()
-                    .any(|c| matches!(c, egui::ViewportCommand::Close))
-            });
+        // or a Screenshot from the UI would otherwise go nowhere.
+        let mut screenshots = Vec::new();
+        if let Some(root) = full_output.viewport_output.get_mut(&egui::ViewportId::ROOT) {
+            for command in std::mem::take(&mut root.commands) {
+                match command {
+                    egui::ViewportCommand::Close => self.close_requested = true,
+                    egui::ViewportCommand::Screenshot(callback) => screenshots.push(callback),
+                    other => root.commands.push(other),
+                }
+            }
+        }
 
         // Handle platform output (cursor, clipboard, etc.)
         self.state
@@ -263,28 +265,6 @@ impl EguiRenderer {
                     .update_texture(&self.device, &self.queue, *id, image_delta);
             }
         }
-
-        // Get surface texture
-        let surface_texture = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            _ => {
-                // Bailing out here still has to settle the frame's texture
-                // delta: `set` was applied above, and dropping the rest
-                // unhandled trips the `Drop` assert in a debug build. The
-                // window being occluded must not take the app down.
-                self.surface.configure(&self.device, &self.surface_config);
-                for id in &full_output.textures_delta.free {
-                    self.renderer.free_texture(id);
-                }
-                full_output.textures_delta.clear();
-                return Ok(());
-            }
-        };
-
-        let surface_view = surface_texture
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
 
         let screen_descriptor = egui_wgpu::ScreenDescriptor {
             size_in_pixels: [self.surface_config.width, self.surface_config.height],
@@ -306,6 +286,36 @@ impl EguiRenderer {
             &paint_jobs,
             &screen_descriptor,
         );
+
+        // Get surface texture
+        let surface_texture = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            _ => {
+                // Bailing out here still has to settle the frame's texture
+                // delta: `set` was applied above, and dropping the rest
+                // unhandled trips the `Drop` assert in a debug build. The
+                // window being occluded must not take the app down.
+                self.surface.configure(&self.device, &self.surface_config);
+                // A covered or minimised window has no surface texture, but a
+                // screenshot draws into its own: still take it.
+                let mut submissions = extra_cmd_bufs;
+                submissions.push(encoder.finish());
+                self.queue.submit(submissions);
+                if !screenshots.is_empty() {
+                    self.capture(&paint_jobs, &screen_descriptor, screenshots);
+                }
+                for id in &full_output.textures_delta.free {
+                    self.renderer.free_texture(id);
+                }
+                full_output.textures_delta.clear();
+                return Ok(());
+            }
+        };
+
+        let surface_view = surface_texture
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
 
         // Render
         {
@@ -343,6 +353,9 @@ impl EguiRenderer {
         submissions.push(encoder.finish());
         self.queue.submit(submissions);
         self.queue.present(surface_texture);
+        if !screenshots.is_empty() {
+            self.capture(&paint_jobs, &screen_descriptor, screenshots);
+        }
 
         // Free textures
         for id in &full_output.textures_delta.free {
@@ -357,6 +370,128 @@ impl EguiRenderer {
         full_output.textures_delta.clear();
 
         Ok(())
+    }
+
+    /// Draws the frame again into a readable texture and hands it to the
+    /// `ViewportCommand::Screenshot` callbacks. The surface texture can't be
+    /// read on every platform, and egui-wgpu's own capture refuses sRGB
+    /// surfaces, so this redraws instead.
+    ///
+    /// ponytail: blocks the UI thread for one GPU round trip per screenshot;
+    /// fine for the odd capture, use a readback ring if anything ever streams them.
+    fn capture(
+        &self,
+        paint_jobs: &[egui::ClippedPrimitive],
+        screen: &egui_wgpu::ScreenDescriptor,
+        screenshots: Vec<egui::ScreenshotCallback>,
+    ) {
+        let (width, height, format) = (
+            self.surface_config.width,
+            self.surface_config.height,
+            self.surface_config.format,
+        );
+        let bgra = match format {
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb => true,
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb => false,
+            other => {
+                log::error!("[egui] can't take a screenshot of a {other:?} surface");
+                return;
+            }
+        };
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("egui screenshot"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let row = width as usize * 4;
+        let stride = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("egui screenshot readback"),
+            size: u64::from(stride) * u64::from(height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("egui screenshot"),
+            });
+        {
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("egui screenshot"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.1,
+                            g: 0.1,
+                            b: 0.1,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            self.renderer
+                .render(&mut pass.forget_lifetime(), paint_jobs, screen);
+        }
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride),
+                    rows_per_image: None,
+                },
+            },
+            size,
+        );
+        self.queue.submit([encoder.finish()]);
+        buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        if let Err(e) = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(5)),
+        }) {
+            log::error!("[egui] screenshot readback failed: {e}");
+            return;
+        }
+        let Ok(data) = buffer.slice(..).get_mapped_range() else {
+            log::error!("[egui] screenshot buffer didn't map");
+            return;
+        };
+        let pixels = data
+            .chunks(stride as usize)
+            .flat_map(|line| line[..row].as_chunks::<4>().0)
+            .map(|px| {
+                let (r, b) = if bgra { (px[2], px[0]) } else { (px[0], px[2]) };
+                egui::Color32::from_rgba_premultiplied(r, px[1], b, px[3])
+            })
+            .collect();
+        let image = Arc::new(egui::ColorImage::new(
+            [width as usize, height as usize],
+            pixels,
+        ));
+        for screenshot in screenshots {
+            screenshot.complete(Arc::clone(&image));
+        }
     }
 
     /// Get device reference
