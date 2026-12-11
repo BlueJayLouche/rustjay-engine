@@ -13,7 +13,8 @@ use rustjay_core::RenderCtx;
 pub async fn init_wgpu() -> (wgpu::Device, wgpu::Queue) {
     static GPU: std::sync::OnceLock<(wgpu::Device, wgpu::Queue)> = std::sync::OnceLock::new();
     // `get_or_init` runs exactly one initialiser; racing tests wait for it.
-    GPU.get_or_init(|| pollster::block_on(create_wgpu())).clone()
+    GPU.get_or_init(|| pollster::block_on(create_wgpu()))
+        .clone()
 }
 
 async fn create_wgpu() -> (wgpu::Device, wgpu::Queue) {

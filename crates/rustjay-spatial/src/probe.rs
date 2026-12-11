@@ -580,7 +580,11 @@ impl ProbeEngine {
             (
                 &self.projected_params,
                 if projected_only { 1.0 } else { 0.35 },
-                if projected_only || self.use_projectors { 1.0 } else { 0.0 },
+                if projected_only || self.use_projectors {
+                    1.0
+                } else {
+                    0.0
+                },
                 0.0,
             ),
         ] {
@@ -636,8 +640,11 @@ impl ProbeEngine {
             (&self.projected_pipeline, &self.projected_bind_group),
         ]
         .into_iter()
-        .chain(projectors.into_iter().map(|group| (&self.projected_pipeline, group)))
-        {
+        .chain(
+            projectors
+                .into_iter()
+                .map(|group| (&self.projected_pipeline, group)),
+        ) {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("Volumetric Content Dispatch"),
                 timestamp_writes: None,
@@ -817,12 +824,7 @@ pub fn build_dmx_frame(layout: &GeneratedLayout, colors: &[[f32; 4]]) -> DmxFram
         let channel_count = patch.channel_count();
         let mut channels = Vec::with_capacity(channel_count);
         for probe in &colors[first..first + patch.probe_count] {
-            channels.extend(color_pipeline(
-                display_bgra(*probe),
-                2.2,
-                &color,
-                profile,
-            ));
+            channels.extend(color_pipeline(display_bgra(*probe), 2.2, &color, profile));
         }
         first += patch.probe_count;
         channels.push(255);
@@ -994,7 +996,10 @@ mod tests {
             .iter()
             .map(|f| (f.start_universe, f.start_channel))
             .collect();
-        assert_eq!(patch, [(3, 1), (3, 92), (3, 183), (3, 274), (3, 365), (4, 1)]);
+        assert_eq!(
+            patch,
+            [(3, 1), (3, 92), (3, 183), (3, 274), (3, 365), (4, 1)]
+        );
         let frame = build_dmx_frame(&layout, &vec![[1.0, 1.0, 1.0, 1.0]; 180]);
         assert!(frame.get(2).is_none() && frame.get(4).is_some());
     }

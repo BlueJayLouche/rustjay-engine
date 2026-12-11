@@ -46,8 +46,10 @@ impl Projector {
         let (_, rotation, position) = self.spec.world.to_scale_rotation_translation();
         let a = self.adjust;
         let turn = Quat::from_euler(EulerRot::YXZ, a.yaw.to_radians(), a.pitch.to_radians(), 0.0);
-        let world = Mat4::from_rotation_translation(rotation * turn, position + Vec3::from(a.offset));
-        let yfov = (self.spec.yfov + a.fov.to_radians()).clamp(1f32.to_radians(), 170f32.to_radians());
+        let world =
+            Mat4::from_rotation_translation(rotation * turn, position + Vec3::from(a.offset));
+        let yfov =
+            (self.spec.yfov + a.fov.to_radians()).clamp(1f32.to_radians(), 170f32.to_radians());
         (world, yfov)
     }
 
@@ -63,8 +65,15 @@ impl Projector {
         let (world, yfov) = self.pose();
         let half_y = (yfov * 0.5).tan() * distance;
         let half_x = half_y * self.aspect;
-        let at = |x: f32, y: f32| world.transform_point3(Vec3::new(x * half_x, y * half_y, -distance));
-        [world.transform_point3(Vec3::ZERO), at(-1.0, 1.0), at(1.0, 1.0), at(1.0, -1.0), at(-1.0, -1.0)]
+        let at =
+            |x: f32, y: f32| world.transform_point3(Vec3::new(x * half_x, y * half_y, -distance));
+        [
+            world.transform_point3(Vec3::ZERO),
+            at(-1.0, 1.0),
+            at(1.0, 1.0),
+            at(1.0, -1.0),
+            at(-1.0, -1.0),
+        ]
     }
 
     pub fn uniform(&self) -> ProjectorUniform {
@@ -134,10 +143,10 @@ pub(crate) fn setup(app: &mut App) {
         "#{MATERIAL_BIND_GROUP}",
         &bevy::pbr::MATERIAL_BIND_GROUP_INDEX.to_string(),
     );
-    let _ = app
-        .world_mut()
-        .resource_mut::<Assets<Shader>>()
-        .insert(SHADER.id(), Shader::from_wgsl(source, "rustjay_spatial/projector.wgsl"));
+    let _ = app.world_mut().resource_mut::<Assets<Shader>>().insert(
+        SHADER.id(),
+        Shader::from_wgsl(source, "rustjay_spatial/projector.wgsl"),
+    );
     app.add_plugins(MaterialPlugin::<ProjectorLight>::default())
         .init_gizmo_group::<ProjectorGizmos>()
         .init_resource::<ProjectorLights>()
@@ -163,13 +172,21 @@ fn light_meshes(
     for (entity, mesh) in &added {
         let on_surface = std::iter::once(entity)
             .chain(parents.iter_ancestors(entity))
-            .any(|e| names.get(e).is_ok_and(|name| name.as_str().starts_with("SURFACE_")));
+            .any(|e| {
+                names
+                    .get(e)
+                    .is_ok_and(|name| name.as_str().starts_with("SURFACE_"))
+            });
         if on_surface {
             continue;
         }
         commands.entity(entity).with_children(|children| {
             for light in &lights.0 {
-                children.spawn((Mesh3d(mesh.0.clone()), MeshMaterial3d(light.clone()), ProjectorOverlay));
+                children.spawn((
+                    Mesh3d(mesh.0.clone()),
+                    MeshMaterial3d(light.clone()),
+                    ProjectorOverlay,
+                ));
             }
         });
     }
@@ -222,11 +239,17 @@ mod tests {
         assert!(ndc(&p, Vec3::new(1.0, 0.0, 0.0)).x > 0.0);
         assert!(ndc(&p, Vec3::new(0.0, 1.0, 0.0)).y > 0.0);
 
-        let moved = projector(ProjectorAdjust { offset: [1.0, 0.0, 0.0], ..Default::default() });
+        let moved = projector(ProjectorAdjust {
+            offset: [1.0, 0.0, 0.0],
+            ..Default::default()
+        });
         assert!(ndc(&moved, Vec3::new(1.0, 0.0, 0.0)).length() < 1e-5);
 
         // Yawed 90° left, it looks down world -X.
-        let turned = projector(ProjectorAdjust { yaw: 90.0, ..Default::default() });
+        let turned = projector(ProjectorAdjust {
+            yaw: 90.0,
+            ..Default::default()
+        });
         assert!(ndc(&turned, Vec3::new(-5.0, 0.0, 10.0)).length() < 1e-4);
     }
 }
