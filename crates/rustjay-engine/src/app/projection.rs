@@ -1145,12 +1145,16 @@ impl ProjectionSubsystem {
         self.projectors.get(index).is_some_and(|p| p.is_v4l2())
     }
 
+    /// Record headless output `index` to `path`. `audio_device` (an input
+    /// device's name, as the audio settings list it) captures live audio into
+    /// the same file; `None` records silent.
     pub fn start_headless_recording(
         &mut self,
         index: usize,
         path: &Path,
         fps: f32,
         codec: RecorderCodec,
+        audio_device: Option<&str>,
     ) -> anyhow::Result<()> {
         let [width, height] = self
             .headless_outputs
@@ -1163,12 +1167,13 @@ impl ProjectionSubsystem {
         if mgr.is_recording() {
             return Ok(());
         }
-        mgr.start_recording(path, width, height, fps, codec, None)?;
+        mgr.start_recording(path, width, height, fps, codec, audio_device)?;
         log::info!(
-            "Started headless recording {}x{} @ {:.2} fps → {}",
+            "Started headless recording {}x{} @ {:.2} fps{} → {}",
             width,
             height,
             fps,
+            if audio_device.is_some() { " with audio" } else { "" },
             path.display()
         );
         Ok(())

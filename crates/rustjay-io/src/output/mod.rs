@@ -20,9 +20,18 @@ use ndi_output::NdiOutputSender;
 // Async GPU readback pool
 // ---------------------------------------------------------------------------
 
-/// Number of staging buffers in the pool.  Two is enough: one being filled
-/// by the GPU while the CPU reads the other.
-const READBACK_SLOTS: usize = 2;
+/// Number of staging buffers in the pool: how many frames' readbacks can be in
+/// flight. Two lost nearly every frame of a 4K recording: with nothing
+/// presenting to hold the CPU back, the GPU ran more than a frame behind, so
+/// the previous frame's copy was never ready and its slot was overwritten.
+const READBACK_SLOTS: usize = 4;
+
+/// Where a slot's readback stands.
+enum Slot {
+    Empty,
+    InFlight,
+    Ready,
+}
 
 /// State of a single staging buffer slot.
 enum SlotState {
@@ -57,75 +66,111 @@ impl ReadbackPool {
         Self { slots, current: 0 }
     }
 
-    /// Harvest the *previous* slot if its map has completed, returning the
-    /// BGRA pixel data.  This never blocks — if the GPU hasn't finished yet
-    /// we simply skip this frame's readback.
+    /// Where slot `index`'s readback stands. A failed map frees the slot.
+    fn poll_slot(&mut self, index: usize) -> Slot {
+        let SlotState::Pending { ready, .. } = &self.slots[index] else {
+            return Slot::Empty;
+        };
+        match ready.try_recv() {
+            Ok(true) => Slot::Ready,
+            Err(std::sync::mpsc::TryRecvError::Empty) => Slot::InFlight,
+            // The map failed, or its callback went away: nothing to read.
+            Ok(false) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.slots[index] = SlotState::Available { cached: None };
+                Slot::Empty
+            }
+        }
+    }
+
+    /// Read out slot `index`, which [`Self::poll_slot`] just found ready, as
+    /// tight BGRA rows, and keep its buffer for reuse.
     ///
     /// `spare` is refilled rather than a new buffer allocated: a frame is
     /// 14.7 MB at 2560×1440, and a fresh one costs the kernel a page fault per
     /// page. The recorder hands its used buffers back for exactly this.
-    fn harvest_previous(&mut self, spare: Option<Vec<u8>>) -> Option<(Vec<u8>, u32, u32)> {
-        let prev = (self.current + READBACK_SLOTS - 1) % READBACK_SLOTS;
-        let slot = &mut self.slots[prev];
-
-        match slot {
-            SlotState::Pending {
-                buffer,
-                width,
-                height,
-                padded_bytes_per_row,
-                ready,
-            } => {
-                // Non-blocking check — is the map complete?
-                match ready.try_recv() {
-                    Ok(true) => {
-                        let w = *width;
-                        let h = *height;
-                        let stride = *padded_bytes_per_row as usize;
-                        let row = w as usize * 4;
-                        let data = {
-                            let view = buffer
-                                .slice(..)
-                                .get_mapped_range()
-                                .expect("buffer mapped by map_async");
-                            let mut tight = spare.unwrap_or_default();
-                            tight.clear();
-                            tight.reserve(row * h as usize);
-                            if stride == row {
-                                tight.extend_from_slice(&view);
-                            } else {
-                                // Drop the per-row padding wgpu required for the copy.
-                                for y in 0..h as usize {
-                                    tight.extend_from_slice(&view[y * stride..y * stride + row]);
-                                }
-                            }
-                            tight
-                        };
-                        buffer.unmap();
-                        // Return the unmapped buffer to the slot cache so submit_copy
-                        // can reuse it next frame without a GPU allocator call.
-                        let buf_size = stride as u64 * (h as u64);
-                        let buf = match std::mem::replace(
-                            slot,
-                            SlotState::Available { cached: None },
-                        ) {
-                            SlotState::Pending { buffer, .. } => buffer,
-                            _ => {
-                                log::error!(
-                                    "[ReadbackPool] Expected Pending slot but found another state"
-                                );
-                                return None;
-                            }
-                        };
-                        *slot = SlotState::Available {
-                            cached: Some((buf, buf_size)),
-                        };
-                        Some((data, w, h))
-                    }
-                    _ => None,
+    fn take(&mut self, index: usize, spare: Option<Vec<u8>>) -> Option<(Vec<u8>, u32, u32)> {
+        let SlotState::Pending {
+            buffer,
+            width,
+            height,
+            padded_bytes_per_row,
+            ..
+        } = std::mem::replace(&mut self.slots[index], SlotState::Available { cached: None })
+        else {
+            return None;
+        };
+        let (w, h, stride) = (width, height, padded_bytes_per_row as usize);
+        let row = w as usize * 4;
+        let data = {
+            let view = buffer
+                .slice(..)
+                .get_mapped_range()
+                .expect("buffer mapped by map_async");
+            let mut tight = spare.unwrap_or_default();
+            tight.clear();
+            tight.reserve(row * h as usize);
+            if stride == row {
+                tight.extend_from_slice(&view);
+            } else {
+                // Drop the per-row padding wgpu required for the copy.
+                for y in 0..h as usize {
+                    tight.extend_from_slice(&view[y * stride..y * stride + row]);
                 }
             }
-            SlotState::Available { .. } => None,
+            tight
+        };
+        buffer.unmap();
+        // Back to the slot, so submit_copy reuses it without a GPU allocation.
+        self.slots[index] = SlotState::Available {
+            cached: Some((buffer, stride as u64 * h as u64)),
+        };
+        Some((data, w, h))
+    }
+
+    /// Every finished readback, oldest first, stopping at the first still in
+    /// flight so frames keep their order. Never blocks; `spare` gives each a
+    /// buffer to fill.
+    fn harvest_ready(
+        &mut self,
+        mut spare: impl FnMut() -> Option<Vec<u8>>,
+    ) -> Vec<(Vec<u8>, u32, u32)> {
+        let mut frames = Vec::new();
+        for offset in 0..READBACK_SLOTS {
+            // `current` is the next slot written, so the oldest submitted.
+            let index = (self.current + offset) % READBACK_SLOTS;
+            match self.poll_slot(index) {
+                Slot::Ready => frames.extend(self.take(index, spare())),
+                Slot::InFlight => break,
+                Slot::Empty => {}
+            }
+        }
+        frames
+    }
+
+    /// Wait for the oldest readback, the one [`Self::submit_copy`] is about to
+    /// reuse, and hand it over: for a recording, which mustn't lose a frame
+    /// when every slot is in flight. Bounded, so a wedged GPU only costs the
+    /// frame.
+    fn wait_oldest(
+        &mut self,
+        device: &wgpu::Device,
+        spare: Option<Vec<u8>>,
+    ) -> Option<(Vec<u8>, u32, u32)> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        loop {
+            match self.poll_slot(self.current) {
+                Slot::Ready => return self.take(self.current, spare),
+                Slot::Empty => return None,
+                Slot::InFlight if std::time::Instant::now() < deadline => {
+                    device
+                        .poll(wgpu::PollType::Wait {
+                            submission_index: None,
+                            timeout: Some(std::time::Duration::from_millis(100)),
+                        })
+                        .ok();
+                }
+                Slot::InFlight => return None,
+            }
         }
     }
 
@@ -542,6 +587,44 @@ impl OutputManager {
         false
     }
 
+    /// Hand one read-back frame to every CPU-path output, the recorder last.
+    fn deliver(&mut self, _data: Vec<u8>, _width: u32, _height: u32) {
+        #[cfg(feature = "ndi")]
+        if let Some(ref mut sender) = self.ndi_output
+            && let Err(e) = sender.submit_frame(&_data, _width, _height)
+        {
+            log::error!("NDI output error: {}", e);
+        }
+
+        #[cfg(target_os = "windows")]
+        if let Some(ref mut spout) = self.spout_output
+            && let Err(e) = spout.submit_bytes(&_data, _width, _height)
+        {
+            log::error!("Spout output error: {}", e);
+        }
+
+        #[cfg(target_os = "linux")]
+        if let Some(ref mut v4l2) = self.v4l2_output
+            && let Err(e) = v4l2.send_frame(&_data, _width, _height)
+        {
+            log::error!("V4L2 output error: {}", e);
+        }
+
+        #[cfg(feature = "led")]
+        if let Some(ref led) = self.led_output {
+            led.submit(&_data, _width, _height);
+        }
+
+        // Last, so the others have had their look: the recorder takes
+        // the buffer itself rather than copying it.
+        if let Some(ref mut rec) = self.recorder
+            && !rec.encode_frame(_data)
+        {
+            log::warn!("[OutputManager] recorder encode failed — stopping");
+            self.stop_recording();
+        }
+    }
+
     /// Submit frame to all active outputs.
     ///
     /// GPU-path outputs (Syphon, Spout) receive the texture directly.
@@ -555,52 +638,30 @@ impl OutputManager {
     ) {
         self.frame_count += 1;
 
-        // CPU-path outputs: harvest previous frame's readback, then submit
-        // a new copy for this frame.
+        // CPU-path outputs: hand on every finished readback, then submit a
+        // copy of this frame.
         if self.needs_readback() {
-            // Non-blocking poll to nudge the GPU — helps the previous
-            // frame's map_async complete before we try to harvest.
+            // Non-blocking poll to nudge the GPU, so earlier frames' map_async
+            // calls complete before we look.
             device.poll(wgpu::PollType::Poll).ok();
 
-            // Refill a buffer the recorder has finished with, rather than
+            // Refill buffers the recorder has finished with, rather than
             // allocating a frame's worth every frame.
-            let spare = self.recorder.as_mut().and_then(|rec| rec.reclaim());
+            let recorder = &mut self.recorder;
+            let frames = self
+                .readback_pool
+                .harvest_ready(|| recorder.as_mut().and_then(|rec| rec.reclaim()));
+            for (data, width, height) in frames {
+                self.deliver(data, width, height);
+            }
 
-            // Harvest the previous frame's data (never blocks).
-            if let Some((_data, _width, _height)) = self.readback_pool.harvest_previous(spare) {
-                #[cfg(feature = "ndi")]
-                if let Some(ref mut sender) = self.ndi_output
-                    && let Err(e) = sender.submit_frame(&_data, _width, _height)
-                {
-                    log::error!("NDI output error: {}", e);
-                }
-
-                #[cfg(target_os = "windows")]
-                if let Some(ref mut spout) = self.spout_output
-                    && let Err(e) = spout.submit_bytes(&_data, _width, _height)
-                {
-                    log::error!("Spout output error: {}", e);
-                }
-
-                #[cfg(target_os = "linux")]
-                if let Some(ref mut v4l2) = self.v4l2_output
-                    && let Err(e) = v4l2.send_frame(&_data, _width, _height)
-                {
-                    log::error!("V4L2 output error: {}", e);
-                }
-
-                #[cfg(feature = "led")]
-                if let Some(ref led) = self.led_output {
-                    led.submit(&_data, _width, _height);
-                }
-
-                // Last, so the others have had their look: the recorder takes
-                // the buffer itself rather than copying it.
-                if let Some(ref mut rec) = self.recorder
-                    && !rec.encode_frame(_data)
-                {
-                    log::warn!("[OutputManager] recorder encode failed — stopping");
-                    self.stop_recording();
+            // A recording keeps every frame: with every slot in flight, wait
+            // for the oldest rather than overwrite it. Live outputs would
+            // rather drop a late frame than hold the render up.
+            if self.recorder.is_some() {
+                let spare = self.recorder.as_mut().and_then(|rec| rec.reclaim());
+                if let Some((data, width, height)) = self.readback_pool.wait_oldest(device, spare) {
+                    self.deliver(data, width, height);
                 }
             }
 
@@ -671,5 +732,73 @@ impl Default for OutputManager {
 impl Drop for OutputManager {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
+        pollster::block_on(async {
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+            let adapter = instance
+                .request_adapter(&wgpu::RequestAdapterOptions::default())
+                .await
+                .ok()?;
+            adapter.request_device(&wgpu::DeviceDescriptor::default()).await.ok()
+        })
+    }
+
+    /// The GPU is left to run behind (never polled except when the pool
+    /// waits), as with no window presenting: a recording still gets every
+    /// frame, in order. Two slots that overwrite a late copy lost most of them.
+    #[test]
+    fn a_recording_keeps_every_frame_when_the_gpu_runs_behind() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter — skipping");
+            return;
+        };
+        let size = wgpu::Extent3d {
+            width: 64,
+            height: 4,
+            depth_or_array_layers: 1,
+        };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("readback test"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Bgra8Unorm,
+            usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut pool = ReadbackPool::new();
+        let mut got = Vec::new();
+        for frame in 0..10u8 {
+            queue.write_texture(
+                texture.as_image_copy(),
+                &vec![frame; 64 * 4 * 4],
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(64 * 4),
+                    rows_per_image: Some(4),
+                },
+                size,
+            );
+            got.extend(pool.harvest_ready(|| None).into_iter().map(|(data, ..)| data[0]));
+            got.extend(pool.wait_oldest(&device, None).map(|(data, ..)| data[0]));
+            pool.submit_copy(&texture, &device, &queue);
+        }
+        // The last few are still in flight: let them land.
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(5)),
+            })
+            .ok();
+        got.extend(pool.harvest_ready(|| None).into_iter().map(|(data, ..)| data[0]));
+        assert_eq!(got, (0..10).collect::<Vec<u8>>());
     }
 }
