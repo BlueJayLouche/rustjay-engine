@@ -1,114 +1,25 @@
 name: CI
 
+# Every pull request runs the gates, docs-only ones included: a required check
+# that a path filter skips never reports, and blocks the merge.
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "guide/**"
-      - "**/*.md"
   pull_request:
-    paths-ignore:
-      - "guide/**"
-      - "**/*.md"
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
-  rust-linux:
-    name: Rust (Linux)
-    runs-on: ubuntu-latest
-    env:
-      # ponytail: apriltag-sys 0.3's bundled C uses `void (*f)()` callbacks, which the
-      # runner's GCC now compiles as C23 (zero args) and rejects. Drop once apriltag
-      # moves to apriltag-sys 0.4.
-      CFLAGS: -std=gnu17
-    steps:
-      - uses: actions/checkout@v6
-      # These deps cover alsa (cpal) and the
-      # v4l/udev webcam path (nokhwa). mesa-vulkan-drivers gives wgpu a software
-      # (lavapipe) adapter so rustjay-projection's GPU tests run on the headless runner.
-      - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev pkg-config clang ninja-build mesa-vulkan-drivers libvulkan1 libwayland-dev
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      # The Linux-only GLES2/EGL path (Raspberry Pi) is off by default, so the
-      # workspace run never compiles it; it once shipped a syntax error unnoticed.
-      - run: cargo clippy -p rustjay-engine --lib --features gles2 -- -D warnings
-      # NDI is opt-in too. grafton-ndi 3 loads the runtime at run time, so it
-      # builds without the SDK (its tests skip when no runtime is installed).
-      - run: cargo clippy -p rustjay-engine --all-targets --features ndi -- -D warnings
-      - run: cargo test --workspace
-      # The kittest UI suites hide behind off-by-default features, so the
-      # workspace run above never executes them: rustjay-gui's tests need `egui`.
-      # Snapshots render on lavapipe (mesa-vulkan-drivers above).
-      - run: cargo test -p rustjay-gui --features egui
-      # Snapshot failures are otherwise invisible here: egui_kittest writes the
-      # actual render and a diff next to the committed baseline, and without
-      # this you cannot see what changed, or take the Linux-rendered PNGs when
-      # a baseline legitimately needs updating (an egui version bump, say).
-      - name: Upload snapshot renders
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: snapshot-renders
-          path: |
-            **/tests/snapshots/*.new.png
-            **/tests/snapshots/*.diff.png
-          if-no-files-found: ignore
-          retention-days: 7
-      - name: Validate WGSL shaders
-        run: |
-          cargo install naga-cli --locked
-          naga examples/waaaves/src/shaders/block_a.wgsl
-          naga examples/waaaves/src/shaders/block_b.wgsl
-          naga examples/waaaves/src/shaders/block_c.wgsl
-      - name: Security audit
-        run: |
-          cargo install cargo-audit --locked
-          cargo audit
-
-  rust-windows:
-    name: Rust (Windows)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Set up MSVC environment
-        uses: ilammy/msvc-dev-cmd@v1
-      # apriltag's workerpool.c is pthread-only; MSVC has no pthread.h. vcpkg's
-      # pthreads (pthreads4w) provides the header + pthreadVC3.lib. The
-      # static-md triplet links it INTO the binary (no runtime DLL) while
-      # keeping the dynamic CRT that Rust-MSVC uses. apriltag-sys 0.3's build.rs
-      # picks it up via the two env vars below.
-      - name: Cache vcpkg pthreads
-        id: vcpkg-cache
-        uses: actions/cache@v6
-        with:
-          # Literal path: C:\vcpkg is the GitHub-hosted runner's vcpkg root
-          # (== VCPKG_INSTALLATION_ROOT), which the ${{ env }} context doesn't expose.
-          path: C:\vcpkg\installed
-          key: vcpkg-pthreads-x64-windows-static-md-v1
-      - name: Install pthreads shim for apriltag
-        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
-        run: vcpkg install pthreads:x64-windows-static-md
-      - name: Point apriltag-sys at the pthread shim
-        shell: pwsh
-        run: |
-          $vcpkg = "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows-static-md"
-          "APRILTAG_SYS_WINDOWS_PTHREAD_INCLUDE_DIR=$vcpkg\include"           >> $env:GITHUB_ENV
-          "APRILTAG_SYS_WINDOWS_PTHREAD_STATIC_LIB=$vcpkg\lib\pthreadVC3.lib" >> $env:GITHUB_ENV
-      # decklink-input's build.rs panics without the proprietary Blackmagic SDK.
-      - run: cargo check --workspace --exclude decklink-input
+  gates:
+    uses: ./.github/workflows/rust-gates.yml
+    with:
+      # alsa (cpal), v4l/udev (nokhwa), and lavapipe so the GPU and snapshot
+      # tests have an adapter on a headless runner.
+      apt-packages: libasound2-dev libudev-dev pkg-config clang ninja-build mesa-vulkan-drivers libvulkan1 libwayland-dev
+      # ponytail: apriltag-sys 0.3's bundled C uses `void (*f)()` callbacks,
+      # which the runner's GCC compiles as C23 (zero args) and rejects. Drop
+      # once apriltag moves to apriltag-sys 0.4.
+      linux-setup: echo "CFLAGS=-std=gnu17" >> "$GITHUB_ENV"
+      vcpkg-pthreads: true

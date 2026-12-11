@@ -25,8 +25,8 @@ pub use rustjay_lighting::Dest;
 use bevy::{
     app::SubApps,
     asset::{AssetPlugin, RenderAssetUsages, UnapprovedPathMode},
-    math::Affine2,
     camera::RenderTarget,
+    math::Affine2,
     prelude::*,
     render::{
         Render, RenderApp, RenderPlugin,
@@ -191,11 +191,18 @@ impl SpatialScene {
             app.world().resource::<AssetServer>().load(path)
         });
 
-        let surface_names = model.as_ref().map(|m| m.surfaces.clone()).unwrap_or_default();
+        let surface_names = model
+            .as_ref()
+            .map(|m| m.surfaces.clone())
+            .unwrap_or_default();
         let (target, source_image, surface_images) = {
             let mut images = app.world_mut().resource_mut::<Assets<Image>>();
-            let mut target =
-                Image::new_target_texture(options.size[0], options.size[1], rustjay_core::working_format(), None);
+            let mut target = Image::new_target_texture(
+                options.size[0],
+                options.size[1],
+                rustjay_core::working_format(),
+                None,
+            );
             target.asset_usage = RenderAssetUsages::RENDER_WORLD;
             target.texture_descriptor.usage |= wgpu::TextureUsages::COPY_SRC;
             let target = images.add(target);
@@ -259,7 +266,8 @@ impl SpatialScene {
             .iter()
             .flat_map(|m| m.projectors.clone())
             .map(|spec| {
-                let mut image = Image::new_target_texture(1, 1, rustjay_core::working_format(), None);
+                let mut image =
+                    Image::new_target_texture(1, 1, rustjay_core::working_format(), None);
                 image.asset_usage = RenderAssetUsages::RENDER_WORLD;
                 image.copy_on_resize = false;
                 let image = app.world_mut().resource_mut::<Assets<Image>>().add(image);
@@ -274,14 +282,19 @@ impl SpatialScene {
                 p.material = app
                     .world_mut()
                     .resource_mut::<Assets<projector::ProjectorLight>>()
-                    .add(projector::ProjectorLight { params: p.uniform(), image });
+                    .add(projector::ProjectorLight {
+                        params: p.uniform(),
+                        image,
+                    });
                 p
             })
             .collect();
         app.insert_resource(projector::ProjectorLights(
             projectors.iter().map(|p| p.material.clone()).collect(),
         ));
-        app.insert_resource(projector::ProjectorFrusta(projectors.iter().map(projector::outline).collect()));
+        app.insert_resource(projector::ProjectorFrusta(
+            projectors.iter().map(projector::outline).collect(),
+        ));
         app.insert_resource(SurfaceMaterials(
             surfaces
                 .iter()
@@ -341,15 +354,18 @@ impl SpatialScene {
         ));
         app.world_mut()
             .spawn((PointLight::default(), Transform::from_xyz(4.0, 6.0, 4.0)));
-        let camera = app.world_mut().spawn((
-            Camera3d::default(),
-            Camera {
-                clear_color: Color::srgb(0.015, 0.02, 0.035).into(),
-                ..default()
-            },
-            RenderTarget::Image(target.clone().into()),
-            Transform::from_xyz(5.0, 4.0, 7.0).looking_at(Vec3::ZERO, Vec3::Y),
-        )).id();
+        let camera = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                Camera {
+                    clear_color: Color::srgb(0.015, 0.02, 0.035).into(),
+                    ..default()
+                },
+                RenderTarget::Image(target.clone().into()),
+                Transform::from_xyz(5.0, 4.0, 7.0).looking_at(Vec3::ZERO, Vec3::Y),
+            ))
+            .id();
 
         app.finish();
         app.cleanup();
@@ -464,7 +480,8 @@ impl SpatialScene {
             (surface.image.clone(), surface.material.clone())
         };
         if let Some((texture, input)) = &input
-            && self.surfaces[index].bound.map(|(generation, _)| generation) != Some(input.generation)
+            && self.surfaces[index].bound.map(|(generation, _)| generation)
+                != Some(input.generation)
         {
             let gpu = source::external_gpu_image(texture, input.view, input.sampler);
             self.swap_image(image.id(), gpu);
@@ -476,7 +493,11 @@ impl SpatialScene {
             .resource_mut::<Assets<StandardMaterial>>()
             .get_mut(&material)
         {
-            m.base_color = if input.is_some() { Color::WHITE } else { BLANK_SURFACE };
+            m.base_color = if input.is_some() {
+                Color::WHITE
+            } else {
+                BLANK_SURFACE
+            };
             m.base_color_texture = input.is_some().then_some(image);
             m.uv_transform = crop_transform(uv_crop);
         }
@@ -505,7 +526,12 @@ impl SpatialScene {
     /// aspect follows the picture's. Cheap to call every frame: it only
     /// rebinds on a new generation. A name the model has no projector for does
     /// nothing.
-    pub fn bind_projector(&mut self, device: &wgpu::Device, name: &str, input: Option<EffectInput<'_>>) {
+    pub fn bind_projector(
+        &mut self,
+        device: &wgpu::Device,
+        name: &str,
+        input: Option<EffectInput<'_>>,
+    ) {
         let Some(i) = self.projectors.iter().position(|p| p.spec.name == name) else {
             return;
         };
@@ -517,9 +543,13 @@ impl SpatialScene {
         match &input {
             Some((texture, input)) => {
                 let image = self.projectors[i].image.id();
-                self.swap_image(image, source::external_gpu_image(texture, input.view, input.sampler));
+                self.swap_image(
+                    image,
+                    source::external_gpu_image(texture, input.view, input.sampler),
+                );
                 self.projectors[i].aspect = texture.width() as f32 / texture.height().max(1) as f32;
-                self.probe.set_projector_source(device, i, Some((input.view, input.sampler)));
+                self.probe
+                    .set_projector_source(device, i, Some((input.view, input.sampler)));
                 log::info!(
                     "Projector {name} throws {}x{} {:?}, generation {}",
                     texture.width(),
@@ -547,9 +577,13 @@ impl SpatialScene {
         let (uniform, clip_from_world, outline) =
             (p.uniform(), p.clip_from_world(), projector::outline(p));
         let material = p.material.clone();
-        self.probe.set_projector_matrix(i, clip_from_world.to_cols_array_2d());
+        self.probe
+            .set_projector_matrix(i, clip_from_world.to_cols_array_2d());
         let world = self.apps.main.world_mut();
-        if let Some(mut light) = world.resource_mut::<Assets<projector::ProjectorLight>>().get_mut(&material) {
+        if let Some(mut light) = world
+            .resource_mut::<Assets<projector::ProjectorLight>>()
+            .get_mut(&material)
+        {
             light.params = uniform;
         }
         world.resource_mut::<projector::ProjectorFrusta>().0[i] = outline;
@@ -678,7 +712,8 @@ impl SpatialScene {
         } else {
             camera
         };
-        self.presenter.render(device, encoder, target, source, vertex_buffer);
+        self.presenter
+            .render(device, encoder, target, source, vertex_buffer);
         self.presented += 1;
         if self.presented == 1 {
             log::info!("Bevy camera rendered directly to rustjay target");
@@ -703,7 +738,11 @@ impl SpatialScene {
 
     /// Show or hide the coloured mark at each probe.
     pub fn set_probe_preview(&mut self, on: bool) {
-        let mut configs = self.apps.main.world_mut().resource_mut::<GizmoConfigStore>();
+        let mut configs = self
+            .apps
+            .main
+            .world_mut()
+            .resource_mut::<GizmoConfigStore>();
         configs.config_mut::<DefaultGizmoConfigGroup>().0.enabled = on;
     }
 
@@ -721,7 +760,10 @@ fn crop_transform([u0, v0, u1, v1]: [f32; 4]) -> Affine2 {
 fn bind_external_images(external: Res<ExternalImages>, mut images: ResMut<RenderAssets<GpuImage>>) {
     for (&id, gpu) in &external.0 {
         let expected = gpu.texture.id();
-        if images.get(id).is_none_or(|image| image.texture.id() != expected) {
+        if images
+            .get(id)
+            .is_none_or(|image| image.texture.id() != expected)
+        {
             images.insert(id, gpu.clone());
         }
     }
@@ -747,7 +789,9 @@ fn link_surfaces(
         let mut linked = 0;
         for entity in std::iter::once(node).chain(children.iter_descendants(node)) {
             if meshes.contains(entity) {
-                commands.entity(entity).insert(MeshMaterial3d(material.clone()));
+                commands
+                    .entity(entity)
+                    .insert(MeshMaterial3d(material.clone()));
                 linked += 1;
             }
         }

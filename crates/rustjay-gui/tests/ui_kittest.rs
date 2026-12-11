@@ -102,11 +102,20 @@ fn click_painted_text(harness: &mut Harness<'_>, label: &str) {
     harness.run();
 }
 
+/// Compare against the committed render, on Linux only: the baselines are
+/// Linux (lavapipe) renders, and other platforms rasterise text a few pixels
+/// differently. The rest of each test still runs everywhere.
+fn snapshot<State>(harness: &mut egui_kittest::Harness<'_, State>, name: &str) {
+    if cfg!(target_os = "linux") {
+        harness.snapshot(name);
+    }
+}
+
 #[test]
 fn expanded_sidebar_snapshot() {
     let mut harness = control_harness([800.0, 1400.0], 0.5);
 
-    harness.snapshot("sidebar_expanded");
+    snapshot(&mut harness, "sidebar_expanded");
 }
 
 #[test]
@@ -193,10 +202,10 @@ fn settings_and_output_snapshots_via_sidebar() {
         .click();
     harness.run();
 
-    harness.snapshot("settings_tab");
+    snapshot(&mut harness, "settings_tab");
 
     click_painted_text(&mut harness, "OUTPUT");
-    harness.snapshot("output_tab");
+    snapshot(&mut harness, "output_tab");
 }
 
 /// Binding a modulation source used to mean going to the Modulation window,

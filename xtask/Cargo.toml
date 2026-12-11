@@ -1,0 +1,10 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The repository's gates: `cargo xtask gates` runs what CI requires"
+
+[dependencies]
+serde_json = { workspace = true }
+naga       = { version = "30", features = ["wgsl-in"] }

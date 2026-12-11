@@ -160,13 +160,11 @@ impl<P: EffectPlugin> App<P> {
                 if manager.has_frame() {
                     let (width, height) = manager.resolution();
                     if let Some(pixels) = manager.spout_pixels() {
-                        if upload_texture {
-                            if let Some(ref mut engine) = self.output_engine {
-                                if is_second {
-                                    engine.second_input_texture.update(pixels, width, height);
-                                } else {
-                                    engine.input_texture.update(pixels, width, height);
-                                }
+                        if upload_texture && let Some(ref mut engine) = self.output_engine {
+                            if is_second {
+                                engine.second_input_texture.update(pixels, width, height);
+                            } else {
+                                engine.input_texture.update(pixels, width, height);
                             }
                         }
                         let input = if is_second {

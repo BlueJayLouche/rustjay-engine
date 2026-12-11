@@ -369,7 +369,6 @@ mod tests {
         let _stages: Vec<Box<dyn ProjectionStage>> = vec![];
     }
 
-
     fn create_checkerboard_texture(
         device: &wgpu::Device,
         queue: &wgpu::Queue,

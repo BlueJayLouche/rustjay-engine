@@ -231,7 +231,11 @@ fn master_output_is_what_reached_the_target() {
         mixer.use_crossfader = false;
         assert!(mixer.master_output().is_none(), "nothing before a render");
         mixer
-            .add_channel(Channel::new("base", "base", Box::new(SolidSource::new(&gpu, 0x40))))
+            .add_channel(Channel::new(
+                "base",
+                "base",
+                Box::new(SolidSource::new(&gpu, 0x40)),
+            ))
             .unwrap();
         if with_chain {
             // A master effect that paints white, so a stale buffer would show.
@@ -240,7 +244,10 @@ fn master_output_is_what_reached_the_target() {
         let target = render_and_read(&gpu, &mut mixer, &engine);
         let master = mixer.master_output().expect("a master after rendering");
         let read = read_pixel(&gpu, master);
-        assert_eq!(read, target, "with_chain={with_chain}: master_output is the target's picture");
+        assert_eq!(
+            read, target,
+            "with_chain={with_chain}: master_output is the target's picture"
+        );
     }
 }
 

@@ -4,9 +4,7 @@
 mod profile;
 
 use rustjay_core::{EffectPlugin, EngineState, GpuContext, RenderHookCtx};
-use rustjay_spatial::{
-    Dest, SceneOptions, SpatialScene, model::SpatialModel, probe::ProbeOptions,
-};
+use rustjay_spatial::{Dest, SceneOptions, SpatialScene, model::SpatialModel, probe::ProbeOptions};
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
@@ -56,7 +54,7 @@ impl EffectPlugin for SpatialEffect {
             self.model.take(),
             self.options.clone(),
         )
-            .expect("spatial scene");
+        .expect("spatial scene");
         self.renderer = Some(std::sync::Mutex::new(scene));
     }
 
@@ -207,8 +205,8 @@ fn destination(var: &str, keyword: &str, fallback: Dest) -> anyhow::Result<Optio
     if address.eq_ignore_ascii_case(keyword) {
         return Ok(Some(fallback));
     }
-    let ip = address
-        .parse()
-        .map_err(|_| anyhow::anyhow!("{var} must be an IPv4 address or `{keyword}`, not {address:?}"))?;
+    let ip = address.parse().map_err(|_| {
+        anyhow::anyhow!("{var} must be an IPv4 address or `{keyword}`, not {address:?}")
+    })?;
     Ok(Some(Dest::Unicast(ip)))
 }

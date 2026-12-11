@@ -229,7 +229,9 @@ impl ProjectorOutput {
         }
 
         let final_view = match &surface_texture {
-            Some(st) => st.texture.create_view(&wgpu::TextureViewDescriptor::default()),
+            Some(st) => st
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor::default()),
             None => self
                 .capture_texture(device)
                 .create_view(&wgpu::TextureViewDescriptor::default()),
@@ -1173,7 +1175,11 @@ impl ProjectionSubsystem {
             width,
             height,
             fps,
-            if audio_device.is_some() { " with audio" } else { "" },
+            if audio_device.is_some() {
+                " with audio"
+            } else {
+                ""
+            },
             path.display()
         );
         Ok(())

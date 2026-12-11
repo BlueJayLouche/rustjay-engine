@@ -95,7 +95,10 @@ impl ReadbackPool {
             height,
             padded_bytes_per_row,
             ..
-        } = std::mem::replace(&mut self.slots[index], SlotState::Available { cached: None })
+        } = std::mem::replace(
+            &mut self.slots[index],
+            SlotState::Available { cached: None },
+        )
         else {
             return None;
         };
@@ -741,12 +744,16 @@ mod tests {
 
     fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
         pollster::block_on(async {
-            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+            let instance =
+                wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
             let adapter = instance
                 .request_adapter(&wgpu::RequestAdapterOptions::default())
                 .await
                 .ok()?;
-            adapter.request_device(&wgpu::DeviceDescriptor::default()).await.ok()
+            adapter
+                .request_device(&wgpu::DeviceDescriptor::default())
+                .await
+                .ok()
         })
     }
 
@@ -787,7 +794,11 @@ mod tests {
                 },
                 size,
             );
-            got.extend(pool.harvest_ready(|| None).into_iter().map(|(data, ..)| data[0]));
+            got.extend(
+                pool.harvest_ready(|| None)
+                    .into_iter()
+                    .map(|(data, ..)| data[0]),
+            );
             got.extend(pool.wait_oldest(&device, None).map(|(data, ..)| data[0]));
             pool.submit_copy(&texture, &device, &queue);
         }
@@ -798,7 +809,11 @@ mod tests {
                 timeout: Some(std::time::Duration::from_secs(5)),
             })
             .ok();
-        got.extend(pool.harvest_ready(|| None).into_iter().map(|(data, ..)| data[0]));
+        got.extend(
+            pool.harvest_ready(|| None)
+                .into_iter()
+                .map(|(data, ..)| data[0]),
+        );
         assert_eq!(got, (0..10).collect::<Vec<u8>>());
     }
 }

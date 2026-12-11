@@ -50,7 +50,13 @@ impl SpatialModel {
         let mut surfaces = Vec::new();
         let mut projectors = Vec::new();
         for node in scene.nodes() {
-            collect(node, Mat4::IDENTITY, &mut bars, &mut surfaces, &mut projectors)?;
+            collect(
+                node,
+                Mat4::IDENTITY,
+                &mut bars,
+                &mut surfaces,
+                &mut projectors,
+            )?;
         }
         // ponytail: a rig needs LEDs; a surfaces-only model needs the probe
         // engine to accept zero probes (its buffers are sized by them).
@@ -66,7 +72,10 @@ impl SpatialModel {
             layout.fixtures.len(),
             layout.probe_count(),
             surfaces,
-            projectors.iter().map(|p: &ProjectorSpec| &p.name).collect::<Vec<_>>()
+            projectors
+                .iter()
+                .map(|p: &ProjectorSpec| &p.name)
+                .collect::<Vec<_>>()
         );
         for fixture in &layout.fixtures {
             log::info!(
@@ -95,7 +104,10 @@ fn collect(
 ) -> anyhow::Result<()> {
     let transform = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
     if let Some(projector) = node.name().and_then(|name| name.strip_prefix("PROJECTOR_")) {
-        ensure!(!projector.is_empty(), "PROJECTOR_ needs a name after it, like PROJECTOR_Left");
+        ensure!(
+            !projector.is_empty(),
+            "PROJECTOR_ needs a name after it, like PROJECTOR_Left"
+        );
         let Some(yfov) = node.camera().and_then(|camera| match camera.projection() {
             gltf::camera::Projection::Perspective(lens) => Some(lens.yfov()),
             gltf::camera::Projection::Orthographic(_) => None,
@@ -113,9 +125,15 @@ fn collect(
         });
     }
     if let Some(surface) = node.name().and_then(|name| name.strip_prefix("SURFACE_")) {
-        ensure!(!surface.is_empty(), "SURFACE_ needs a name after it, like SURFACE_Main");
+        ensure!(
+            !surface.is_empty(),
+            "SURFACE_ needs a name after it, like SURFACE_Main"
+        );
         let (meshes, unmapped) = count_uvs(&node);
-        ensure!(meshes > 0, "SURFACE_{surface} has no mesh to show a picture on");
+        ensure!(
+            meshes > 0,
+            "SURFACE_{surface} has no mesh to show a picture on"
+        );
         ensure!(
             unmapped == 0,
             "SURFACE_{surface} has meshes without UVs; UV-unwrap them so the picture has a place to go"
