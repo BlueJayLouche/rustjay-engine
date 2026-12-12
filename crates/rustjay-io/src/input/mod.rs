@@ -850,6 +850,21 @@ impl InputManager {
     pub fn is_ndi_source_lost(&self) -> bool {
         false
     }
+
+    /// Returns true if the connected Syphon server went away (its publisher
+    /// quit or restarted), so the caller can reconnect by name.
+    #[cfg(target_os = "macos")]
+    pub fn is_syphon_source_lost(&self) -> bool {
+        self.syphon_receiver
+            .as_ref()
+            .is_some_and(|receiver| !receiver.is_connected())
+    }
+
+    /// Whether the Syphon server was lost (always false; Syphon is macOS-only).
+    #[cfg(not(target_os = "macos"))]
+    pub fn is_syphon_source_lost(&self) -> bool {
+        false
+    }
 }
 
 impl Default for InputManager {
