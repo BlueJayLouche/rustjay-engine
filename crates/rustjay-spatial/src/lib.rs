@@ -262,33 +262,34 @@ impl SpatialScene {
                 bound: None,
             })
             .collect();
-        let projectors: Vec<projector::Projector> = model
-            .iter()
-            .flat_map(|m| m.projectors.clone())
-            .map(|spec| {
-                let mut image =
-                    Image::new_target_texture(1, 1, rustjay_core::working_format(), None);
-                image.asset_usage = RenderAssetUsages::RENDER_WORLD;
-                image.copy_on_resize = false;
-                let image = app.world_mut().resource_mut::<Assets<Image>>().add(image);
-                let mut p = projector::Projector {
-                    spec,
-                    adjust: ProjectorAdjust::default(),
-                    aspect: 16.0 / 9.0,
-                    image: image.clone(),
-                    material: Handle::default(),
-                    generation: None,
-                };
-                p.material = app
-                    .world_mut()
-                    .resource_mut::<Assets<projector::ProjectorLight>>()
-                    .add(projector::ProjectorLight {
-                        params: p.uniform(),
-                        image,
-                    });
-                p
-            })
-            .collect();
+        let projectors: Vec<projector::Projector> = projector::with_stand_ins(
+            model.iter().flat_map(|m| m.projectors.clone()).collect(),
+            &options.projectors,
+        )
+        .into_iter()
+        .map(|spec| {
+            let mut image = Image::new_target_texture(1, 1, rustjay_core::working_format(), None);
+            image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+            image.copy_on_resize = false;
+            let image = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+            let mut p = projector::Projector {
+                spec,
+                adjust: ProjectorAdjust::default(),
+                aspect: 16.0 / 9.0,
+                image: image.clone(),
+                material: Handle::default(),
+                generation: None,
+            };
+            p.material = app
+                .world_mut()
+                .resource_mut::<Assets<projector::ProjectorLight>>()
+                .add(projector::ProjectorLight {
+                    params: p.uniform(),
+                    image,
+                });
+            p
+        })
+        .collect();
         app.insert_resource(projector::ProjectorLights(
             projectors.iter().map(|p| p.material.clone()).collect(),
         ));
@@ -504,12 +505,14 @@ impl SpatialScene {
         self.surfaces[index].bound = wanted;
     }
 
-    /// The model's virtual projectors, by name: `PROJECTOR_<name>` cameras.
+    /// The virtual projectors, by name: the model's `PROJECTOR_<name>`
+    /// cameras, then stand-ins for the host's others ([`SceneOptions::projectors`]).
     pub fn projectors(&self) -> impl Iterator<Item = &str> {
         self.projectors.iter().map(|p| p.spec.name.as_str())
     }
 
-    /// Nudge projector `name` from where the model put it. Cheap to call
+    /// Nudge projector `name` from where the model (or its stand-in spot) put
+    /// it. Cheap to call
     /// every frame: it only moves on a change.
     pub fn adjust_projector(&mut self, name: &str, adjust: ProjectorAdjust) {
         let Some(i) = self.projectors.iter().position(|p| p.spec.name == name) else {
@@ -863,6 +866,10 @@ pub struct SceneOptions {
     /// The camera's render size, in pixels. Render what is shown: a host
     /// showing a 720p view should not pay for a 1080p render.
     pub size: [u32; 2],
+    /// The host's projectors, by name. Any the model has no `PROJECTOR_<name>`
+    /// for starts at a stand-in spot in front of the origin, aimed at it, to
+    /// be placed with [`SpatialScene::adjust_projector`].
+    pub projectors: Vec<String>,
 }
 
 impl Default for SceneOptions {
@@ -871,6 +878,7 @@ impl Default for SceneOptions {
             probes: probe::ProbeOptions::default(),
             probe_preview: true,
             size: [1920, 1080],
+            projectors: Vec::new(),
         }
     }
 }

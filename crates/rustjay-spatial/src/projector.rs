@@ -1,6 +1,7 @@
-//! Virtual projectors: `PROJECTOR_<name>` cameras in a model, throwing a host
-//! picture onto the set (a previs of a real projector), and, when the host
-//! asks, into the probes in place of the flat projection.
+//! Virtual projectors: `PROJECTOR_<name>` cameras in a model, or stand-ins for
+//! the host's projectors the model doesn't place, throwing a host picture onto
+//! the set (a previs of a real projector), and, when the host asks, into the
+//! probes in place of the flat projection.
 
 use bevy::{
     asset::uuid_handle,
@@ -206,6 +207,43 @@ pub(crate) fn outline(projector: &Projector) -> [Vec3; 5] {
     projector.frustum(OUTLINE_DISTANCE)
 }
 
+/// The scene's projectors: the model's, then a stand-in for each of the
+/// host's (`wanted`, by name) the model doesn't place.
+pub(crate) fn with_stand_ins(
+    mut specs: Vec<ProjectorSpec>,
+    wanted: &[String],
+) -> Vec<ProjectorSpec> {
+    let mut missing: Vec<&str> = Vec::new();
+    for name in wanted {
+        if !specs.iter().any(|s| &s.name == name) && !missing.contains(&name.as_str()) {
+            missing.push(name);
+        }
+    }
+    let count = missing.len();
+    specs.extend(
+        missing
+            .iter()
+            .enumerate()
+            .map(|(i, name)| stand_in(name, i, count)),
+    );
+    specs
+}
+
+/// Where a projector the model doesn't place starts: 6 m in front of the
+/// origin at 1.5 m, aimed at it, through a 40° lens; the `index`th of `count`
+/// side by side, 2 m apart.
+/// ponytail: assumes a set around the origin at metre scale, as the default
+/// camera does; fit to the model's bounds if sets stray far from it.
+fn stand_in(name: &str, index: usize, count: usize) -> ProjectorSpec {
+    let eye = Vec3::new((index as f32 - (count as f32 - 1.0) / 2.0) * 2.0, 1.5, 6.0);
+    let aim = Transform::from_translation(eye).looking_at(Vec3::ZERO, Vec3::Y);
+    ProjectorSpec {
+        name: name.to_owned(),
+        world: Mat4::from_rotation_translation(aim.rotation, eye),
+        yfov: 40f32.to_radians(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,5 +289,31 @@ mod tests {
             ..Default::default()
         });
         assert!(ndc(&turned, Vec3::new(-5.0, 0.0, 10.0)).length() < 1e-4);
+    }
+
+    /// A host projector the model lacks gets a stand-in aimed at the origin;
+    /// the model's own stay where it put them, and a name counts once.
+    #[test]
+    fn a_projector_the_model_lacks_stands_in_aimed_at_the_origin() {
+        let model = vec![ProjectorSpec {
+            name: "Left".into(),
+            world: Mat4::IDENTITY,
+            yfov: 0.5,
+        }];
+        let wanted = ["Left", "Right", "Right", "Rear"].map(String::from);
+        let specs = with_stand_ins(model, &wanted);
+        let names: Vec<&str> = specs.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Left", "Right", "Rear"]);
+        assert_eq!(specs[0].world, Mat4::IDENTITY);
+        assert_ne!(specs[1].world, specs[2].world, "side by side, not stacked");
+        for spec in &specs[1..] {
+            let mut p = projector(ProjectorAdjust::default());
+            p.spec = spec.clone();
+            assert!(
+                ndc(&p, Vec3::ZERO).length() < 1e-5,
+                "{} aims at the origin",
+                spec.name
+            );
+        }
     }
 }
