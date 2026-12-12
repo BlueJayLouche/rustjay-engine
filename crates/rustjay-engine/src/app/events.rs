@@ -1099,8 +1099,14 @@ impl<P: EffectPlugin> ApplicationHandler<WindowAction> for App<P> {
         if let Some(ref mut manager) = self.second_input_manager {
             manager.stop();
         }
+        // The outputs too, or quitting leaves Syphon and NDI receivers waiting
+        // on a sender that never said goodbye (on macOS nothing gets dropped).
         if let Some(ref mut engine) = self.output_engine {
-            engine.drain_readback();
+            engine.shutdown_outputs();
+        }
+        #[cfg(feature = "projection")]
+        if let Some(sub) = &self.projection_subsystem {
+            sub.lock().unwrap_or_else(|e| e.into_inner()).shutdown();
         }
 
         log::info!("Shutdown complete");

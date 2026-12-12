@@ -846,7 +846,10 @@ impl<P: EffectPlugin> WgpuEngine<P> {
     }
 
     /// Drain any pending GPU readback operations.
-    pub fn drain_readback(&mut self) {
+    /// At quit: write the frames still in flight, then finish the recording
+    /// and stop every sender (see `OutputManager::shutdown`).
+    pub fn shutdown_outputs(&mut self) {
         self.output_manager.drain_readback(&self.device);
+        self.output_manager.shutdown();
     }
 }

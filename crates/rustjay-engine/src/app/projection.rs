@@ -872,6 +872,26 @@ impl ProjectionSubsystem {
         self.headless_managers.push(None);
     }
 
+    /// At quit: finish every projector's and headless output's recording and
+    /// stop their senders. On macOS the process ends straight after the event
+    /// loop's `exiting`, so nothing is dropped: a Syphon server never told its
+    /// clients it had gone, and a take with audio was never muxed.
+    pub fn shutdown(&mut self) {
+        let device = self.device.clone();
+        let managers = self
+            .projectors
+            .iter_mut()
+            .chain(self.previews.iter_mut())
+            .filter_map(|p| p.record_manager.as_mut())
+            .chain(self.headless_managers.iter_mut().flatten());
+        for manager in managers {
+            if let Some(device) = &device {
+                manager.drain_readback(device);
+            }
+            manager.shutdown();
+        }
+    }
+
     pub fn remove_headless_output(&mut self, index: usize) {
         if index < self.headless_outputs.len() {
             self.headless_outputs.remove(index);
