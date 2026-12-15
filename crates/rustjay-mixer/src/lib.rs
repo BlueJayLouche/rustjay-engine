@@ -103,6 +103,11 @@ pub struct Channel {
     /// that reads it elsewhere — a video router showing a hidden layer. It is
     /// still left out of the composite.
     pub render_hidden: bool,
+    /// An adjustment layer, as a Resolume Effect Clip: the channel renders in
+    /// the composite pass, not before it, with everything composited beneath
+    /// it so far (in its group, or the master) as its one input. Its output
+    /// then blends over that like any channel's, so opacity is its dry/wet.
+    pub adjustment: bool,
 
     // Chroma/luma key defaults (engine params override these each frame).
     pub key_mode: u32,       // 0=none, 1=chroma, 2=luma
@@ -170,6 +175,7 @@ impl Channel {
             group: None,
             active: true,
             render_hidden: false,
+            adjustment: false,
             key_mode: 0,
             key_r: 0.0,
             key_g: 1.0,
@@ -1528,7 +1534,9 @@ impl EffectInstance for Mixer {
 
         for (i, ch) in self.channels.iter_mut().enumerate() {
             let hidden = eff.get(i).copied().unwrap_or(0.0) < 0.001;
-            if hidden && !(ch.render_hidden && ch.active) {
+            // ponytail: a hidden adjustment channel isn't rendered even with
+            // `render_hidden`; it has no stack to process outside the composite.
+            if ch.adjustment || hidden && !(ch.render_hidden && ch.active) {
                 continue;
             }
             let input_select = engine
@@ -1586,8 +1594,17 @@ impl EffectInstance for Mixer {
             clear_texture(ctx.encoder, &ga.view);
             let mut written: Option<&Texture> = None;
             for (slot, item) in items.iter().enumerate() {
+                let (read, write) = match written {
+                    None => (ga, gb),
+                    Some(w) if std::ptr::eq(w as *const _, ga as *const _) => (ga, gb),
+                    _ => (gb, ga),
+                };
                 let (src, opacity, blend_mode, key) = match item {
                     GroupItem::Channel(i) => {
+                        let visible = eff.get(*i).copied().unwrap_or(0.0) >= 0.001;
+                        if self.channels[*i].adjustment && visible {
+                            self.channels[*i].render(ctx, &[texture_input(read)], engine);
+                        }
                         let ch = &self.channels[*i];
                         let Some(src) = ch.output_texture() else {
                             continue;
@@ -1629,11 +1646,6 @@ impl EffectInstance for Mixer {
                 if opacity < 0.001 {
                     continue;
                 }
-                let (read, write) = match written {
-                    None => (ga, gb),
-                    Some(w) if std::ptr::eq(w as *const _, ga as *const _) => (ga, gb),
-                    _ => (gb, ga),
-                };
                 let dest_is_a = std::ptr::eq(read as *const _, ga as *const _);
                 gc.blend(
                     ctx.device,
@@ -1834,6 +1846,15 @@ impl EffectInstance for Mixer {
                 continue;
             }
 
+            let (read_acc, write_acc) = match written_acc {
+                None => (acc_a, acc_b),
+                Some(w) if std::ptr::eq(w as *const _, acc_a as *const _) => (acc_a, acc_b),
+                _ => (acc_b, acc_a),
+            };
+            if self.channels[i].adjustment {
+                self.channels[i].render(ctx, &[texture_input(read_acc)], engine);
+            }
+
             let ch = &self.channels[i];
             let Some(src) = ch.output_texture() else {
                 continue;
@@ -1846,11 +1867,6 @@ impl EffectInstance for Mixer {
 
             let key = ch.key_params(engine);
 
-            let (read_acc, write_acc) = match written_acc {
-                None => (acc_a, acc_b),
-                Some(w) if std::ptr::eq(w as *const _, acc_a as *const _) => (acc_a, acc_b),
-                _ => (acc_b, acc_a),
-            };
             let dest_is_a = std::ptr::eq(read_acc as *const _, acc_a as *const _);
 
             composite.blend(
@@ -1891,6 +1907,16 @@ impl EffectInstance for Mixer {
             target.view,
             ctx.vertex_buffer,
         );
+    }
+}
+
+/// A whole texture as an effect's input.
+fn texture_input(texture: &Texture) -> EffectInput<'_> {
+    EffectInput {
+        view: &texture.view,
+        sampler: &texture.sampler,
+        generation: texture.generation,
+        texture: Some(&texture.texture),
     }
 }
 
