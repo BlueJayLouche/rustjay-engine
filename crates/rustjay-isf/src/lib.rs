@@ -17,6 +17,7 @@ pub mod effect;
 pub mod header;
 pub mod isf;
 pub mod params;
+mod size_expr;
 
 pub use compile::{
     FieldTy, InputField, IsfManifest, MAX_ISF_UNIFORMS, TextureBinding, Transpiled, UniformIndex,

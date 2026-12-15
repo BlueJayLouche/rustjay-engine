@@ -97,6 +97,16 @@ pub struct Channel {
     /// When `false` the channel is skipped entirely: no effect render pass and
     /// no composite step. Used by hosts (e.g. VP-404) to elide idle pads.
     pub active: bool,
+    /// Render an active channel even when it adds nothing to the composite
+    /// (opacity 0, muted, soloed away), so its output stays current for a host
+    /// that reads it elsewhere — a video router showing a hidden layer. It is
+    /// still left out of the composite.
+    pub render_hidden: bool,
+    /// An adjustment layer, as a Resolume Effect Clip: the channel renders in
+    /// the composite pass, not before it, with everything composited beneath
+    /// it so far (in its group, or the master) as its one input. Its output
+    /// then blends over that like any channel's, so opacity is its dry/wet.
+    pub adjustment: bool,
 
     // Chroma/luma key defaults (engine params override these each frame).
     pub key_mode: u32, // 0=none, 1=chroma, 2=luma
@@ -163,6 +173,8 @@ impl Channel {
             mute: false,
             group: None,
             active: true,
+            render_hidden: false,
+            adjustment: false,
             key_mode: 0,
             key_r: 0.0,
             key_g: 1.0,
@@ -1591,7 +1603,10 @@ impl EffectInstance for Mixer {
         });
 
         for (i, ch) in self.channels.iter_mut().enumerate() {
-            if eff.get(i).copied().unwrap_or(0.0) < 0.001 {
+            let hidden = eff.get(i).copied().unwrap_or(0.0) < 0.001;
+            // ponytail: a hidden adjustment channel isn't rendered even with
+            // `render_hidden`; it has no stack to process outside the composite.
+            if ch.adjustment || hidden && !(ch.render_hidden && ch.active) {
                 continue;
             }
             let input_select = engine
@@ -1649,8 +1664,17 @@ impl EffectInstance for Mixer {
             clear_texture(ctx.encoder, &ga.view);
             let mut written: Option<&Texture> = None;
             for (slot, item) in items.iter().enumerate() {
+                let (read, write) = match written {
+                    None => (ga, gb),
+                    Some(w) if std::ptr::eq(w as *const _, ga as *const _) => (ga, gb),
+                    _ => (gb, ga),
+                };
                 let (src, opacity, blend_mode, key) = match item {
                     GroupItem::Channel(i) => {
+                        let visible = eff.get(*i).copied().unwrap_or(0.0) >= 0.001;
+                        if self.channels[*i].adjustment && visible {
+                            self.channels[*i].render(ctx, &[texture_input(read)], engine);
+                        }
                         let ch = &self.channels[*i];
                         let Some(src) = ch.output_texture() else {
                             continue;
@@ -1692,11 +1716,6 @@ impl EffectInstance for Mixer {
                 if opacity < 0.001 {
                     continue;
                 }
-                let (read, write) = match written {
-                    None => (ga, gb),
-                    Some(w) if std::ptr::eq(w as *const _, ga as *const _) => (ga, gb),
-                    _ => (gb, ga),
-                };
                 let dest_is_a = std::ptr::eq(read as *const _, ga as *const _);
                 gc.blend(
                     ctx.device,
@@ -1899,6 +1918,15 @@ impl EffectInstance for Mixer {
                 continue;
             }
 
+            let (read_acc, write_acc) = match written_acc {
+                None => (acc_a, acc_b),
+                Some(w) if std::ptr::eq(w as *const _, acc_a as *const _) => (acc_a, acc_b),
+                _ => (acc_b, acc_a),
+            };
+            if self.channels[i].adjustment {
+                self.channels[i].render(ctx, &[texture_input(read_acc)], engine);
+            }
+
             let ch = &self.channels[i];
             let Some(src) = ch.output_texture() else {
                 continue;
@@ -1911,11 +1939,6 @@ impl EffectInstance for Mixer {
 
             let key = ch.key_params(engine);
 
-            let (read_acc, write_acc) = match written_acc {
-                None => (acc_a, acc_b),
-                Some(w) if std::ptr::eq(w as *const _, acc_a as *const _) => (acc_a, acc_b),
-                _ => (acc_b, acc_a),
-            };
             let dest_is_a = std::ptr::eq(read_acc as *const _, acc_a as *const _);
 
             composite.blend(
@@ -1965,6 +1988,16 @@ impl EffectInstance for Mixer {
             ctx.vertex_buffer,
         );
         self.last_master = Some(finished);
+    }
+}
+
+/// A whole texture as an effect's input.
+fn texture_input(texture: &Texture) -> EffectInput<'_> {
+    EffectInput {
+        view: &texture.view,
+        sampler: &texture.sampler,
+        generation: texture.generation,
+        texture: Some(&texture.texture),
     }
 }
 
@@ -2502,182 +2535,8 @@ mod group_param_tests {
     }
 }
 
-/// Nesting, and the solo scoping that goes with it.
-///
-/// The property under test: work inside one group must not silence or disturb
-/// what is outside it. That is what lets one deck be prepared while another is
-/// live.
 #[cfg(test)]
-mod nesting_tests {
-    use super::tests::Stub;
-    use super::*;
-
-    /// A mixer with `n` channels named `c0..cn`, bottom of the stack first.
-    fn mixer_with(n: usize) -> Mixer {
-        let mut m = Mixer::new();
-        m.use_crossfader = false;
-        for i in 0..n {
-            m.add_channel(Channel::new(
-                format!("c{i}"),
-                format!("C{i}"),
-                Box::new(Stub),
-            ))
-            .unwrap();
-        }
-        m
-    }
-
-    fn group(m: &mut Mixer, uuid: &str, members: &[&str]) {
-        let members: Vec<String> = members.iter().map(|s| s.to_string()).collect();
-        assert!(
-            m.group_channels(uuid, uuid, &members).is_some(),
-            "grouping {uuid} failed"
-        );
-    }
-
-    #[test]
-    fn a_group_nests_inside_another() {
-        let mut m = mixer_with(4);
-        group(&mut m, "inner", &["c0", "c1"]);
-        group(&mut m, "outer", &["c2", "c3"]);
-        assert!(m.set_group_parent("inner", Some("outer")));
-
-        assert_eq!(m.group_depth("outer"), Some(0));
-        assert_eq!(m.group_depth("inner"), Some(1));
-        // Deepest first, or a parent samples a child that has not rendered.
-        assert_eq!(
-            m.group_render_order().first().map(String::as_str),
-            Some("inner")
-        );
-        // Only the outermost group reaches the master.
-        assert_eq!(m.top_level_ancestor("inner"), "outer");
-    }
-
-    #[test]
-    fn a_group_cannot_become_its_own_ancestor() {
-        let mut m = mixer_with(4);
-        group(&mut m, "a", &["c0", "c1"]);
-        group(&mut m, "b", &["c2", "c3"]);
-        assert!(m.set_group_parent("b", Some("a")));
-        // b is inside a, so a cannot go inside b.
-        assert!(!m.set_group_parent("a", Some("b")));
-        assert!(!m.set_group_parent("a", Some("a")));
-        assert!(!m.set_group_parent("a", Some("nonexistent")));
-        assert_eq!(m.group_depth("a"), Some(0));
-    }
-
-    #[test]
-    fn a_cycle_does_not_hang_the_render_thread() {
-        let mut m = mixer_with(4);
-        group(&mut m, "a", &["c0", "c1"]);
-        group(&mut m, "b", &["c2", "c3"]);
-        // Force a cycle past the guard, as a corrupt scene file could.
-        m.groups[0].parent = Some("b".into());
-        m.groups[1].parent = Some("a".into());
-        assert_eq!(m.group_depth("a"), None, "a cycle must not report a depth");
-        // Bounded walks, and the layers stay audible rather than vanishing.
-        assert_eq!(m.group_render_order().len(), 2);
-        assert!(m.group_audible("a"));
-    }
-
-    #[test]
-    fn the_group_cap_holds() {
-        let mut m = mixer_with(16);
-        for i in 0..MAX_GROUPS {
-            let a = format!("c{}", i * 2);
-            let b = format!("c{}", i * 2 + 1);
-            assert!(
-                m.group_channels(format!("g{i}"), "g", &[a, b]).is_some(),
-                "group {i} should fit"
-            );
-        }
-        assert!(
-            m.group_channels("overflow", "g", &["c0".into(), "c1".into()])
-                .is_none(),
-            "a group past the cap is four more full-resolution textures"
-        );
-    }
-
-    #[test]
-    fn solo_inside_one_group_leaves_the_other_alone() {
-        let mut m = mixer_with(4);
-        group(&mut m, "deck_a", &["c0", "c1"]);
-        group(&mut m, "deck_b", &["c2", "c3"]);
-
-        // Audition one layer on deck A.
-        m.channels[0].solo = true;
-        let eff = m.effective_opacities();
-
-        assert!(eff[0] > 0.0, "the soloed layer plays");
-        assert_eq!(eff[1], 0.0, "its sibling in deck A is silenced");
-        assert!(
-            eff[2] > 0.0 && eff[3] > 0.0,
-            "deck B is untouched — soloing on the deck you are preparing must \
-             not blank the deck that is on screen"
-        );
-    }
-
-    #[test]
-    fn solo_on_a_top_level_group_silences_the_other_decks() {
-        let mut m = mixer_with(5);
-        group(&mut m, "deck_a", &["c0", "c1"]);
-        group(&mut m, "deck_b", &["c2", "c3"]);
-        m.groups
-            .iter_mut()
-            .find(|g| g.uuid == "deck_a")
-            .unwrap()
-            .solo = true;
-
-        let eff = m.effective_opacities();
-        let idx = |uuid: &str| m.channels.iter().position(|c| c.uuid == uuid).unwrap();
-        assert!(eff[idx("c0")] > 0.0 && eff[idx("c1")] > 0.0, "deck A plays");
-        assert_eq!(eff[idx("c2")], 0.0, "deck B is silenced");
-        assert_eq!(eff[idx("c3")], 0.0, "deck B is silenced");
-        assert_eq!(eff[idx("c4")], 0.0, "so is the ungrouped layer");
-    }
-
-    #[test]
-    fn muting_an_outer_group_silences_what_nests_inside_it() {
-        let mut m = mixer_with(4);
-        group(&mut m, "inner", &["c0", "c1"]);
-        group(&mut m, "outer", &["c2", "c3"]);
-        assert!(m.set_group_parent("inner", Some("outer")));
-        m.groups
-            .iter_mut()
-            .find(|g| g.uuid == "outer")
-            .unwrap()
-            .mute = true;
-
-        let eff = m.effective_opacities();
-        let idx = |uuid: &str| m.channels.iter().position(|c| c.uuid == uuid).unwrap();
-        assert_eq!(eff[idx("c0")], 0.0, "a nested member follows its ancestor");
-        assert_eq!(eff[idx("c1")], 0.0);
-    }
-
-    #[test]
-    fn a_nested_group_composites_into_its_parent_not_the_master() {
-        let mut m = mixer_with(4);
-        group(&mut m, "inner", &["c0", "c1"]);
-        group(&mut m, "outer", &["c2", "c3"]);
-        assert!(m.set_group_parent("inner", Some("outer")));
-
-        let items = m.group_items("outer");
-        assert!(
-            items.contains(&GroupItem::Group("inner".into())),
-            "outer composites inner: {items:?}"
-        );
-        assert!(
-            m.group_items("inner")
-                .iter()
-                .all(|i| matches!(i, GroupItem::Channel(_))),
-            "inner holds only layers"
-        );
-        // Every layer, at any depth, resolves to the one group that reaches master.
-        for c in &m.channels {
-            assert_eq!(m.top_level_ancestor(c.group.as_deref().unwrap()), "outer");
-        }
-    }
-}
+mod nesting_tests;
 
 /// Deck roles: which group the crossfader is transitioning, and when the
 /// transition pass is skipped.
