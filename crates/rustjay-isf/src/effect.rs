@@ -1585,8 +1585,10 @@ impl EffectPlugin for IsfEffect {
                 .and_then(|name| self.pass_targets.iter().find(|p| p.name == name))
                 .map_or(ctx.target_view, |t| t.write_view(ping));
 
+            // Named by shader and pass, so a GPU trace attributes time per shader.
+            let label = format!("ISF {} pass {i}", self.shader_name);
             let mut pass = ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("ISF Render Pass"),
+                label: Some(&label),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: target_view,
                     resolve_target: None,
