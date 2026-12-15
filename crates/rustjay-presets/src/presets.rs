@@ -338,9 +338,10 @@ impl PresetBank {
             if *slot == Some(index) {
                 *slot = None;
             } else if let Some(idx) = *slot
-                && idx > index {
-                    *slot = Some(idx - 1);
-                }
+                && idx > index
+            {
+                *slot = Some(idx - 1);
+            }
         }
 
         if let Some(current) = self.current_index {

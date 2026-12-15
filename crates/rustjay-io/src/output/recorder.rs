@@ -10,14 +10,24 @@ use crossbeam::channel::{Receiver, Sender, TrySendError};
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 /// Frames the writer thread may be behind before the render thread starts
 /// dropping them. A little slack absorbs an encoder hiccup; more would only
 /// delay the drop while hoarding frames.
 const QUEUE_FRAMES: usize = 3;
+
+/// For a take's first second the queue may hold [`STARTUP_QUEUE_FRAMES`]:
+/// ffmpeg reads nothing until its encoder is open (VideoToolbox takes longer
+/// than [`QUEUE_FRAMES`] last at 60 fps), so every take lost its first frames.
+/// The render thread still never waits.
+/// ponytail: the slack costs memory while it fills, ~400 MB at 4K; a smaller
+/// first-frame buffer (or pre-opening the encoder) if that ever bites.
+const STARTUP_GRACE: Duration = Duration::from_secs(1);
+const STARTUP_QUEUE_FRAMES: usize = 12;
 
 /// Target codec for the recorder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,33 +67,110 @@ impl RecorderCodec {
     fn ffmpeg_args(&self) -> Vec<&'static str> {
         match self {
             RecorderCodec::H264 => vec![
-                "-c:v", "libx264",
-                "-preset", "fast",
-                "-crf", "23",
-                "-pix_fmt", "yuv420p",
-                "-movflags", "+faststart",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "fast",
+                "-crf",
+                "23",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
             ],
             RecorderCodec::H265 => vec![
-                "-c:v", "libx265",
-                "-preset", "fast",
-                "-crf", "28",
-                "-pix_fmt", "yuv420p",
-                "-movflags", "+faststart",
+                "-c:v",
+                "libx265",
+                "-preset",
+                "fast",
+                "-crf",
+                "28",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
             ],
             RecorderCodec::AV1 => vec![
-                "-c:v", "libsvtav1",
-                "-preset", "8",
-                "-crf", "30",
-                "-pix_fmt", "yuv420p",
-                "-movflags", "+faststart",
+                "-c:v",
+                "libsvtav1",
+                "-preset",
+                "8",
+                "-crf",
+                "30",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
             ],
             RecorderCodec::ProRes422 => vec![
-                "-c:v", "prores_ks",
-                "-profile:v", "2", // 0=Proxy,1=LT,2=Normal,3=HQ
-                "-pix_fmt", "yuv422p10le",
+                "-c:v",
+                "prores_ks",
+                "-profile:v",
+                "2", // 0=Proxy,1=LT,2=Normal,3=HQ
+                "-pix_fmt",
+                "yuv422p10le",
             ],
         }
     }
+
+    /// On macOS, H.264 and H.265 through Apple's hardware encoder, when this
+    /// ffmpeg has it: libx264 at `fast` encodes busy 4K at about 15 fps on an
+    /// Apple Silicon Mac, VideoToolbox H.264 at about 64 and H.265 at about
+    /// 110, and they leave the CPU to the show. Their quality is set by
+    /// bitrate rather than CRF, so it scales with the frame. Software
+    /// encoding is allowed, so a Mac without the hardware still records.
+    fn videotoolbox_args(&self, width: u32, height: u32, fps: f32) -> Option<Vec<String>> {
+        if !cfg!(target_os = "macos") {
+            return None;
+        }
+        let (encoder, bits_per_pixel, tag) = match self {
+            RecorderCodec::H264 => ("h264_videotoolbox", 0.1, None),
+            RecorderCodec::H265 => ("hevc_videotoolbox", 0.06, Some("hvc1")),
+            _ => return None,
+        };
+        if !ffmpeg_has_encoder(encoder) {
+            return None;
+        }
+        let kbps = (f64::from(width) * f64::from(height) * f64::from(fps) * bits_per_pixel
+            / 1000.0)
+            .round();
+        let mut args: Vec<String> = [
+            "-c:v",
+            encoder,
+            "-b:v",
+            &format!("{kbps}k"),
+            "-realtime",
+            "1",
+            "-allow_sw",
+            "1",
+            "-pix_fmt",
+            "nv12",
+            "-movflags",
+            "+faststart",
+        ]
+        .map(String::from)
+        .into();
+        if let Some(tag) = tag {
+            // So QuickTime plays it.
+            args.extend(["-tag:v".into(), tag.into()]);
+        }
+        Some(args)
+    }
+}
+
+/// Whether the ffmpeg recordings use lists `encoder`. Asked once.
+fn ffmpeg_has_encoder(encoder: &str) -> bool {
+    static ENCODERS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ENCODERS
+        .get_or_init(|| {
+            Command::new(crate::ffmpeg_tool("ffmpeg"))
+                .args(["-hide_banner", "-encoders"])
+                .output()
+                .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+                .unwrap_or_default()
+        })
+        .split_whitespace()
+        .any(|word| word == encoder)
 }
 
 /// Active disk recorder.
@@ -108,12 +195,28 @@ pub struct Recorder {
     height: u32,
     _fps: f32,
     frame_count: u64,
+    /// Until then the queue may hold [`STARTUP_QUEUE_FRAMES`].
+    startup_until: Instant,
     /// Live audio recording alongside, muxed in on [`Recorder::finish`].
     audio: Option<AudioCapture>,
     /// Where the video encoder writes — a sidecar when there's audio to mux.
     video_path: std::path::PathBuf,
     /// Where the finished recording belongs.
     final_path: std::path::PathBuf,
+}
+
+/// Queue a frame for the writer, or hand it back to be counted as dropped
+/// when the queue is full: [`QUEUE_FRAMES`] once a take is under way, more
+/// before `startup_until`.
+fn hand_over(
+    frames: &Sender<Vec<u8>>,
+    frame: Vec<u8>,
+    startup_until: Instant,
+) -> Result<(), TrySendError<Vec<u8>>> {
+    if frames.len() >= QUEUE_FRAMES && Instant::now() >= startup_until {
+        return Err(TrySendError::Full(frame));
+    }
+    frames.try_send(frame)
 }
 
 impl Recorder {
@@ -135,7 +238,10 @@ impl Recorder {
         // leaves a 0-byte file behind. Steer it into a container that holds it.
         let mov;
         let path = if codec == RecorderCodec::ProRes422
-            && path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase)
+            && path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
                 != Some("mov".into())
         {
             mov = path.with_extension("mov");
@@ -188,7 +294,15 @@ impl Recorder {
             None => path.to_path_buf(),
         };
 
-        cmd.args(codec.ffmpeg_args());
+        match codec.videotoolbox_args(width, height, fps) {
+            Some(args) => {
+                log::info!("[Recorder] encoding with VideoToolbox: {}", args[1]);
+                cmd.args(args);
+            }
+            None => {
+                cmd.args(codec.ffmpeg_args());
+            }
+        }
         cmd.args(["-fps_mode", "cfr", "-r"])
             .arg(format!("{}", fps))
             .arg("-an");
@@ -210,7 +324,7 @@ impl Recorder {
         // frame at 1080p, blocking the render thread whenever ffmpeg fell
         // behind. It lives on this thread now; the render thread only hands a
         // buffer over, and the writer hands it back for reuse.
-        let (frames_tx, frames_rx) = crossbeam::channel::bounded::<Vec<u8>>(QUEUE_FRAMES);
+        let (frames_tx, frames_rx) = crossbeam::channel::bounded::<Vec<u8>>(STARTUP_QUEUE_FRAMES);
         let (spare_tx, spare) = crossbeam::channel::bounded::<Vec<u8>>(QUEUE_FRAMES + 1);
         let failed = Arc::new(AtomicBool::new(false));
         let writer_failed = Arc::clone(&failed);
@@ -252,6 +366,7 @@ impl Recorder {
             height,
             _fps: fps,
             frame_count: 0,
+            startup_until: Instant::now() + STARTUP_GRACE,
             audio,
             video_path,
             final_path: path.to_path_buf(),
@@ -272,7 +387,8 @@ impl Recorder {
     ///
     /// Never blocks. When the encoder is behind, the frame is dropped and
     /// counted rather than the render thread waiting on it: the show keeps its
-    /// framerate, and ffmpeg pads the gap from the wallclock timestamps.
+    /// framerate, and ffmpeg pads the gap from the wallclock timestamps. A
+    /// take's first second has more room, while ffmpeg opens its encoder.
     pub fn encode_frame(&mut self, frame: Vec<u8>) -> bool {
         if frame.len() != (self.width * self.height * 4) as usize {
             log::warn!(
@@ -289,7 +405,7 @@ impl Recorder {
             return false;
         };
 
-        match frames.try_send(frame) {
+        match hand_over(frames, frame, self.startup_until) {
             Ok(()) => {
                 self.frame_count += 1;
                 true
@@ -333,7 +449,7 @@ impl Recorder {
         let dropped = self.dropped.load(Ordering::Relaxed);
         if dropped > 0 {
             log::warn!(
-                "[Recorder] {dropped} frame(s) dropped while encoding — the file is short by that many"
+                "[Recorder] {dropped} frame(s) dropped while encoding — ffmpeg repeated the frame before each gap"
             );
         }
         let audio_path = audio.and_then(AudioCapture::wait);
@@ -358,7 +474,14 @@ impl Recorder {
 /// Length of a media file in seconds, or 0 if ffprobe can't say.
 fn duration(path: &Path) -> f64 {
     Command::new(crate::ffmpeg_tool("ffprobe"))
-        .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
+        ])
         .arg(path)
         .output()
         .ok()
@@ -368,7 +491,11 @@ fn duration(path: &Path) -> f64 {
 
 /// `<stem>.<tag>.<ext>` beside `path` — the temporary halves of a recording.
 fn sidecar(path: &Path, tag: &str, ext: &str) -> std::path::PathBuf {
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let stem = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
     path.with_file_name(format!("{stem}.{tag}.{ext}"))
 }
 
@@ -424,7 +551,10 @@ fn mux(video: &Path, audio: &Path, out: &Path) -> anyhow::Result<()> {
 fn log_stderr(child: &mut Child, tag: &'static str) {
     if let Some(stderr) = child.stderr.take() {
         std::thread::spawn(move || {
-            for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+            for line in std::io::BufReader::new(stderr)
+                .lines()
+                .map_while(Result::ok)
+            {
                 log::warn!("[{}] {}", tag, line);
             }
         });
@@ -461,12 +591,23 @@ impl AudioCapture {
             .find(|d| d.description().map(|x| x.name() == device).unwrap_or(false))
             .ok_or_else(|| anyhow::anyhow!("audio device '{device}' not found"))?;
         let config = dev.default_input_config()?;
-        let (rate, channels, format) =
-            (config.sample_rate(), config.channels(), config.sample_format());
+        let (rate, channels, format) = (
+            config.sample_rate(),
+            config.channels(),
+            config.sample_format(),
+        );
 
         let path = sidecar(near, "audio", "m4a");
         let mut child = Command::new(crate::ffmpeg_tool("ffmpeg"))
-            .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "f32le", "-ar"])
+            .args([
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "f32le",
+                "-ar",
+            ])
             .arg(rate.to_string())
             .arg("-ac")
             .arg(channels.to_string())
@@ -493,7 +634,12 @@ impl AudioCapture {
             let stream = match format {
                 cpal::SampleFormat::F32 => {
                     let tx = tx.clone();
-                    dev.build_input_stream(cfg, move |d: &[f32], _: &_| send(&tx, d.to_vec()), err, None)
+                    dev.build_input_stream(
+                        cfg,
+                        move |d: &[f32], _: &_| send(&tx, d.to_vec()),
+                        err,
+                        None,
+                    )
                 }
                 cpal::SampleFormat::I16 => {
                     let tx = tx.clone();
@@ -542,7 +688,12 @@ impl AudioCapture {
         });
 
         log::info!("[Recorder] capturing audio from '{device}' ({rate} Hz, {channels} ch)");
-        Ok(Self { child, stop, threads: vec![capture, writer], path })
+        Ok(Self {
+            child,
+            stop,
+            threads: vec![capture, writer],
+            path,
+        })
     }
 
     /// Stop capturing. Paired with [`Self::wait`] so the video pipe can close at
@@ -613,5 +764,32 @@ impl Drop for Recorder {
         if let Some(ref mut child) = self.child {
             let _ = child.kill();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ffmpeg opens its encoder before reading a byte: a writer that starts
+    /// draining 150 ms late must not cost the take its first frames.
+    #[test]
+    fn a_slow_starting_encoder_keeps_the_first_frames() {
+        let take = |startup_until: Instant| {
+            let (tx, rx) = crossbeam::channel::bounded::<Vec<u8>>(STARTUP_QUEUE_FRAMES);
+            let writer = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(150));
+                rx.iter().count()
+            });
+            let dropped = (0..10)
+                .filter(|_| hand_over(&tx, vec![0; 4], startup_until).is_err())
+                .count();
+            drop(tx);
+            (dropped, writer.join().unwrap())
+        };
+        assert_eq!(take(Instant::now() + STARTUP_GRACE), (0, 10));
+        let (dropped, written) = take(Instant::now());
+        assert!(dropped > 0, "past the grace a full queue drops");
+        assert_eq!(dropped + written, 10);
     }
 }

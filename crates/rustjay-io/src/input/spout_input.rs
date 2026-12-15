@@ -20,27 +20,27 @@
 
 #![cfg(target_os = "windows")]
 
-use windows::core::Interface;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Query, ID3D11Texture2D,
     D3D11_ASYNC_GETDATA_DONOTFLUSH, D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_READ,
-    D3D11_CREATE_DEVICE_FLAG, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_QUERY_DESC,
+    D3D11_CREATE_DEVICE_FLAG, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_QUERY_DESC,
     D3D11_QUERY_EVENT, D3D11_RESOURCE_MISC_SHARED, D3D11_RESOURCE_MISC_SHARED_NTHANDLE,
     D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Query, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM,
-    DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC,
+    DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
+    DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    IDXGIKeyedMutex, IDXGIResource1, DXGI_SHARED_RESOURCE_READ, DXGI_SHARED_RESOURCE_WRITE,
+    DXGI_SHARED_RESOURCE_READ, DXGI_SHARED_RESOURCE_WRITE, IDXGIKeyedMutex, IDXGIResource1,
 };
 use windows::Win32::System::Memory::{
-    MapViewOfFile, OpenFileMappingA, UnmapViewOfFile, VirtualQuery, FILE_MAP_READ,
-    MEMORY_BASIC_INFORMATION,
+    FILE_MAP_READ, MEMORY_BASIC_INFORMATION, MapViewOfFile, OpenFileMappingA, UnmapViewOfFile,
+    VirtualQuery,
 };
+use windows::core::Interface;
 
 // ---------------------------------------------------------------------------
 // Spout2 shared-memory layout constants
@@ -168,19 +168,72 @@ impl SpoutDiscovery {
 
 /// Read width/height from the per-sender named shared memory block.
 unsafe fn read_sender_dimensions(name: &str) -> (u32, u32) {
-    let Ok(cname) = std::ffi::CString::new(name) else {
-        return (0, 0);
-    };
-    let Ok(hmap) = OpenFileMappingA(
-        FILE_MAP_READ.0,
-        false,
-        windows::core::PCSTR(cname.as_ptr() as *const u8),
-    ) else {
-        return (0, 0);
-    };
+    unsafe {
+        let Ok(cname) = std::ffi::CString::new(name) else {
+            return (0, 0);
+        };
+        let Ok(hmap) = OpenFileMappingA(
+            FILE_MAP_READ.0,
+            false,
+            windows::core::PCSTR(cname.as_ptr() as *const u8),
+        ) else {
+            return (0, 0);
+        };
 
-    let view = MapViewOfFile(hmap, FILE_MAP_READ, 0, 0, 0);
-    let result = if !view.Value.is_null() {
+        let view = MapViewOfFile(hmap, FILE_MAP_READ, 0, 0, 0);
+        let result = if !view.Value.is_null() {
+            // Validate mapped region is large enough before dereferencing
+            let mut mbi = MEMORY_BASIC_INFORMATION::default();
+            let mbi_size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+            let queried = VirtualQuery(Some(view.Value), &mut mbi, mbi_size);
+            let mapped_size: usize = if queried == mbi_size {
+                mbi.RegionSize
+            } else {
+                0
+            };
+            if mapped_size >= std::mem::size_of::<SharedTextureInfo>() {
+                let info = &*(view.Value as *const SharedTextureInfo);
+                let dims = (info.width, info.height);
+                UnmapViewOfFile(view).ok();
+                dims
+            } else {
+                log::warn!(
+                    "[Spout] Sender '{}' shared memory too small ({} < {})",
+                    name,
+                    mapped_size,
+                    std::mem::size_of::<SharedTextureInfo>()
+                );
+                UnmapViewOfFile(view).ok();
+                (0, 0)
+            }
+        } else {
+            (0, 0)
+        };
+        CloseHandle(hmap).ok();
+        result
+    }
+}
+
+/// Read share handle and dimensions from a sender's named shared-memory block.
+unsafe fn read_sender_info(name: &str) -> anyhow::Result<(HANDLE, u32, u32)> {
+    unsafe {
+        let cname = std::ffi::CString::new(name)?;
+        let hmap = OpenFileMappingA(
+            FILE_MAP_READ.0,
+            false,
+            windows::core::PCSTR(cname.as_ptr() as *const u8),
+        )
+        .map_err(|_| anyhow::anyhow!("[Spout] sender '{}' not in shared memory", name))?;
+
+        let view = MapViewOfFile(hmap, FILE_MAP_READ, 0, 0, 0);
+        if view.Value.is_null() {
+            CloseHandle(hmap).ok();
+            return Err(anyhow::anyhow!(
+                "[Spout] MapViewOfFile failed for sender '{}'",
+                name
+            ));
+        }
+
         // Validate mapped region is large enough before dereferencing
         let mut mbi = MEMORY_BASIC_INFORMATION::default();
         let mbi_size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
@@ -190,87 +243,38 @@ unsafe fn read_sender_dimensions(name: &str) -> (u32, u32) {
         } else {
             0
         };
-        if mapped_size >= std::mem::size_of::<SharedTextureInfo>() {
-            let info = &*(view.Value as *const SharedTextureInfo);
-            let dims = (info.width, info.height);
+        if mapped_size < std::mem::size_of::<SharedTextureInfo>() {
             UnmapViewOfFile(view).ok();
-            dims
-        } else {
-            log::warn!(
+            CloseHandle(hmap).ok();
+            return Err(anyhow::anyhow!(
                 "[Spout] Sender '{}' shared memory too small ({} < {})",
                 name,
                 mapped_size,
                 std::mem::size_of::<SharedTextureInfo>()
-            );
-            UnmapViewOfFile(view).ok();
-            (0, 0)
+            ));
         }
-    } else {
-        (0, 0)
-    };
-    CloseHandle(hmap).ok();
-    result
-}
 
-/// Read share handle and dimensions from a sender's named shared-memory block.
-unsafe fn read_sender_info(name: &str) -> anyhow::Result<(HANDLE, u32, u32)> {
-    let cname = std::ffi::CString::new(name)?;
-    let hmap = OpenFileMappingA(
-        FILE_MAP_READ.0,
-        false,
-        windows::core::PCSTR(cname.as_ptr() as *const u8),
-    )
-    .map_err(|_| anyhow::anyhow!("[Spout] sender '{}' not in shared memory", name))?;
+        let info = &*(view.Value as *const SharedTextureInfo);
+        // Spout2 stores the HANDLE as 32-bit via HandleToLong (actually HandleToULong).
+        // Zero-extend to usize, then convert to handle pointer.
+        let handle = HANDLE(info.share_handle as usize as *mut _);
+        const MAX_SPOUT_DIM: u32 = 16384;
+        let width = info.width.min(MAX_SPOUT_DIM);
+        let height = info.height.min(MAX_SPOUT_DIM);
 
-    let view = MapViewOfFile(hmap, FILE_MAP_READ, 0, 0, 0);
-    if view.Value.is_null() {
-        CloseHandle(hmap).ok();
-        return Err(anyhow::anyhow!(
-            "[Spout] MapViewOfFile failed for sender '{}'",
-            name
-        ));
-    }
+        log::debug!(
+            "[Spout] Sender '{}': handle=0x{:08x}, {}x{}, fmt={}",
+            name,
+            info.share_handle,
+            width,
+            height,
+            info.format
+        );
 
-    // Validate mapped region is large enough before dereferencing
-    let mut mbi = MEMORY_BASIC_INFORMATION::default();
-    let mbi_size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
-    let queried = VirtualQuery(Some(view.Value), &mut mbi, mbi_size);
-    let mapped_size: usize = if queried == mbi_size {
-        mbi.RegionSize
-    } else {
-        0
-    };
-    if mapped_size < std::mem::size_of::<SharedTextureInfo>() {
         UnmapViewOfFile(view).ok();
         CloseHandle(hmap).ok();
-        return Err(anyhow::anyhow!(
-            "[Spout] Sender '{}' shared memory too small ({} < {})",
-            name,
-            mapped_size,
-            std::mem::size_of::<SharedTextureInfo>()
-        ));
+        Ok((handle, width, height))
     }
-
-    let info = &*(view.Value as *const SharedTextureInfo);
-    // Spout2 stores the HANDLE as 32-bit via HandleToLong (actually HandleToULong).
-    // Zero-extend to usize, then convert to handle pointer.
-    let handle = HANDLE(info.share_handle as usize as *mut _);
-    const MAX_SPOUT_DIM: u32 = 16384;
-    let width = info.width.min(MAX_SPOUT_DIM);
-    let height = info.height.min(MAX_SPOUT_DIM);
-
-    log::debug!(
-        "[Spout] Sender '{}': handle=0x{:08x}, {}x{}, fmt={}",
-        name,
-        info.share_handle,
-        width,
-        height,
-        info.format
-    );
-
-    UnmapViewOfFile(view).ok();
-    CloseHandle(hmap).ok();
-    Ok((handle, width, height))
 }
 
 /// Slots the GPU path cycles through. One copy is in flight at a time and the
@@ -392,13 +396,14 @@ impl GpuBridge {
                 view_formats: Vec::new(),
             };
             // SAFETY: `handle` names a live texture made to match `hal_desc`.
-            let hal_texture = match unsafe { hal.texture_from_d3d11_shared_handle(handle, &hal_desc) } {
-                Ok(t) => t,
-                Err(e) => {
-                    unsafe { CloseHandle(handle).ok() };
-                    anyhow::bail!("Vulkan import failed: {e:?}");
-                }
-            };
+            let hal_texture =
+                match unsafe { hal.texture_from_d3d11_shared_handle(handle, &hal_desc) } {
+                    Ok(t) => t,
+                    Err(e) => {
+                        unsafe { CloseHandle(handle).ok() };
+                        anyhow::bail!("Vulkan import failed: {e:?}");
+                    }
+                };
             // SAFETY: made for this device just above. D3D11 writes it and
             // wgpu only samples it, so it starts (and stays) a resource.
             let texture = unsafe {
@@ -411,8 +416,7 @@ impl GpuBridge {
                         sample_count: 1,
                         dimension: wgpu::TextureDimension::D2,
                         format: wgpu_format,
-                        usage: wgpu::TextureUsages::TEXTURE_BINDING
-                            | wgpu::TextureUsages::COPY_SRC,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
                         view_formats: &[],
                     },
                     wgpu::wgt::TextureUses::RESOURCE,
@@ -783,7 +787,13 @@ impl SpoutInputReceiver {
             // SAFETY: both devices are on the default adapter, as the
             // sender's texture must be for OpenSharedResource to work.
             match unsafe {
-                GpuBridge::new(&self.d3d_device, device, desc.Width, desc.Height, desc.Format)
+                GpuBridge::new(
+                    &self.d3d_device,
+                    device,
+                    desc.Width,
+                    desc.Height,
+                    desc.Format,
+                )
             } {
                 Ok(bridge) => {
                     log::info!(
@@ -988,14 +998,22 @@ mod gpu_path_tests {
         let mut rx = SpoutInputReceiver::new().expect("receiver");
         rx.connect(TEST_SENDER).expect("connect");
         let red = [0, 0, 255, 255];
-        assert_eq!(first_pixel_becomes(&mut rx, &device, &queue, red), red, "red, as BGRA");
+        assert_eq!(
+            first_pixel_becomes(&mut rx, &device, &queue, red),
+            red,
+            "red, as BGRA"
+        );
 
         // Later frames have to arrive too, not only the first.
         sender
             .submit_bytes(&solid([255, 0, 0, 255]), 64, 64)
             .expect("blue frame");
         let blue = [255, 0, 0, 255];
-        assert_eq!(first_pixel_becomes(&mut rx, &device, &queue, blue), blue, "blue, as BGRA");
+        assert_eq!(
+            first_pixel_becomes(&mut rx, &device, &queue, blue),
+            blue,
+            "blue, as BGRA"
+        );
     }
 
     /// With a real sender running: saves what each path sees to
@@ -1053,7 +1071,10 @@ mod gpu_path_tests {
         let (tex, _) = gpu.gpu_frame().expect("the GPU path landed no frame");
         let format = tex.format();
         eprintln!("GPU frame: {}x{} {format:?}", tex.width(), tex.height());
-        if matches!(format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm) {
+        if matches!(
+            format,
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
+        ) {
             let mut px = read_back(&device, &queue, tex);
             opaque_rgba(&mut px, format == wgpu::TextureFormat::Bgra8Unorm);
             image::save_buffer(
@@ -1069,8 +1090,14 @@ mod gpu_path_tests {
             let mut px = px.to_vec();
             opaque_rgba(&mut px, true);
             let (w, h) = cpu.resolution();
-            image::save_buffer(format!("{dir}/spout_cpu.png"), &px, w, h, image::ColorType::Rgba8)
-                .unwrap();
+            image::save_buffer(
+                format!("{dir}/spout_cpu.png"),
+                &px,
+                w,
+                h,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
         }
     }
 }

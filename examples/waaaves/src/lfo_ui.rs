@@ -27,11 +27,7 @@ pub fn draw_lfo_dots(ui: &imgui::Ui, param_id: &str, engine: &EngineState) {
     }
 
     for m in mods {
-        let Some(idx) = mod_eng
-            .sources
-            .iter()
-            .position(|e| e.uuid == m.source_id)
-        else {
+        let Some(idx) = mod_eng.sources.iter().position(|e| e.uuid == m.source_id) else {
             continue;
         };
         let source = &mod_eng.sources[idx].source;
@@ -73,7 +69,10 @@ pub fn lfo_context_menu(
 
         // Snapshot LFO sources and their assignment status for this param
         let lfo_sources: Vec<(String, usize, bool)> = {
-            let mod_eng = engine_state.modulation.lock().unwrap_or_else(|e| e.into_inner());
+            let mod_eng = engine_state
+                .modulation
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             mod_eng
                 .sources
                 .iter()

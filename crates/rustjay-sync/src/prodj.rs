@@ -81,9 +81,10 @@ impl ProDjManager {
             state.current_track_title.clone_from(&track.title);
             // Prefer track BPM if master BPM is missing
             if state.master_bpm == 0.0
-                && let Some(bpm) = track.bpm {
-                    state.master_bpm = bpm;
-                }
+                && let Some(bpm) = track.bpm
+            {
+                state.master_bpm = bpm;
+            }
         } else {
             state.current_track_artist.clear();
             state.current_track_title.clear();

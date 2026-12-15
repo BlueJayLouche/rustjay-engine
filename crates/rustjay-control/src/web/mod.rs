@@ -9,16 +9,16 @@
 #![allow(clippy::too_many_arguments)]
 
 use axum::{
+    Router,
     body::Body,
     extract::{
-        ws::{Message, WebSocket},
         Json, Query, State, WebSocketUpgrade,
+        ws::{Message, WebSocket},
     },
     http::{HeaderMap, Request, StatusCode},
     middleware::{self, Next},
     response::IntoResponse,
     routing::{get, post},
-    Router,
 };
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -601,20 +601,22 @@ impl WebServer {
 
         // Fast path: if we already sent this value, do nothing.
         if let Some(&last) = self.last_sent.get(id)
-            && (value - last).abs() < THRESHOLD {
-                return;
-            }
+            && (value - last).abs() < THRESHOLD
+        {
+            return;
+        }
 
         let mut should_broadcast = false;
 
         if let Ok(mut state) = self.state.lock()
-            && let Some(param) = state.parameters.get_mut(id) {
-                // Only update if changed
-                if (param.value - value).abs() > 0.0001 {
-                    param.value = value;
-                    should_broadcast = true;
-                }
+            && let Some(param) = state.parameters.get_mut(id)
+        {
+            // Only update if changed
+            if (param.value - value).abs() > 0.0001 {
+                param.value = value;
+                should_broadcast = true;
             }
+        }
 
         if should_broadcast {
             self.last_sent.insert(id.to_string(), value);
@@ -741,14 +743,15 @@ impl WebServer {
 
     /// Get the server URL (no token)
     pub fn get_url(&self) -> String {
-        match self.state.lock() { Ok(state) => {
-            format!(
-                "http://{}:{}/{}",
-                state.config.host, state.config.port, state.config.app_name
-            )
-        } _ => {
-            String::new()
-        }}
+        match self.state.lock() {
+            Ok(state) => {
+                format!(
+                    "http://{}:{}/{}",
+                    state.config.host, state.config.port, state.config.app_name
+                )
+            }
+            _ => String::new(),
+        }
     }
 
     /// Get the bearer token.
@@ -761,15 +764,16 @@ impl WebServer {
 
     /// Get the full access URL including the auth token, using the actual local IP.
     pub fn get_full_url(&self) -> String {
-        match self.state.lock() { Ok(state) => {
-            let ip = get_local_ip().unwrap_or_else(|| "localhost".to_string());
-            format!(
-                "http://{}:{}/{}?token={}",
-                ip, state.config.port, state.config.app_name, state.bearer_token,
-            )
-        } _ => {
-            String::new()
-        }}
+        match self.state.lock() {
+            Ok(state) => {
+                let ip = get_local_ip().unwrap_or_else(|| "localhost".to_string());
+                format!(
+                    "http://{}:{}/{}?token={}",
+                    ip, state.config.port, state.config.app_name, state.bearer_token,
+                )
+            }
+            _ => String::new(),
+        }
     }
 
     /// Live-update the LAN trust setting without restarting the server.
@@ -895,18 +899,19 @@ fn parse_v4l2_list_devices(output: &str) -> Vec<rustjay_core::InputDeviceInfo> {
             // Device path line
             let path = line.trim();
             if path.starts_with("/dev/video")
-                && let Some(ref name) = current_name {
-                    // Extract index from /dev/videoN
-                    let index = path
-                        .strip_prefix("/dev/video")
-                        .and_then(|s| s.parse::<usize>().ok())
-                        .unwrap_or(devices.len());
-                    devices.push(rustjay_core::InputDeviceInfo {
-                        name: name.clone(),
-                        path: path.to_string(),
-                        index,
-                    });
-                }
+                && let Some(ref name) = current_name
+            {
+                // Extract index from /dev/videoN
+                let index = path
+                    .strip_prefix("/dev/video")
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .unwrap_or(devices.len());
+                devices.push(rustjay_core::InputDeviceInfo {
+                    name: name.clone(),
+                    path: path.to_string(),
+                    index,
+                });
+            }
         } else if line.ends_with(':') {
             // Device header line
             current_name = Some(line.trim_end_matches(':').trim().to_string());
@@ -1014,7 +1019,7 @@ async fn index_handler(html: &str) -> impl IntoResponse + use<> {
                 "default-src 'self'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss: http: https:",
             ),
         ],
-        html.to_string()
+        html.to_string(),
     )
 }
 
@@ -1136,9 +1141,10 @@ async fn handle_socket(
     // Send initial params list
     let init_msg = WebMessage::Params { params };
     if let Ok(json) = serde_json::to_string(&init_msg)
-        && socket.send(Message::Text(json.into())).await.is_err() {
-            return;
-        }
+        && socket.send(Message::Text(json.into())).await.is_err()
+    {
+        return;
+    }
 
     // Send initial preset state so a freshly-opened Presets panel populates immediately
     // without requiring the user to click Refresh (WR-9.6).
@@ -1151,9 +1157,10 @@ async fn handle_socket(
                 .collect(),
         });
         if let Ok(json) = serde_json::to_string(&preset_msg)
-            && socket.send(Message::Text(json.into())).await.is_err() {
-                return;
-            }
+            && socket.send(Message::Text(json.into())).await.is_err()
+        {
+            return;
+        }
     }
 
     // Send cached structural states so panels populate immediately on connect.
@@ -1280,11 +1287,7 @@ fn token_from_query(req: &Request<Body>) -> Option<&str> {
     req.uri().query()?.split('&').find_map(|pair| {
         let mut parts = pair.splitn(2, '=');
         let key = parts.next()?;
-        if key == "token" {
-            parts.next()
-        } else {
-            None
-        }
+        if key == "token" { parts.next() } else { None }
     })
 }
 
@@ -1331,9 +1334,10 @@ fn get_local_ip() -> Option<String> {
     // Try to connect to a public DNS server to determine local IP
     if let Ok(socket) = UdpSocket::bind("0.0.0.0:0")
         && socket.connect("8.8.8.8:80").is_ok()
-            && let Ok(addr) = socket.local_addr() {
-                return Some(addr.ip().to_string());
-            }
+        && let Ok(addr) = socket.local_addr()
+    {
+        return Some(addr.ip().to_string());
+    }
     None
 }
 

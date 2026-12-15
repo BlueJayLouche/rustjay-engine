@@ -80,7 +80,9 @@ impl EffectPlugin for VideoWallEffect {
             if !o.detect_req.swap(false, Ordering::SeqCst) {
                 continue;
             }
-            let Some(inp) = ctx.input.as_ref() else { continue };
+            let Some(inp) = ctx.input.as_ref() else {
+                continue;
+            };
             let Some(tex) = inp.texture else { continue };
             let (w, h) = (tex.width(), tex.height());
             match texture_to_gray_image(ctx.device, ctx.queue, tex, w, h) {
@@ -95,7 +97,10 @@ impl EffectPlugin for VideoWallEffect {
                     let screens = det.detect_screens(&gray);
                     log::info!("auto-detect: {} screen(s) found", screens.len());
                     let cfg = det.suggest_config(&screens, grid);
-                    o.matrix.lock().unwrap_or_else(|e| e.into_inner()).set_config(cfg);
+                    o.matrix
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .set_config(cfg);
                 }
                 Err(e) => log::warn!("auto-detect readback failed: {e}"),
             }

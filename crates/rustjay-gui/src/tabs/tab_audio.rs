@@ -30,9 +30,10 @@ impl ControlGui {
                     self.audio_devices.iter().map(|s| s.as_str()).collect();
 
                 if let Some(ref current) = selected_device
-                    && let Some(idx) = self.audio_devices.iter().position(|d| d == current) {
-                        self.selected_audio_device = idx;
-                    }
+                    && let Some(idx) = self.audio_devices.iter().position(|d| d == current)
+                {
+                    self.selected_audio_device = idx;
+                }
 
                 if ui.combo_simple_string(
                     "Select Audio Device",
@@ -92,7 +93,7 @@ impl ControlGui {
             }
 
             {
-                use rustjay_audio::{FFT_SIZES, FFT_SIZE_LABELS};
+                use rustjay_audio::{FFT_SIZE_LABELS, FFT_SIZES};
                 let mut selected_idx = FFT_SIZES
                     .iter()
                     .position(|&s| s == current_fft_size)
@@ -101,12 +102,12 @@ impl ControlGui {
                 ui.text("FFT Size");
                 if ui.combo_simple_string("FFT Size##combo", &mut selected_idx, &labels)
                     && let Some(&new_size) = FFT_SIZES.get(selected_idx)
-                        && new_size != current_fft_size {
-                            let mut state =
-                                self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                            state.audio.fft_size = new_size;
-                            state.audio_command = AudioCommand::SetFftSize(new_size);
-                        }
+                    && new_size != current_fft_size
+                {
+                    let mut state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                    state.audio.fft_size = new_size;
+                    state.audio_command = AudioCommand::SetFftSize(new_size);
+                }
             }
 
             if ui.checkbox("Normalize Bands", &mut normalize) {
@@ -509,11 +510,11 @@ impl ControlGui {
                 if can_add {
                     if ui.button("Add Route")
                         && let Some(band) = FftBand::from_index(band_idx)
-                            && let Some(target) = target_list.get(target_idx) {
-                                let mut state =
-                                    self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                                state.audio_routing.matrix.add_route(band, target.clone());
-                            }
+                        && let Some(target) = target_list.get(target_idx)
+                    {
+                        let mut state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                        state.audio_routing.matrix.add_route(band, target.clone());
+                    }
                 } else {
                     ui.text_disabled("Max routes reached");
                 }
@@ -622,7 +623,12 @@ impl ControlGui {
             state.audio.tap_tempo_info = "Reset: new tempo sequence".to_string();
             let mut mod_eng = state.modulation.lock().unwrap_or_else(|e| e.into_inner());
             for entry in mod_eng.sources.iter_mut() {
-                if let rustjay_core::modulation::ModulationSource::LFO { phase, last_beat_phase, .. } = &mut entry.source {
+                if let rustjay_core::modulation::ModulationSource::LFO {
+                    phase,
+                    last_beat_phase,
+                    ..
+                } = &mut entry.source
+                {
                     *phase = 0.0;
                     *last_beat_phase = 0.0;
                 }

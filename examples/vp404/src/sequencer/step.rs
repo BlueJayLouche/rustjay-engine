@@ -27,7 +27,10 @@ pub struct Step {
     pub ratchet_spacing: f32,
     /// Gate length measured in steps: values <1 are a short gate within one
     /// step, values >1 tie the gate across several steps (drag to extend).
-    #[serde(default = "default_gate_length", skip_serializing_if = "is_default_gate")]
+    #[serde(
+        default = "default_gate_length",
+        skip_serializing_if = "is_default_gate"
+    )]
     pub gate_length: f32,
     /// Per-step parameter locks (reserved for future use).
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]

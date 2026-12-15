@@ -61,7 +61,11 @@ impl AnyEguiTab for OutputTab {
         {
             let active = engine.syphon_output.enabled;
             ui.horizontal(|ui| {
-                let label = if active { "⏹ Stop Syphon" } else { "▶ Syphon" };
+                let label = if active {
+                    "⏹ Stop Syphon"
+                } else {
+                    "▶ Syphon"
+                };
                 if ui.button(label).clicked() {
                     if active {
                         engine.output_command = OutputCommand::StopSyphon;
@@ -71,7 +75,11 @@ impl AnyEguiTab for OutputTab {
                     }
                 }
                 if active {
-                    ui.label(egui::RichText::new("● LIVE").color(egui::Color32::GREEN).strong());
+                    ui.label(
+                        egui::RichText::new("● LIVE")
+                            .color(egui::Color32::GREEN)
+                            .strong(),
+                    );
                 }
             });
             ui.add_space(4.0);
@@ -92,7 +100,11 @@ impl AnyEguiTab for OutputTab {
                     }
                 }
                 if active {
-                    ui.label(egui::RichText::new("● LIVE").color(egui::Color32::GREEN).strong());
+                    ui.label(
+                        egui::RichText::new("● LIVE")
+                            .color(egui::Color32::GREEN)
+                            .strong(),
+                    );
                 }
             });
             ui.add_space(4.0);
@@ -103,7 +115,11 @@ impl AnyEguiTab for OutputTab {
         {
             let active = engine.spout_output.enabled;
             ui.horizontal(|ui| {
-                let label = if active { "⏹ Stop Spout" } else { "▶ Spout" };
+                let label = if active {
+                    "⏹ Stop Spout"
+                } else {
+                    "▶ Spout"
+                };
                 if ui.button(label).clicked() {
                     if active {
                         engine.output_command = OutputCommand::StopSpout;
@@ -114,7 +130,11 @@ impl AnyEguiTab for OutputTab {
                     }
                 }
                 if active {
-                    ui.label(egui::RichText::new("● LIVE").color(egui::Color32::GREEN).strong());
+                    ui.label(
+                        egui::RichText::new("● LIVE")
+                            .color(egui::Color32::GREEN)
+                            .strong(),
+                    );
                 }
             });
             ui.add_space(4.0);
@@ -140,7 +160,11 @@ impl AnyEguiTab for OutputTab {
                     }
                 }
                 if active {
-                    ui.label(egui::RichText::new("● LIVE").color(egui::Color32::GREEN).strong());
+                    ui.label(
+                        egui::RichText::new("● LIVE")
+                            .color(egui::Color32::GREEN)
+                            .strong(),
+                    );
                 }
             });
             ui.add_space(4.0);
@@ -168,9 +192,17 @@ impl AnyEguiTab for OutputTab {
                 .selected_text(codec_label(self.record_codec))
                 .show_ui(ui, |ui| {
                     use rustjay_core::RecorderCodec;
-                    for c in [RecorderCodec::ProRes422, RecorderCodec::H264, RecorderCodec::H265, RecorderCodec::AV1] {
+                    for c in [
+                        RecorderCodec::ProRes422,
+                        RecorderCodec::H264,
+                        RecorderCodec::H265,
+                        RecorderCodec::AV1,
+                    ] {
                         // Keep the extension honest — ProRes only lives in .mov.
-                        if ui.selectable_value(&mut self.record_codec, c, codec_label(c)).clicked() {
+                        if ui
+                            .selectable_value(&mut self.record_codec, c, codec_label(c))
+                            .clicked()
+                        {
                             self.record_path = std::path::PathBuf::from(&self.record_path)
                                 .with_extension(c.extension())
                                 .display()
@@ -209,7 +241,11 @@ impl AnyEguiTab for OutputTab {
                 if ui.button("⏹ Stop recording").clicked() {
                     engine.output_command = OutputCommand::StopRecording;
                 }
-                ui.label(egui::RichText::new("● REC").color(egui::Color32::RED).strong());
+                ui.label(
+                    egui::RichText::new("● REC")
+                        .color(egui::Color32::RED)
+                        .strong(),
+                );
             });
         }
     }

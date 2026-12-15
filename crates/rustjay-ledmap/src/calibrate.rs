@@ -13,10 +13,10 @@
 //! Gray-code (scales as log₂N, enables uploaded-video ingestion) is Milestone 3
 //! and slots in beside this as an alternate controller.
 
-use rustjay_lighting::{pack_fixtures, DmxFrame, DMX_UNIVERSE_SIZE};
+use rustjay_lighting::{DMX_UNIVERSE_SIZE, DmxFrame, pack_fixtures};
 
 use super::detect::brightest_blob;
-use super::format::{Led, LedMap, Source, Space, LEDMAP_VERSION};
+use super::format::{LEDMAP_VERSION, Led, LedMap, Source, Space};
 
 /// Drives a sequential flash and accumulates per-LED centroids.
 pub struct SequentialCalibrator {
@@ -115,7 +115,13 @@ impl SequentialCalibrator {
     pub fn blackout_frame(&self) -> DmxFrame {
         let mut frame = DmxFrame::new();
         let zeros = vec![0u8; self.count as usize * self.footprint];
-        pack_fixtures(&mut frame, self.footprint, &zeros, self.start_universe, self.start_channel);
+        pack_fixtures(
+            &mut frame,
+            self.footprint,
+            &zeros,
+            self.start_universe,
+            self.start_channel,
+        );
         frame
     }
 
@@ -150,7 +156,16 @@ impl SequentialCalibrator {
                     None => (0.0, 0.0, 0.0),
                 };
                 let (universe, channel) = self.address_of(i);
-                Led { i, u, v, w: None, universe, channel, order: self.order.clone(), conf }
+                Led {
+                    i,
+                    u,
+                    v,
+                    w: None,
+                    universe,
+                    channel,
+                    order: self.order.clone(),
+                    conf,
+                }
             })
             .collect();
 
@@ -215,11 +230,13 @@ mod tests {
         let mut cal = SequentialCalibrator::new(2, "GRB", 1, 1, 255, 32);
 
         let mut f0 = vec![0u8; w * h];
-        f0[w + 1] = 255; f0[w + 2] = 255;
+        f0[w + 1] = 255;
+        f0[w + 2] = 255;
         cal.record(&f0, w, h);
 
         let mut f1 = vec![0u8; w * h];
-        f1[8 * w + 7] = 255; f1[8 * w + 8] = 255;
+        f1[8 * w + 7] = 255;
+        f1[8 * w + 8] = 255;
         cal.record(&f1, w, h);
 
         assert!(cal.is_done());

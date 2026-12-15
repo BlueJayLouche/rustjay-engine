@@ -41,7 +41,14 @@ pub struct LaserPoint {
 impl LaserPoint {
     /// A point the beam passes through with the light off.
     pub fn blanked(x: f32, y: f32, shape: u32) -> Self {
-        Self { x, y, r: 0.0, g: 0.0, b: 0.0, shape }
+        Self {
+            x,
+            y,
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            shape,
+        }
     }
 
     /// True when this point emits no light, so the beam is travelling rather
@@ -99,7 +106,11 @@ impl LaserFrame {
                 b: unit(col[2]),
                 // The shape number rides in a colour channel but is not one:
                 // it counts strokes, so it is not clamped to a colour's range.
-                shape: if pos[2].is_finite() { pos[2].max(0.0).round() as u32 } else { 0 },
+                shape: if pos[2].is_finite() {
+                    pos[2].max(0.0).round() as u32
+                } else {
+                    0
+                },
             });
         }
         Self { points }
@@ -153,13 +164,21 @@ impl LaserFrame {
 /// A coordinate in the scan field. A shader can emit NaN, infinity or a wild
 /// magnitude; none of those belong in a galvo command.
 fn in_field(v: f32) -> f32 {
-    if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 }
+    if v.is_finite() {
+        v.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 /// A colour channel, which is off rather than undefined when the shader
 /// produced nonsense.
 fn unit(v: f32) -> f32 {
-    if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
+    if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 #[cfg(test)]
@@ -193,7 +212,17 @@ mod tests {
         let frame = LaserFrame::decode(&bytes, 2, 256);
 
         assert_eq!(frame.points.len(), 2);
-        assert_eq!(frame.points[0], LaserPoint { x: -1.0, y: 0.5, r: 1.0, g: 0.0, b: 0.0, shape: 0 });
+        assert_eq!(
+            frame.points[0],
+            LaserPoint {
+                x: -1.0,
+                y: 0.5,
+                r: 1.0,
+                g: 0.0,
+                b: 0.0,
+                shape: 0
+            }
+        );
         assert_eq!(frame.points[1].shape, 2);
     }
 
@@ -201,7 +230,10 @@ mod tests {
     #[test]
     fn a_non_finite_position_becomes_zero() {
         let bytes = buffer(
-            &[vec![[f32::NAN, f32::INFINITY, 0.0, 0.0]], vec![[1.0, 1.0, 1.0, 1.0]]],
+            &[
+                vec![[f32::NAN, f32::INFINITY, 0.0, 0.0]],
+                vec![[1.0, 1.0, 1.0, 1.0]],
+            ],
             256,
         );
 
@@ -212,7 +244,10 @@ mod tests {
 
     #[test]
     fn an_out_of_range_position_is_clamped_to_the_scan_field() {
-        let bytes = buffer(&[vec![[-40.0, 40.0, 0.0, 0.0]], vec![[1.0, 1.0, 1.0, 1.0]]], 256);
+        let bytes = buffer(
+            &[vec![[-40.0, 40.0, 0.0, 0.0]], vec![[1.0, 1.0, 1.0, 1.0]]],
+            256,
+        );
 
         let frame = LaserFrame::decode(&bytes, 1, 256);
 

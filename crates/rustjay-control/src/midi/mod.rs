@@ -459,9 +459,10 @@ impl MidiManager {
                     };
 
                     if let Some((kind, ch, sel, val)) = msg
-                        && let Ok(mut state) = state.lock() {
-                            state.handle_message(kind, ch, sel, val);
-                        }
+                        && let Ok(mut state) = state.lock()
+                    {
+                        state.handle_message(kind, ch, sel, val);
+                    }
                 },
                 (),
             )
@@ -485,10 +486,11 @@ impl MidiManager {
             log::info!("MIDI disconnected");
         }
         if self.input.is_none()
-            && let Ok(mut input) = MidiInput::new("RustJay MIDI") {
-                input.ignore(Ignore::None);
-                self.input = Some(input);
-            }
+            && let Ok(mut input) = MidiInput::new("RustJay MIDI")
+        {
+            input.ignore(Ignore::None);
+            self.input = Some(input);
+        }
         if let Ok(mut state) = self.state.lock() {
             state.selected_device = None;
             state.enabled = false;
@@ -569,7 +571,11 @@ mod tests {
         state.start_learning("pads/pad0_trig", "Pad 1 Trigger", 0.0, 1.0);
         state.handle_message(MidiMsgKind::Note, 0, 51, 100);
 
-        assert_eq!(state.mappings.len(), 1, "re-learn should replace, not append");
+        assert_eq!(
+            state.mappings.len(),
+            1,
+            "re-learn should replace, not append"
+        );
         assert_eq!(state.mappings[0].selector, 51);
     }
 }

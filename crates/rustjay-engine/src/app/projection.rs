@@ -3,9 +3,9 @@
 //! Only compiled when the `projection` feature is enabled.
 
 use rustjay_core::NotificationLevel;
+use rustjay_io::{OutputManager, RecorderCodec};
 use rustjay_projection::stage::ProjectionStage;
 use rustjay_projection::{AtlasLayout, HeadlessOutput, PixelSampler, SamplerId};
-use rustjay_io::{OutputManager, RecorderCodec};
 use std::path::Path;
 use std::sync::Arc;
 use winit::window::Window;
@@ -68,6 +68,9 @@ pub struct ProjectorOutput {
     /// Offscreen texture used for recording (copy from surface before present).
     record_texture: Option<wgpu::Texture>,
     record_manager: Option<OutputManager>,
+    /// Copy every frame into `record_texture` for the host to sample (a 3D
+    /// previs of this projector), whether or not anything is recording.
+    capture: bool,
 }
 
 impl ProjectorOutput {
@@ -155,6 +158,7 @@ impl ProjectorOutput {
             fullscreen,
             record_texture: None,
             record_manager: None,
+            capture: false,
         })
     }
 
@@ -201,7 +205,10 @@ impl ProjectorOutput {
     ) {
         let surface_texture = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(st)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(st) => st,
+            | wgpu::CurrentSurfaceTexture::Suboptimal(st) => Some(st),
+            // A hidden window takes no frames, but a capturing projector still
+            // draws, into its capture, for the host's previs.
+            _ if self.capture => None,
             err => {
                 log::warn!("Projector surface unavailable: {err:?}");
                 return;
@@ -215,13 +222,21 @@ impl ProjectorOutput {
         let active_count = self.stages.iter().filter(|s| s.is_active()).count();
         if active_count == 0 {
             queue.submit(std::iter::once(encoder.finish()));
-            queue.present(surface_texture);
+            if let Some(surface_texture) = surface_texture {
+                queue.present(surface_texture);
+            }
             return;
         }
 
-        let surface_view = surface_texture
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let final_view = match &surface_texture {
+            Some(st) => st
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor::default()),
+            None => self
+                .capture_texture(device)
+                .create_view(&wgpu::TextureViewDescriptor::default()),
+        };
+        let surface_view = &final_view;
         let views = &self.views;
 
         let mut active_idx = 0;
@@ -235,7 +250,7 @@ impl ProjectorOutput {
 
             let is_last_active = active_idx == active_count - 1;
             let out_view: &wgpu::TextureView = if is_last_active {
-                &surface_view
+                surface_view
             } else {
                 &views[active_idx % views.len()]
             };
@@ -264,42 +279,37 @@ impl ProjectorOutput {
 
         queue.submit(std::iter::once(encoder.finish()));
 
-        // Copy surface to the output texture before presenting, if any output
-        // sink (recorder, NDI, Syphon, …) is active.
-        // Guard on COPY_SRC: without it `copy_texture_to_texture` from the
-        // surface is a fatal wgpu validation error, so skip the copy instead.
         let has_output = self
             .record_manager
             .as_ref()
             .is_some_and(|m| m.has_active_output());
-        if has_output
+        // Hidden and capturing: the frame is already in the capture.
+        let Some(surface_texture) = surface_texture else {
+            if has_output
+                && let (Some(record_tex), Some(manager)) =
+                    (self.record_texture.as_ref(), self.record_manager.as_mut())
+            {
+                manager.submit_frame(record_tex, device, queue);
+            }
+            return;
+        };
+
+        // Copy surface to the output texture before presenting, if any output
+        // sink (recorder, NDI, Syphon, …) is active.
+        // Guard on COPY_SRC: without it `copy_texture_to_texture` from the
+        // surface is a fatal wgpu validation error, so skip the copy instead.
+        if (has_output || self.capture)
             && self
                 .surface_config
                 .usage
                 .contains(wgpu::TextureUsages::COPY_SRC)
         {
-            if self.record_texture.is_none() {
-                self.record_texture = Some(device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("Projector Record Texture"),
-                    size: wgpu::Extent3d {
-                        width: self.width.max(1),
-                        height: self.height.max(1),
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: self.surface_config.format,
-                    usage: wgpu::TextureUsages::COPY_DST
-                        | wgpu::TextureUsages::TEXTURE_BINDING
-                        | wgpu::TextureUsages::COPY_SRC,
-                    view_formats: &[],
-                }));
-            }
+            self.capture_texture(device);
             if let Some(ref record_tex) = self.record_texture {
-                let mut copy_encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("Projector Record Copy"),
-                });
+                let mut copy_encoder =
+                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("Projector Record Copy"),
+                    });
                 copy_encoder.copy_texture_to_texture(
                     wgpu::TexelCopyTextureInfo {
                         texture: &surface_texture.texture,
@@ -320,13 +330,50 @@ impl ProjectorOutput {
                     },
                 );
                 queue.submit(std::iter::once(copy_encoder.finish()));
-                if let Some(ref mut manager) = self.record_manager {
+                if has_output && let Some(ref mut manager) = self.record_manager {
                     manager.submit_frame(record_tex, device, queue);
                 }
             }
         }
 
         queue.present(surface_texture);
+    }
+
+    /// The texture frames are copied (or, hidden, drawn) into for recording
+    /// and capture, made at the window's size on first use.
+    fn capture_texture(&mut self, device: &wgpu::Device) -> &wgpu::Texture {
+        self.record_texture.get_or_insert_with(|| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Projector Record Texture"),
+                size: wgpu::Extent3d {
+                    width: self.width.max(1),
+                    height: self.height.max(1),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.surface_config.format,
+                usage: wgpu::TextureUsages::COPY_DST
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+        })
+    }
+
+    /// Keep a copy of every frame the projector shows, for [`Self::captured`].
+    /// Costs a full-frame copy each frame while on.
+    pub fn set_capture(&mut self, on: bool) {
+        self.capture = on;
+    }
+
+    /// The newest copy of what the projector shows, while capture is on and
+    /// a frame has been drawn. A new texture after a resize. `None` where the
+    /// surface can't be copied from (no `COPY_SRC`).
+    pub fn captured(&self) -> Option<&wgpu::Texture> {
+        self.record_texture.as_ref().filter(|_| self.capture)
     }
 
     /// The projector's output manager, lazily created. Hosts the recorder and
@@ -361,10 +408,11 @@ impl ProjectorOutput {
     /// Stop recording this projector's output (leaves other sinks running).
     pub fn stop_recording(&mut self) {
         if let Some(manager) = self.record_manager.as_mut()
-            && manager.is_recording() {
-                manager.stop_recording();
-                log::info!("Stopped projector recording");
-            }
+            && manager.is_recording()
+        {
+            manager.stop_recording();
+            log::info!("Stopped projector recording");
+        }
     }
 
     pub fn is_recording(&self) -> bool {
@@ -618,8 +666,8 @@ impl ProjectionSubsystem {
         window_attrs: winit::window::WindowAttributes,
         fullscreen_monitor: Option<usize>,
         stage_factory: impl FnOnce(&wgpu::Device, wgpu::TextureFormat) -> Vec<Box<dyn ProjectionStage>>
-            + Send
-            + 'static,
+        + Send
+        + 'static,
     ) {
         self.pending.push(PendingProjector {
             window_attrs,
@@ -639,8 +687,8 @@ impl ProjectionSubsystem {
         &mut self,
         window_attrs: winit::window::WindowAttributes,
         stage_factory: impl FnOnce(&wgpu::Device, wgpu::TextureFormat) -> Vec<Box<dyn ProjectionStage>>
-            + Send
-            + 'static,
+        + Send
+        + 'static,
     ) {
         self.pending.push(PendingProjector {
             window_attrs,
@@ -715,8 +763,8 @@ impl ProjectionSubsystem {
                 }
             };
             let caps = temp_surface.get_capabilities(adapter);
-            let format = pick_projector_format(&caps.formats)
-                .unwrap_or(wgpu::TextureFormat::Bgra8Unorm);
+            let format =
+                pick_projector_format(&caps.formats).unwrap_or(wgpu::TextureFormat::Bgra8Unorm);
             drop(temp_surface);
 
             let stages = (pending.stage_factory)(&device, format);
@@ -779,8 +827,7 @@ impl ProjectionSubsystem {
                         if let winit::keyboard::Key::Named(winit::keyboard::NamedKey::Shift) =
                             &event.logical_key
                         {
-                            *shift_pressed =
-                                event.state == winit::event::ElementState::Pressed;
+                            *shift_pressed = event.state == winit::event::ElementState::Pressed;
                         }
                         if should_toggle_projector_fullscreen(
                             &event.logical_key,
@@ -825,13 +872,34 @@ impl ProjectionSubsystem {
         self.headless_managers.push(None);
     }
 
+    /// At quit: finish every projector's and headless output's recording and
+    /// stop their senders. On macOS the process ends straight after the event
+    /// loop's `exiting`, so nothing is dropped: a Syphon server never told its
+    /// clients it had gone, and a take with audio was never muxed.
+    pub fn shutdown(&mut self) {
+        let device = self.device.clone();
+        let managers = self
+            .projectors
+            .iter_mut()
+            .chain(self.previews.iter_mut())
+            .filter_map(|p| p.record_manager.as_mut())
+            .chain(self.headless_managers.iter_mut().flatten());
+        for manager in managers {
+            if let Some(device) = &device {
+                manager.drain_readback(device);
+            }
+            manager.shutdown();
+        }
+    }
+
     pub fn remove_headless_output(&mut self, index: usize) {
         if index < self.headless_outputs.len() {
             self.headless_outputs.remove(index);
             if index < self.headless_managers.len()
-                && let Some(mut mgr) = self.headless_managers.remove(index) {
-                    mgr.shutdown();
-                }
+                && let Some(mut mgr) = self.headless_managers.remove(index)
+            {
+                mgr.shutdown();
+            }
         }
     }
 
@@ -861,7 +929,8 @@ impl ProjectionSubsystem {
         };
         let id = SamplerId(self.next_sampler_id);
         self.next_sampler_id += 1;
-        self.sampler_outputs.insert(id, PixelSampler::new(&device, layout));
+        self.sampler_outputs
+            .insert(id, PixelSampler::new(&device, layout));
         Some(id)
     }
 
@@ -913,9 +982,10 @@ impl ProjectionSubsystem {
         const MIN_INTERVAL: std::time::Duration = std::time::Duration::from_micros(16_666); // ~60 Hz
         let now = std::time::Instant::now();
         if let Some(last) = self.last_render
-            && now.duration_since(last) < MIN_INTERVAL {
-                return;
-            }
+            && now.duration_since(last) < MIN_INTERVAL
+        {
+            return;
+        }
         self.last_render = Some(now);
         for proj in &mut self.projectors {
             proj.render(device, queue, source_view, source_texture, source_size);
@@ -924,7 +994,13 @@ impl ProjectionSubsystem {
             preview.render(device, queue, source_view, source_texture, source_size);
         }
         for i in 0..self.headless_outputs.len() {
-            self.headless_outputs[i].render(device, queue, source_view, source_texture, source_size);
+            self.headless_outputs[i].render(
+                device,
+                queue,
+                source_view,
+                source_texture,
+                source_size,
+            );
             // The BGRA offscreen feeds the recorder and every sender directly,
             // no swizzle. `submit_frame` does its own async readback for the
             // CPU-path sinks (NDI/V4L2/recorder) and hands Syphon the texture.
@@ -955,7 +1031,9 @@ impl ProjectionSubsystem {
         fps: f32,
         codec: RecorderCodec,
     ) -> anyhow::Result<()> {
-        let proj = self.projectors.get_mut(index)
+        let proj = self
+            .projectors
+            .get_mut(index)
             .ok_or_else(|| anyhow::anyhow!("Projector index {index} out of range"))?;
         proj.start_recording(path, fps, codec)
     }
@@ -979,7 +1057,9 @@ impl ProjectionSubsystem {
     }
 
     pub fn is_projector_fullscreen(&self, index: usize) -> Option<bool> {
-        self.projectors.get(index).map(ProjectorOutput::is_fullscreen)
+        self.projectors
+            .get(index)
+            .map(ProjectorOutput::is_fullscreen)
     }
 
     // ── Projector output senders (NDI / Syphon / Spout / V4L2) ──────────────
@@ -1002,6 +1082,21 @@ impl ProjectionSubsystem {
 
     pub fn is_projector_ndi(&self, index: usize) -> bool {
         self.projectors.get(index).is_some_and(|p| p.is_ndi())
+    }
+
+    /// Keep a copy of projector `index`'s every frame, for
+    /// [`Self::projector_capture`]. Projectors are rendered after the host's
+    /// own render, so the copy is a frame behind.
+    pub fn set_projector_capture(&mut self, index: usize, on: bool) {
+        if let Some(proj) = self.projectors.get_mut(index) {
+            proj.set_capture(on);
+        }
+    }
+
+    /// The newest copy of what projector `index` shows, while its capture is
+    /// on. See [`ProjectorOutput::captured`].
+    pub fn projector_capture(&self, index: usize) -> Option<&wgpu::Texture> {
+        self.projectors.get(index)?.captured()
     }
 
     #[cfg(target_os = "macos")]
@@ -1072,12 +1167,16 @@ impl ProjectionSubsystem {
         self.projectors.get(index).is_some_and(|p| p.is_v4l2())
     }
 
+    /// Record headless output `index` to `path`. `audio_device` (an input
+    /// device's name, as the audio settings list it) captures live audio into
+    /// the same file; `None` records silent.
     pub fn start_headless_recording(
         &mut self,
         index: usize,
         path: &Path,
         fps: f32,
         codec: RecorderCodec,
+        audio_device: Option<&str>,
     ) -> anyhow::Result<()> {
         let [width, height] = self
             .headless_outputs
@@ -1090,12 +1189,17 @@ impl ProjectionSubsystem {
         if mgr.is_recording() {
             return Ok(());
         }
-        mgr.start_recording(path, width, height, fps, codec, None)?;
+        mgr.start_recording(path, width, height, fps, codec, audio_device)?;
         log::info!(
-            "Started headless recording {}x{} @ {:.2} fps → {}",
+            "Started headless recording {}x{} @ {:.2} fps{} → {}",
             width,
             height,
             fps,
+            if audio_device.is_some() {
+                " with audio"
+            } else {
+                ""
+            },
             path.display()
         );
         Ok(())
@@ -1256,11 +1360,8 @@ mod tests {
             "Projector \"Kovvboj Projector 2 - Stage Right\" surface creation failed: adapter unavailable"
         );
 
-        let fallback = ProjectionNotification::monitor_fallback(
-            "Kovvboj Projector 2 - Stage Right",
-            3,
-            2,
-        );
+        let fallback =
+            ProjectionNotification::monitor_fallback("Kovvboj Projector 2 - Stage Right", 3, 2);
         assert_eq!(fallback.level, NotificationLevel::Warning);
         assert_eq!(
             fallback.message,

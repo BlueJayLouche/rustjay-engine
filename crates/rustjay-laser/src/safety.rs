@@ -56,7 +56,11 @@ pub struct Safety {
 
 impl Default for Safety {
     fn default() -> Self {
-        Self { armed: false, min_lit_extent: MIN_LIT_EXTENT, blocked: Some(Blocked::Disarmed) }
+        Self {
+            armed: false,
+            min_lit_extent: MIN_LIT_EXTENT,
+            blocked: Some(Blocked::Disarmed),
+        }
     }
 }
 
@@ -102,11 +106,20 @@ mod tests {
     use crate::frame::LaserPoint;
 
     fn lit(x: f32, y: f32) -> LaserPoint {
-        LaserPoint { x, y, r: 1.0, g: 1.0, b: 1.0, shape: 0 }
+        LaserPoint {
+            x,
+            y,
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            shape: 0,
+        }
     }
 
     fn line() -> LaserFrame {
-        LaserFrame { points: vec![lit(-0.5, 0.0), lit(0.5, 0.0)] }
+        LaserFrame {
+            points: vec![lit(-0.5, 0.0), lit(0.5, 0.0)],
+        }
     }
 
     #[test]
@@ -137,7 +150,9 @@ mod tests {
     fn a_parked_beam_is_blocked_even_when_armed() {
         let mut safety = Safety::default();
         safety.arm();
-        let parked = LaserFrame { points: vec![lit(0.0, 0.0); 500] };
+        let parked = LaserFrame {
+            points: vec![lit(0.0, 0.0); 500],
+        };
 
         assert!(safety.gate(&parked, true).is_none());
         assert_eq!(safety.blocked, Some(Blocked::ScanFail));
@@ -167,7 +182,9 @@ mod tests {
     fn a_fully_blanked_frame_passes_because_it_emits_nothing() {
         let mut safety = Safety::default();
         safety.arm();
-        let dark = LaserFrame { points: vec![LaserPoint::blanked(0.0, 0.0, 0); 500] };
+        let dark = LaserFrame {
+            points: vec![LaserPoint::blanked(0.0, 0.0, 0); 500],
+        };
 
         assert!(safety.gate(&dark, true).is_some());
     }

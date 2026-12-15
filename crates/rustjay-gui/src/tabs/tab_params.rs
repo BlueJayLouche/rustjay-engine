@@ -110,9 +110,16 @@ impl ControlGui {
             let active_lfos = {
                 let state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
                 let mod_eng = state.modulation.lock().unwrap_or_else(|e| e.into_inner());
-                mod_eng.sources.iter().filter(|e| {
-                    matches!(e.source, rustjay_core::modulation::ModulationSource::LFO { enabled: true, .. })
-                }).count()
+                mod_eng
+                    .sources
+                    .iter()
+                    .filter(|e| {
+                        matches!(
+                            e.source,
+                            rustjay_core::modulation::ModulationSource::LFO { enabled: true, .. }
+                        )
+                    })
+                    .count()
             };
             if active_lfos > 0 {
                 ui.same_line();

@@ -16,12 +16,14 @@ members = [
     "crates/rustjay-lighting",
     "crates/rustjay-ledmap",
     "crates/rustjay-laser",
+    "crates/rustjay-spatial",
     "crates/ledmap-studio",
     "examples/template",
     "examples/delta",
     "examples/waaaves",
     "examples/sputnik",
     "examples/flux",
+    "examples/spatial",
     "examples/webapp",
     "examples/isf-example",
     "examples/delta-egui",
@@ -30,6 +32,7 @@ members = [
     "examples/decklink",
     "examples/videowall",
     "examples/vp404",
+    "xtask",
 ]
 resolver = "3"
 
@@ -62,9 +65,9 @@ imgui-wgpu          = { package = "rustjay-imgui-wgpu", path = "vendor/imgui-wgp
 imgui-winit-support = "0.13"
 # 0.37 made default_fonts opt-in and split the symbol fonts (⚙ ✖ …) into
 # monochrome_emoji_fonts; these two restore 0.36's font set. Without them text panics.
-egui                = { version = "0.37", features = ["default_fonts", "monochrome_emoji_fonts"] }
-egui-wgpu           = "0.37"
-egui-winit          = "0.37"
+egui                = { version = "0.38", features = ["default_fonts", "monochrome_emoji_fonts"] }
+egui-wgpu           = "0.38"
+egui-winit          = "0.38"
 
 # Audio
 cpal    = "0.18"
@@ -103,6 +106,7 @@ rustjay-api     = { path = "crates/rustjay-api",     version = "0.2.0" }
 rustjay-projection = { path = "crates/rustjay-projection", version = "0.2.0" }
 rustjay-lighting   = { path = "crates/rustjay-lighting",   version = "0.1.0" }
 rustjay-ledmap     = { path = "crates/rustjay-ledmap",     version = "0.1.0" }
+rustjay-spatial    = { path = "crates/rustjay-spatial",    version = "0.1.0" }
 syphon-core     = "0.4.1"
 syphon-wgpu     = "0.4.3"
 

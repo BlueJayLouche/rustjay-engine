@@ -5,8 +5,8 @@
 
 use crate::params::{ParamType, ParameterDescriptor};
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 /// FFT frequency bands (8-band spectrum)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -589,10 +589,7 @@ pub fn remove_route(modulation: &Mutex<crate::modulation::ModulationEngine>, sou
 }
 
 /// Remove every route driving `param_id`, source and assignment alike.
-pub fn clear_routes_for(
-    modulation: &Mutex<crate::modulation::ModulationEngine>,
-    param_id: &str,
-) {
+pub fn clear_routes_for(modulation: &Mutex<crate::modulation::ModulationEngine>, param_id: &str) {
     let mut mod_eng = modulation.lock().unwrap_or_else(|e| e.into_inner());
     let uuids: Vec<String> = mod_eng
         .assignments
@@ -614,10 +611,7 @@ pub fn clear_routes_for(
 /// Only touches route-derived sources (`route_*`). An `AudioBand` a user bound
 /// by hand through the MOD popup is theirs, and the global switch must leave it
 /// alone.
-pub fn set_routing_enabled(
-    modulation: &Mutex<crate::modulation::ModulationEngine>,
-    on: bool,
-) {
+pub fn set_routing_enabled(modulation: &Mutex<crate::modulation::ModulationEngine>, on: bool) {
     use crate::modulation::ModulationSource;
     let mut mod_eng = modulation.lock().unwrap_or_else(|e| e.into_inner());
     for entry in mod_eng.sources.iter_mut() {
@@ -735,7 +729,9 @@ mod tests {
         let mut matrix = RoutingMatrix::new();
         for _ in 0..12 {
             assert!(
-                matrix.add_route(FftBand::Bass, ModulationTarget::Brightness).is_some(),
+                matrix
+                    .add_route(FftBand::Bass, ModulationTarget::Brightness)
+                    .is_some(),
                 "a route below the cap must be accepted"
             );
         }
@@ -750,7 +746,11 @@ mod tests {
             matrix.add_route(FftBand::Bass, ModulationTarget::Brightness);
         }
         assert!(!matrix.can_add_route());
-        assert!(matrix.add_route(FftBand::Bass, ModulationTarget::Brightness).is_none());
+        assert!(
+            matrix
+                .add_route(FftBand::Bass, ModulationTarget::Brightness)
+                .is_none()
+        );
     }
 
     /// A preset written when `max_routes` was a serialised field still loads,
@@ -778,10 +778,7 @@ mod tests {
         assert_eq!(engine.sources.len(), 2);
         assert!(engine.has_source("route_0"));
         assert!(engine.has_source("route_1"));
-        assert_eq!(
-            engine.assignments.values().map(Vec::len).sum::<usize>(),
-            2
-        );
+        assert_eq!(engine.assignments.values().map(Vec::len).sum::<usize>(), 2);
         assert!(engine.has_modulation("brightness"));
         assert!(engine.has_modulation("spin"));
     }
@@ -824,7 +821,9 @@ mod tests {
         route.release = 0.2;
 
         let engine = matrix.to_modulation_engine();
-        let entry = engine.find_source_by_uuid("route_0").expect("migrated source");
+        let entry = engine
+            .find_source_by_uuid("route_0")
+            .expect("migrated source");
         match &entry.source {
             crate::modulation::ModulationSource::AudioBand {
                 attack, smoothing, ..

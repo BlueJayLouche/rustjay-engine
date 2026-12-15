@@ -9,7 +9,7 @@
 //! Playback loop (app side): read back the output texture to BGRA8, then
 //! `point_map.sample(&bgra, w, h)` → `DmxSender::submit(frame)`.
 
-use rustjay_lighting::{DmxFrame, DMX_UNIVERSE_SIZE};
+use rustjay_lighting::{DMX_UNIVERSE_SIZE, DmxFrame};
 
 use crate::format::LedMap;
 
@@ -75,7 +75,10 @@ impl PointMap {
                 })
             })
             .collect();
-        Self { points, placement: None }
+        Self {
+            points,
+            placement: None,
+        }
     }
 
     /// Convenience: load a `ledmap.json` and build the sampler.
@@ -164,19 +167,26 @@ fn bilerp(q: &[[f32; 2]; 4], u: f32, v: f32) -> (f32, f32) {
         q[3][0] + (q[2][0] - q[3][0]) * u,
         q[3][1] + (q[2][1] - q[3][1]) * u,
     ];
-    (top[0] + (bot[0] - top[0]) * v, top[1] + (bot[1] - top[1]) * v)
+    (
+        top[0] + (bot[0] - top[0]) * v,
+        top[1] + (bot[1] - top[1]) * v,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format::{Led, Source, Space, LEDMAP_VERSION};
+    use crate::format::{LEDMAP_VERSION, Led, Source, Space};
 
     fn map_with(leds: Vec<Led>) -> LedMap {
         LedMap {
             version: LEDMAP_VERSION,
             space: Space::Canvas2d,
-            source: Source { tool: "t".into(), captured: "t".into(), image_wh: [2, 2] },
+            source: Source {
+                tool: "t".into(),
+                captured: "t".into(),
+                image_wh: [2, 2],
+            },
             leds,
         }
     }
@@ -191,9 +201,27 @@ mod tests {
         ];
         let leds = vec![
             // LED 0 at far left (red), GRB at universe 1 ch 1.
-            Led { i: 0, u: 0.0, v: 0.0, w: None, universe: 1, channel: 1, order: "GRB".into(), conf: 1.0 },
+            Led {
+                i: 0,
+                u: 0.0,
+                v: 0.0,
+                w: None,
+                universe: 1,
+                channel: 1,
+                order: "GRB".into(),
+                conf: 1.0,
+            },
             // LED 1 at far right (green), GRB at universe 1 ch 7 (non-contiguous).
-            Led { i: 1, u: 1.0, v: 0.0, w: None, universe: 1, channel: 7, order: "GRB".into(), conf: 1.0 },
+            Led {
+                i: 1,
+                u: 1.0,
+                v: 0.0,
+                w: None,
+                universe: 1,
+                channel: 7,
+                order: "GRB".into(),
+                conf: 1.0,
+            },
         ];
         let pm = PointMap::from_ledmap(&map_with(leds));
         let frame = pm.sample(&bgra, 2, 1);
@@ -209,7 +237,14 @@ mod tests {
     fn rgbw_white_is_min_channel() {
         let bgra = [40, 80, 200, 255]; // B=40 G=80 R=200
         let leds = vec![Led {
-            i: 0, u: 0.0, v: 0.0, w: None, universe: 2, channel: 1, order: "RGBW".into(), conf: 1.0,
+            i: 0,
+            u: 0.0,
+            v: 0.0,
+            w: None,
+            universe: 2,
+            channel: 1,
+            order: "RGBW".into(),
+            conf: 1.0,
         }];
         let pm = PointMap::from_ledmap(&map_with(leds));
         let frame = pm.sample(&bgra, 1, 1);
@@ -226,7 +261,14 @@ mod tests {
             0, 255, 0, 255, // (1,0) green
         ];
         let leds = vec![Led {
-            i: 0, u: 0.0, v: 0.0, w: None, universe: 1, channel: 1, order: "RGB".into(), conf: 1.0,
+            i: 0,
+            u: 0.0,
+            v: 0.0,
+            w: None,
+            universe: 1,
+            channel: 1,
+            order: "RGB".into(),
+            conf: 1.0,
         }];
         let mut pm = PointMap::from_ledmap(&map_with(leds));
         // No placement → samples left (red): R=255.
@@ -241,7 +283,14 @@ mod tests {
     #[test]
     fn undersized_frame_is_empty() {
         let leds = vec![Led {
-            i: 0, u: 0.0, v: 0.0, w: None, universe: 1, channel: 1, order: "RGB".into(), conf: 1.0,
+            i: 0,
+            u: 0.0,
+            v: 0.0,
+            w: None,
+            universe: 1,
+            channel: 1,
+            order: "RGB".into(),
+            conf: 1.0,
         }];
         let pm = PointMap::from_ledmap(&map_with(leds));
         let frame = pm.sample(&[0, 0, 0], 4, 4); // too small

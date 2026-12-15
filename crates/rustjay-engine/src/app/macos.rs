@@ -26,7 +26,7 @@ pub fn set_proxy(proxy: EventLoopProxy<WindowAction>) {
 }
 
 pub fn setup_macos_app_delegate() {
-    use objc::runtime::{class_addMethod, Class, Object, Sel, BOOL, NO, YES};
+    use objc::runtime::{BOOL, Class, NO, Object, Sel, YES, class_addMethod};
     use objc::{sel, sel_impl};
     use std::mem;
     use std::os::raw::c_char;
@@ -48,9 +48,10 @@ pub fn setup_macos_app_delegate() {
         // Only show windows when none are currently visible; clicking the
         // Dock icon when windows are already on screen is a no-op.
         if has_visible_windows == NO
-            && let Some(proxy) = PROXY.get() {
-                let _ = proxy.send_event(WindowAction::RecreateWindows);
-            }
+            && let Some(proxy) = PROXY.get()
+        {
+            let _ = proxy.send_event(WindowAction::RecreateWindows);
+        }
         YES
     }
 

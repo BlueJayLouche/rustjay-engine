@@ -15,8 +15,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use rustjay_core::{EffectPlugin, EngineState, RenderHookCtx, Vertex};
-use wgpu::util::DeviceExt as _;
 use rustjay_isf::{IsfEffect, IsfState};
+use wgpu::util::DeviceExt as _;
 
 /// Render size. Overridable so a shader can be timed at the reduced resolution
 /// a quality setting would actually give it.
@@ -26,7 +26,10 @@ static HEIGHT: std::sync::LazyLock<u32> =
     std::sync::LazyLock::new(|| env_u32("ISF_BENCH_HEIGHT", 720));
 
 fn env_u32(key: &str, default: u32) -> u32 {
-    std::env::var(key).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+    std::env::var(key)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }
 const WARMUP: u32 = 10;
 const FRAMES: u32 = 60;
@@ -142,7 +145,11 @@ fn init_gpu() -> Result<Gpu, String> {
         &queue,
         &wgpu::TextureDescriptor {
             label: Some("test pattern"),
-            size: wgpu::Extent3d { width: *WIDTH, height: *HEIGHT, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: *WIDTH,
+                height: *HEIGHT,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -255,7 +262,9 @@ fn render_frame(
 fn save_png(gpu: &Gpu, path: &std::path::Path) -> Result<(), String> {
     let mut encoder = gpu
         .device
-        .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("thumb") });
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("thumb"),
+        });
     encoder.copy_texture_to_buffer(
         wgpu::TexelCopyTextureInfo {
             texture: &gpu.target,

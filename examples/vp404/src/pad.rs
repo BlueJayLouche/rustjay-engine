@@ -267,7 +267,11 @@ impl Pad {
                 } else {
                     1.0
                 };
-                if self.speed < 0.0 { -rate } else { rate }
+                if self.speed < 0.0 {
+                    -rate
+                } else {
+                    rate
+                }
             }
         }
     }

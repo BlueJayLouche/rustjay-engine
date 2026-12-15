@@ -2,8 +2,8 @@
 //! from a Blackmagic Design DeckLink device via a minimal Windows COM wrapper.
 
 use rustjay_core::{EffectInput, EffectInstance, EngineState, RenderCtx, RenderTarget};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 extern "C" {
     fn decklink_init(device_index: i32) -> i32;
@@ -40,7 +40,8 @@ fn capture_thread(sender: crossbeam::channel::Sender<FrameData>, stop: Arc<Atomi
         let mut row_bytes = 0i32;
         let mut data: *mut u8 = std::ptr::null_mut();
 
-        let got_frame = unsafe { decklink_get_frame(&mut width, &mut height, &mut row_bytes, &mut data) };
+        let got_frame =
+            unsafe { decklink_get_frame(&mut width, &mut height, &mut row_bytes, &mut data) };
 
         if got_frame == 1 && !data.is_null() {
             let size = (row_bytes as usize) * (height as usize);

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crossbeam::channel::{bounded, RecvTimeoutError, Sender};
+use crossbeam::channel::{RecvTimeoutError, Sender, bounded};
 
 use crate::dmx::DmxFrame;
 use crate::transport::DmxTransport;
@@ -134,8 +134,12 @@ mod tests {
         frame.universe_mut(1)[0] = 42;
         sender.submit(frame);
 
-        // Let several ticks fire; the same value should be re-sent (keep-alive).
-        std::thread::sleep(Duration::from_millis(80));
+        // Wait for several ticks; the same value should be re-sent (keep-alive).
+        // Poll instead of a fixed sleep: a loaded CI runner can miss 16 ms ticks.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while sent.lock().unwrap().len() < 3 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         sender.shutdown();
 
         let values = sent.lock().unwrap();
@@ -144,7 +148,10 @@ mod tests {
             "expected multiple keep-alive sends, got {}",
             values.len()
         );
-        assert!(values.iter().all(|&v| v == 42), "all sends carry latest frame");
+        assert!(
+            values.iter().all(|&v| v == 42),
+            "all sends carry latest frame"
+        );
     }
 
     #[test]

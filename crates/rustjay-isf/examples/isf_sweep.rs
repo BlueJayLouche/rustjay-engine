@@ -71,7 +71,9 @@ fn loop_iterations_hint(src: &str) -> usize {
     while let Some(i) = rest.find("for") {
         rest = &rest[i + 3..];
         let Some(open) = rest.find('(') else { break };
-        let Some(close) = rest[open..].find(')') else { break };
+        let Some(close) = rest[open..].find(')') else {
+            break;
+        };
         let header = &rest[open + 1..open + close];
         // The condition is the middle `;`-separated clause.
         if let Some(cond) = header.split(';').nth(1)
@@ -156,8 +158,14 @@ fn metrics(src: &str) -> Metrics {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let corpus = PathBuf::from(args.next().expect("usage: isf_sweep <corpus_dir> <out_json>"));
-    let out_path = PathBuf::from(args.next().expect("usage: isf_sweep <corpus_dir> <out_json>"));
+    let corpus = PathBuf::from(
+        args.next()
+            .expect("usage: isf_sweep <corpus_dir> <out_json>"),
+    );
+    let out_path = PathBuf::from(
+        args.next()
+            .expect("usage: isf_sweep <corpus_dir> <out_json>"),
+    );
 
     let mut files = Vec::new();
     collect(&corpus, &mut files);
@@ -169,7 +177,11 @@ fn main() {
     let mut top: Vec<(f64, String)> = Vec::new();
 
     for path in &files {
-        let rel = path.strip_prefix(&corpus).unwrap_or(path).to_string_lossy().to_string();
+        let rel = path
+            .strip_prefix(&corpus)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .to_string();
         let name = path.file_name().unwrap().to_string_lossy().to_string();
         // Read first so metrics are available even when compilation fails.
         let src = std::fs::read_to_string(path).map_err(|e| format!("read: {e}"));
@@ -185,29 +197,29 @@ fn main() {
             "status": status,
         });
         if let Ok(src) = &src {
-                let m = metrics(src);
-                // ponytail: naive static-cost heuristic — substring counts
-                // weighted by gut feel. Ceiling: it ignores branches, divergent
-                // loops and actual GPU behavior; upgrade path is real GPU
-                // timing per shader.
-                let score = m.texture_samples as f64 * 10.0
-                    + m.loop_count as f64 * 5.0
-                    + m.loop_iterations_hint as f64 * 2.0
-                    + m.noise_calls as f64 * 8.0
-                    + m.transcendentals as f64
-                    + m.loc as f64 * 0.1;
-                let multi_pass = rustjay_isf::header::parse(src)
-                    .map(|isf| isf.passes.len() > 1)
-                    .ok();
-                entry["texture_samples"] = m.texture_samples.into();
-                entry["loop_count"] = m.loop_count.into();
-                entry["loop_iterations_hint"] = m.loop_iterations_hint.into();
-                entry["noise_calls"] = m.noise_calls.into();
-                entry["transcendentals"] = m.transcendentals.into();
-                entry["loc"] = m.loc.into();
-                entry["static_score"] = ((score * 10.0).round() / 10.0).into();
-                entry["multi_pass"] = multi_pass.into();
-                top.push((score, rel.clone()));
+            let m = metrics(src);
+            // ponytail: naive static-cost heuristic — substring counts
+            // weighted by gut feel. Ceiling: it ignores branches, divergent
+            // loops and actual GPU behavior; upgrade path is real GPU
+            // timing per shader.
+            let score = m.texture_samples as f64 * 10.0
+                + m.loop_count as f64 * 5.0
+                + m.loop_iterations_hint as f64 * 2.0
+                + m.noise_calls as f64 * 8.0
+                + m.transcendentals as f64
+                + m.loc as f64 * 0.1;
+            let multi_pass = rustjay_isf::header::parse(src)
+                .map(|isf| isf.passes.len() > 1)
+                .ok();
+            entry["texture_samples"] = m.texture_samples.into();
+            entry["loop_count"] = m.loop_count.into();
+            entry["loop_iterations_hint"] = m.loop_iterations_hint.into();
+            entry["noise_calls"] = m.noise_calls.into();
+            entry["transcendentals"] = m.transcendentals.into();
+            entry["loc"] = m.loc.into();
+            entry["static_score"] = ((score * 10.0).round() / 10.0).into();
+            entry["multi_pass"] = multi_pass.into();
+            top.push((score, rel.clone()));
         }
         match status {
             "ok" => ok += 1,
@@ -234,7 +246,10 @@ fn main() {
         .expect("write report");
 
     println!("=== sweep {} ===", corpus.display());
-    println!("{ok}/{total} OK ({:.1}%)", ok as f64 / total.max(1) as f64 * 100.0);
+    println!(
+        "{ok}/{total} OK ({:.1}%)",
+        ok as f64 / total.max(1) as f64 * 100.0
+    );
     let mut cats: Vec<_> = categories.iter().collect();
     cats.sort_by_key(|(_, n)| std::cmp::Reverse(**n));
     for (cat, n) in cats {

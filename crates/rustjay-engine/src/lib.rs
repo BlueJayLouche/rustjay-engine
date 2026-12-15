@@ -25,13 +25,13 @@ pub use rustjay_core::{
 #[cfg(feature = "link")]
 pub use rustjay_core::{LinkCommand, LinkState};
 #[cfg(feature = "egui")]
+pub use rustjay_gui::AnyEguiShell;
+#[cfg(feature = "egui")]
 pub use rustjay_gui::AnyEguiTab;
 pub use rustjay_gui::{AnyGuiTab, BuiltinTab};
-#[cfg(feature = "egui")]
-pub use rustjay_gui::AnyEguiShell;
-pub use rustjay_render::PreviousFrameTexture;
 /// Audio capture devices the disk recorder can record from (see `OutputCommand::StartRecording`).
 pub use rustjay_io::list_audio_devices;
+pub use rustjay_render::PreviousFrameTexture;
 
 use anyhow::Result;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -42,11 +42,13 @@ static WINDOW_ICON: OnceLock<winit::window::Icon> = OnceLock::new();
 /// [`window_attributes`] (the engine's own windows included). Call before `run*`.
 /// Windows + X11 only — macOS takes the bundle's `.icns`, Wayland a `.desktop` file.
 pub fn set_window_icon(png: &[u8]) {
-    let icon = image::load_from_memory(png).map_err(|e| e.to_string()).and_then(|img| {
-        let img = img.into_rgba8();
-        let (w, h) = img.dimensions();
-        winit::window::Icon::from_rgba(img.into_raw(), w, h).map_err(|e| e.to_string())
-    });
+    let icon = image::load_from_memory(png)
+        .map_err(|e| e.to_string())
+        .and_then(|img| {
+            let img = img.into_rgba8();
+            let (w, h) = img.dimensions();
+            winit::window::Icon::from_rgba(img.into_raw(), w, h).map_err(|e| e.to_string())
+        });
     match icon {
         Ok(icon) => {
             let _ = WINDOW_ICON.set(icon);
@@ -76,28 +78,35 @@ pub fn run<P: EffectPlugin>(plugin: P) -> Result<()> {
     run_with_tabs(plugin, vec![])
 }
 
-/// Parse `--web-token <token>` and `--bind <host>` from `std::env::args()` and
-/// apply them to the engine state before the app starts.
-fn apply_cli_args(state: &mut EngineState) {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
+/// Apply the launch flags to the engine state:
+///
+/// - `--web`: start the web control server (and the REST API, with `api`) at launch
+/// - `--web-port <port>`, `--bind <host>`, `--web-token <token>`: where it
+///   listens and the token it asks for
+///
+/// Called at the end of [`config::Settings::apply_to_state`], so a flag wins
+/// over the saved settings it would otherwise be overwritten by.
+pub(crate) fn apply_cli_args(state: &mut EngineState, args: impl IntoIterator<Item = String>) {
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--web" => state.web_command = rustjay_core::WebCommand::Start,
             "--web-token" => {
-                i += 1;
-                if i < args.len() {
-                    state.web_token = args[i].clone();
+                if let Some(token) = args.next() {
+                    state.web_token = token;
                 }
             }
             "--bind" => {
-                i += 1;
-                if i < args.len() {
-                    state.web_host = args[i].clone();
+                if let Some(host) = args.next() {
+                    state.web_host = host;
                 }
             }
+            "--web-port" => match args.next().map(|p| p.parse()) {
+                Some(Ok(port)) => state.web_port = port,
+                _ => log::warn!("--web-port wants a port number; keeping {}", state.web_port),
+            },
             _ => {}
         }
-        i += 1;
     }
 }
 
@@ -116,8 +125,7 @@ fn apply_cli_args(state: &mut EngineState) {
 /// }
 /// ```
 pub fn run_with_tabs<P: EffectPlugin>(plugin: P, tabs: Vec<Box<dyn AnyGuiTab>>) -> Result<()> {
-    let mut state = EngineState::new();
-    apply_cli_args(&mut state);
+    let state = EngineState::new();
     let shared_state = Arc::new(Mutex::new(state));
     app::run_app(shared_state, plugin, tabs, false)
 }
@@ -146,8 +154,7 @@ pub fn run_with_projection<P: EffectPlugin, F: FnOnce(&mut ProjectionSubsystem)>
     tabs: Vec<Box<dyn AnyGuiTab>>,
     setup: F,
 ) -> Result<()> {
-    let mut state = EngineState::new();
-    apply_cli_args(&mut state);
+    let state = EngineState::new();
     let shared_state = Arc::new(Mutex::new(state));
     app::run_app_with_projection(shared_state, plugin, tabs, false, setup)
 }
@@ -169,8 +176,7 @@ pub fn run_headless_with_tabs<P: EffectPlugin>(
     plugin: P,
     tabs: Vec<Box<dyn AnyGuiTab>>,
 ) -> Result<()> {
-    let mut state = EngineState::new();
-    apply_cli_args(&mut state);
+    let state = EngineState::new();
     let shared_state = Arc::new(Mutex::new(state));
     app::run_app(shared_state, plugin, tabs, true)
 }
@@ -194,8 +200,7 @@ pub fn run_with_egui_tabs<P: EffectPlugin>(
     plugin: P,
     tabs: Vec<Box<dyn AnyEguiTab>>,
 ) -> Result<()> {
-    let mut state = EngineState::new();
-    apply_cli_args(&mut state);
+    let state = EngineState::new();
     let shared_state = Arc::new(Mutex::new(state));
     app::run_egui_app(shared_state, plugin, tabs, None)
 }
@@ -222,8 +227,7 @@ pub fn run_with_egui_shell<P: EffectPlugin>(
     plugin: P,
     shell: Box<dyn rustjay_gui::AnyEguiShell>,
 ) -> Result<()> {
-    let mut state = EngineState::new();
-    apply_cli_args(&mut state);
+    let state = EngineState::new();
     let shared_state = Arc::new(Mutex::new(state));
     app::run_egui_app(shared_state, plugin, Vec::new(), Some(shell))
 }
@@ -238,8 +242,7 @@ pub fn run_with_projection_egui_shell<P: EffectPlugin, F: FnOnce(&mut Projection
     shell: Box<dyn rustjay_gui::AnyEguiShell>,
     setup: F,
 ) -> Result<()> {
-    let mut state = EngineState::new();
-    apply_cli_args(&mut state);
+    let state = EngineState::new();
     let shared_state = Arc::new(Mutex::new(state));
     app::run_egui_app_with_projection(shared_state, plugin, Vec::new(), Some(shell), false, setup)
 }
@@ -273,8 +276,7 @@ pub fn run_with_projection_egui_tabs<P: EffectPlugin, F: FnOnce(&mut ProjectionS
     tabs: Vec<Box<dyn AnyEguiTab>>,
     setup: F,
 ) -> Result<()> {
-    let mut state = EngineState::new();
-    apply_cli_args(&mut state);
+    let state = EngineState::new();
     let shared_state = Arc::new(Mutex::new(state));
     app::run_egui_app_with_projection(shared_state, plugin, tabs, None, false, setup)
 }
@@ -304,25 +306,25 @@ where
 
 pub mod prelude {
     #[cfg(feature = "gles2")]
-    pub use crate::gles2::{run_gles2_headless_with_tabs, Gles2Effect};
+    pub use crate::gles2::{Gles2Effect, run_gles2_headless_with_tabs};
     #[cfg(feature = "drm-gles2")]
     pub use crate::run_drm_gles2_headless_with_tabs;
+    pub use crate::{run, run_headless, run_headless_with_tabs, run_with_tabs};
     #[cfg(feature = "egui")]
     pub use crate::{run_with_egui_shell, run_with_egui_tabs};
     #[cfg(all(feature = "projection", feature = "egui"))]
     pub use crate::{run_with_projection_egui_shell, run_with_projection_egui_tabs};
-    pub use crate::{run, run_headless, run_headless_with_tabs, run_with_tabs};
     pub use rustjay_core::{
-        beat_division_to_hz, working_format, AudioCommand, EffectPlugin, EngineState, GuiTab,
+        AudioCommand, BEAT_DIVISION_NAMES, BEAT_DIVISIONS, EffectPlugin, EngineState, GuiTab,
         HsbParams, InputCommand, InputType, Lfo, LfoBank, LfoTarget, LinkCommand, MeshDescriptor,
         MeshTopology, MidiCommand, ModulationSource, OscCommand, OutputCommand, ParamCategory,
         ParamType, ParameterDescriptor, Pass, PassInput, PresetCommand, ProDjCommand, RenderGraph,
-        RenderHookCtx, Vertex, Waveform, WebCommand, BEAT_DIVISIONS, BEAT_DIVISION_NAMES,
+        RenderHookCtx, Vertex, Waveform, WebCommand, beat_division_to_hz, working_format,
     };
     #[cfg(feature = "egui")]
     pub use rustjay_gui::{
-        apply_param_map_overlay, key_color_picker, map_mode_active, param_map_overlay,
-        param_slider, param_slider_int, AnyEguiShell, AnyEguiTab, EguiControlGui,
+        AnyEguiShell, AnyEguiTab, EguiControlGui, apply_param_map_overlay, key_color_picker,
+        map_mode_active, param_map_overlay, param_slider, param_slider_int,
     };
     pub use rustjay_gui::{AnyGuiTab, BuiltinTab};
     pub use rustjay_render::{InputTexture, PreviousFrameTexture, Texture, WgpuEngine};
@@ -334,7 +336,45 @@ mod window_icon_tests {
     fn png_icon_reaches_window_attributes() {
         super::set_window_icon(b"not a png"); // warns, leaves the icon unset
         assert!(super::window_attributes().window_icon.is_none());
-        super::set_window_icon(include_bytes!("../../../examples/vp404/packaging/icon-256.png"));
+        super::set_window_icon(include_bytes!(
+            "../../../examples/vp404/packaging/icon-256.png"
+        ));
         assert!(super::window_attributes().window_icon.is_some());
+    }
+}
+
+#[cfg(test)]
+mod cli_args_tests {
+    use rustjay_core::{EngineState, WebCommand};
+
+    fn applied(args: &[&str]) -> EngineState {
+        let mut state = EngineState::new();
+        super::apply_cli_args(&mut state, args.iter().map(|a| a.to_string()));
+        state
+    }
+
+    #[test]
+    fn launch_flags_set_up_the_web_server() {
+        let state = applied(&[
+            "--web",
+            "--web-port",
+            "9123",
+            "--bind",
+            "0.0.0.0",
+            "--web-token",
+            "t0k",
+        ]);
+        assert!(matches!(state.web_command, WebCommand::Start));
+        assert_eq!(state.web_port, 9123);
+        assert_eq!(state.web_host, "0.0.0.0");
+        assert_eq!(state.web_token, "t0k");
+    }
+
+    #[test]
+    fn a_bad_or_missing_value_leaves_the_setting_alone() {
+        let port = EngineState::new().web_port;
+        let state = applied(&["--web-port", "lots", "--bind"]);
+        assert_eq!(state.web_port, port);
+        assert!(matches!(state.web_command, WebCommand::None));
     }
 }

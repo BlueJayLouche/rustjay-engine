@@ -22,8 +22,8 @@
 //! Ceiling: pathological formatting (multi-line declarations, comments masquerading as
 //! code) can fool them; the corpus shows this is rare. Upgrade path = a real GLSL parser.
 
-use std::collections::HashMap;
 use crate::isf::{InputType, Isf};
+use std::collections::HashMap;
 
 /// GPU manifest: everything the runtime needs to build the bind group layout and
 /// pack the inputs uniform buffer.
@@ -150,7 +150,12 @@ pub fn compile_optimized(
         &crate::header::render_settings(glsl_src),
     );
 
-    let wgsl = glsl_to_wgsl(&merged.glsl, shaderc::ShaderKind::Fragment, "isf.fs", optimize)?;
+    let wgsl = glsl_to_wgsl(
+        &merged.glsl,
+        shaderc::ShaderKind::Fragment,
+        "isf.fs",
+        optimize,
+    )?;
     let frag_entry = naga::front::wgsl::parse_str(&wgsl)
         .ok()
         .and_then(|m| {
@@ -220,10 +225,8 @@ pub fn compile_vertex(
         let io = ["varying ", "out ", "in ", "attribute "]
             .iter()
             .find_map(|k| decl.strip_prefix(k));
-        let is_decl = depth == 0
-            && trimmed.ends_with(';')
-            && !decl.contains('(')
-            && !decl.contains('=');
+        let is_decl =
+            depth == 0 && trimmed.ends_with(';') && !decl.contains('(') && !decl.contains('=');
         depth += line.matches('{').count() as i32 - line.matches('}').count() as i32;
         if trimmed.starts_with("#version") || trimmed.starts_with("precision ") {
             continue;
@@ -385,8 +388,9 @@ fn glsl_to_wgsl_at(
     )
     .validate(&module)
     .map_err(|e| format!("naga validate: {}", trim_err(&format!("{e:?}"))))?;
-    let wgsl = naga::back::wgsl::write_string(&module, &info, naga::back::wgsl::WriterFlags::empty())
-        .map_err(|e| format!("naga wgsl-out: {e:?}"))?;
+    let wgsl =
+        naga::back::wgsl::write_string(&module, &info, naga::back::wgsl::WriterFlags::empty())
+            .map_err(|e| format!("naga wgsl-out: {e:?}"))?;
 
     // Prove the WGSL is well-formed for wgpu (re-parse + re-validate).
     let reparsed = naga::front::wgsl::parse_str(&wgsl)
@@ -436,8 +440,23 @@ const BUILTINS: [&str; 7] = [
 
 /// GLSL builtins that stock shaders sometimes redefine inside `#ifndef GL_ES` guards.
 const REDEFINED_BUILTINS: [&str; 17] = [
-    "distance", "round", "trunc", "mod", "fract", "min", "max", "clamp", "mix", "step",
-    "smoothstep", "length", "normalize", "dot", "cross", "reflect", "refract",
+    "distance",
+    "round",
+    "trunc",
+    "mod",
+    "fract",
+    "min",
+    "max",
+    "clamp",
+    "mix",
+    "step",
+    "smoothstep",
+    "length",
+    "normalize",
+    "dot",
+    "cross",
+    "reflect",
+    "refract",
 ];
 
 /// One member of the generated `IsfInputs` block.
@@ -498,7 +517,11 @@ fn build_glsl(
                 .chain(isf.passes.iter().filter_map(|p| p.target.clone()))
                 .chain(isf.imported.keys().cloned())
                 .flat_map(|n| {
-                    [format!("_{n}_imgRect"), format!("_{n}_imgSize"), format!("_{n}_flip")]
+                    [
+                        format!("_{n}_imgRect"),
+                        format!("_{n}_imgSize"),
+                        format!("_{n}_flip"),
+                    ]
                 }),
         )
         .collect();
@@ -531,8 +554,8 @@ fn build_glsl(
         "IMG_PIXEL",
         "MM_SHADER_NORM_PIXEL",
     ]
-        .iter()
-        .any(|m| body.contains(m));
+    .iter()
+    .any(|m| body.contains(m));
 
     // 1.5 kovvboj dialect: strip baked kovvboj preludes (blocks/layout decls/aliases).
     let mut baked_members: Vec<MemberDecl> = Vec::new();
@@ -827,9 +850,7 @@ fn pair_textures_with_sampler(body: &str, names: &[String]) -> String {
         let name = names.iter().find(|n| {
             bytes[i..].starts_with(n.as_bytes())
                 && (i == 0 || !is_ident(bytes[i - 1] as char))
-                && !bytes
-                    .get(i + n.len())
-                    .is_some_and(|b| is_ident(*b as char))
+                && !bytes.get(i + n.len()).is_some_and(|b| is_ident(*b as char))
         });
         match name.filter(|_| is_sampling_call_arg(&out)) {
             Some(name) => {
@@ -1164,7 +1185,14 @@ fn rename_builtin_redefs(body: &str) -> String {
 
 /// GLSL builtins a shader may try to redefine unconditionally.
 const BUILTIN_FNS: [&str; 8] = [
-    "round", "inverse", "sinh", "cosh", "tanh", "sign", "trunc", "roundEven",
+    "round",
+    "inverse",
+    "sinh",
+    "cosh",
+    "tanh",
+    "sign",
+    "trunc",
+    "roundEven",
 ];
 
 fn excise_gles_builtin_redefs(body: &str) -> String {
@@ -1248,59 +1276,61 @@ fn dedup_uniforms(
             && let Some(rest) = trimmed.strip_prefix("uniform ")
             && let Some(end) = rest.find(';')
         {
-                    let decl = &rest[..end];
-                    let ty = decl.split_whitespace().next().unwrap_or("");
-                    let opaque = ["sampler", "texture", "image", "subpass"]
-                        .iter()
-                        .any(|p| ty.starts_with(p));
-                    // glslsandbox-style bare `uniform sampler2D tex0;` (e.g. a
-                    // backbuffer): Vulkan GLSL needs a binding, so re-home it as a
-                    // texture the host binds (the black placeholder until it does).
-                    if ty == "sampler2D" && !decl.contains('(') {
-                        for d in decl[ty.len()..].split(',') {
-                            let name = d.trim().to_string();
-                            if !name.is_empty() && !textures.contains(&name) {
-                                textures.push(name);
-                            }
-                        }
-                        drop_line = true;
-                    } else if !opaque && !decl.contains('(') {
-                        for d in decl[ty.len()..].split(',') {
-                            let d = d.trim();
-                            let name: String =
-                                d.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-                            if name.is_empty() {
-                                continue;
-                            }
-                            if provided.contains(&name.as_str())
-                                || extra_members.iter().any(|m| m.name == name)
-                            {
-                                continue;
-                            }
-                            // keep the original GLSL decl (incl. any [N] array suffix;
-                            // initializers are dropped). See MemberDecl.fty for the
-                            // std140 caveat on exotic re-homed types.
-                            let suffix = match d.find('[') {
-                                Some(b) => &d[b..d.find(']').map(|e| e + 1).unwrap_or(d.len())],
-                                None => "",
-                            };
-                            let fty = match (ty, suffix.is_empty()) {
-                                ("float", true) => FieldTy::F32,
-                                ("int", true) => FieldTy::I32,
-                                ("bool", true) => FieldTy::Bool,
-                                ("vec2", true) => FieldTy::Vec2,
-                                ("vec3", true) => FieldTy::Vec3,
-                                ("vec4", true) => FieldTy::Vec4,
-                                _ => FieldTy::F32,
-                            };
-                            extra_members.push(MemberDecl {
-                                name,
-                                glsl_decl: format!("{ty}{suffix}"),
-                                fty,
-                            });
-                        }
-                        drop_line = true;
+            let decl = &rest[..end];
+            let ty = decl.split_whitespace().next().unwrap_or("");
+            let opaque = ["sampler", "texture", "image", "subpass"]
+                .iter()
+                .any(|p| ty.starts_with(p));
+            // glslsandbox-style bare `uniform sampler2D tex0;` (e.g. a
+            // backbuffer): Vulkan GLSL needs a binding, so re-home it as a
+            // texture the host binds (the black placeholder until it does).
+            if ty == "sampler2D" && !decl.contains('(') {
+                for d in decl[ty.len()..].split(',') {
+                    let name = d.trim().to_string();
+                    if !name.is_empty() && !textures.contains(&name) {
+                        textures.push(name);
                     }
+                }
+                drop_line = true;
+            } else if !opaque && !decl.contains('(') {
+                for d in decl[ty.len()..].split(',') {
+                    let d = d.trim();
+                    let name: String = d
+                        .chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect();
+                    if name.is_empty() {
+                        continue;
+                    }
+                    if provided.contains(&name.as_str())
+                        || extra_members.iter().any(|m| m.name == name)
+                    {
+                        continue;
+                    }
+                    // keep the original GLSL decl (incl. any [N] array suffix;
+                    // initializers are dropped). See MemberDecl.fty for the
+                    // std140 caveat on exotic re-homed types.
+                    let suffix = match d.find('[') {
+                        Some(b) => &d[b..d.find(']').map(|e| e + 1).unwrap_or(d.len())],
+                        None => "",
+                    };
+                    let fty = match (ty, suffix.is_empty()) {
+                        ("float", true) => FieldTy::F32,
+                        ("int", true) => FieldTy::I32,
+                        ("bool", true) => FieldTy::Bool,
+                        ("vec2", true) => FieldTy::Vec2,
+                        ("vec3", true) => FieldTy::Vec3,
+                        ("vec4", true) => FieldTy::Vec4,
+                        _ => FieldTy::F32,
+                    };
+                    extra_members.push(MemberDecl {
+                        name,
+                        glsl_decl: format!("{ty}{suffix}"),
+                        fty,
+                    });
+                }
+                drop_line = true;
+            }
         }
         if !drop_line {
             out.push_str(line);
@@ -1359,7 +1389,9 @@ fn assign_io_locations(
             .map(|e| {
                 let decl = &trimmed[..e];
                 let after = trimmed[e + 1..].trim();
-                !decl.contains('(') && !decl.contains(')') && (after.is_empty() || after.starts_with("//"))
+                !decl.contains('(')
+                    && !decl.contains(')')
+                    && (after.is_empty() || after.starts_with("//"))
             })
             .unwrap_or(false);
         if at_global && decl_ok {
@@ -1405,7 +1437,10 @@ fn io_decl_name(rest: &str) -> &str {
 
 /// How many locations a global in/out declaration occupies (arrays take one per element).
 fn array_slots(decl: &str) -> u32 {
-    match decl.find('[').and_then(|i| decl[i + 1..].find(']').map(|j| &decl[i + 1..i + 1 + j])) {
+    match decl
+        .find('[')
+        .and_then(|i| decl[i + 1..].find(']').map(|j| &decl[i + 1..i + 1 + j]))
+    {
         Some(n) => n.trim().parse().unwrap_or(1),
         None => 1,
     }
@@ -1670,7 +1705,8 @@ mod tests {
 
     #[test]
     fn an_entry_points_outs_become_inout() {
-        let body = "void laserMaterialFunc(int n, int c, out vec2 pos, out vec4 col) { pos = vec2(0); }";
+        let body =
+            "void laserMaterialFunc(int n, int c, out vec2 pos, out vec4 col) { pos = vec2(0); }";
 
         let got = outs_become_inout(body, "laserMaterialFunc");
 

@@ -36,7 +36,12 @@ fn a_time_base_generator_becomes_a_value_that_moves() {
     let out = rustjay_isf::compile::compile(&isf, &src).expect("compiles");
 
     // It gets a field of its own, which the host drives per frame.
-    assert!(out.manifest.input_fields.iter().any(|f| f.name == "mat_pos"));
+    assert!(
+        out.manifest
+            .input_fields
+            .iter()
+            .any(|f| f.name == "mat_pos")
+    );
     assert_eq!(out.manifest.generators.len(), 1);
     assert_eq!(out.manifest.generators[0].ty, "time_base");
     assert_eq!(out.manifest.generators[0].params["speed"], "mat_speed");
@@ -55,7 +60,11 @@ fn a_generator_shadowed_by_an_input_does_not_get_a_second_field() {
     let out = rustjay_isf::compile::compile(&isf, &src).expect("compiles");
 
     assert_eq!(
-        out.manifest.input_fields.iter().filter(|f| f.name == "mat_x").count(),
+        out.manifest
+            .input_fields
+            .iter()
+            .filter(|f| f.name == "mat_x")
+            .count(),
         1
     );
     assert!(out.manifest.generators.is_empty());

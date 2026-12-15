@@ -19,7 +19,9 @@ fn mm_corpus() {
     let mut first: BTreeMap<String, String> = Default::default();
     for p in &files {
         let name = p.file_name().unwrap().to_string_lossy().to_string();
-        let Ok(src) = std::fs::read_to_string(p) else { continue };
+        let Ok(src) = std::fs::read_to_string(p) else {
+            continue;
+        };
         let r = rustjay_isf::header::parse(&src)
             .and_then(|isf| rustjay_isf::generate_wgsl(&isf, &src).map(|_| ()));
         match r {
@@ -34,14 +36,23 @@ fn mm_corpus() {
         }
     }
     let n = files.len();
-    println!("\n=== {ok}/{n} compile ({:.0}%) ===", 100.0 * ok as f64 / n as f64);
+    println!(
+        "\n=== {ok}/{n} compile ({:.0}%) ===",
+        100.0 * ok as f64 / n as f64
+    );
     let mut rows: Vec<_> = buckets.iter().collect();
     rows.sort_by_key(|(_, v)| std::cmp::Reverse(v.len()));
     for (k, v) in rows {
         println!("{:5}  {k}", v.len());
-        println!("       e.g. {}", v.iter().take(3).cloned().collect::<Vec<_>>().join(", "));
+        println!(
+            "       e.g. {}",
+            v.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
+        );
         if let Some(full) = first.get(k) {
-            println!("       {}", full.lines().take(4).collect::<Vec<_>>().join("\n       "));
+            println!(
+                "       {}",
+                full.lines().take(4).collect::<Vec<_>>().join("\n       ")
+            );
         }
     }
 }
@@ -66,11 +77,22 @@ fn bucket(err: &str) -> String {
         .unwrap_or(err);
     let line = line.split("error:").nth(1).unwrap_or(line).trim();
     let line = match line.split_once('\'') {
-        Some((_, rest)) => rest.split_once('\'').map(|(a, b)| format!("{a}: {b}")).unwrap_or(line.into()),
+        Some((_, rest)) => rest
+            .split_once('\'')
+            .map(|(a, b)| format!("{a}: {b}"))
+            .unwrap_or(line.into()),
         None => line.to_string(),
     };
     // Identifier-specific messages differ only by the name; keep the message.
-    let line = if line.contains("undeclared identifier") { "undeclared identifier".into() } else { line };
-    let line = if line.contains("no matching overloaded function") { "no matching overloaded function".into() } else { line };
+    let line = if line.contains("undeclared identifier") {
+        "undeclared identifier".into()
+    } else {
+        line
+    };
+    let line = if line.contains("no matching overloaded function") {
+        "no matching overloaded function".into()
+    } else {
+        line
+    };
     line.chars().take(90).collect::<String>().trim().to_string()
 }

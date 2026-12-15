@@ -404,11 +404,14 @@ impl ControlGui {
             ui.text(&url);
 
             if ui.button("Copy URL to Clipboard") {
-                match crate::control_gui::copy_to_clipboard(&url) { Err(e) => {
-                    log::warn!("Failed to copy URL to clipboard: {}", e);
-                } _ => {
-                    ui.tooltip_text("URL copied!");
-                }}
+                match crate::control_gui::copy_to_clipboard(&url) {
+                    Err(e) => {
+                        log::warn!("Failed to copy URL to clipboard: {}", e);
+                    }
+                    _ => {
+                        ui.tooltip_text("URL copied!");
+                    }
+                }
             }
 
             ui.separator();

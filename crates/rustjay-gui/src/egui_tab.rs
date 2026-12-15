@@ -59,7 +59,10 @@ pub fn param_slider(
 ) {
     let mut val = engine.get_param_base(id).unwrap_or(0.0);
     let map_mode = crate::map_mode_active(engine);
-    let resp = ui.add_enabled(!map_mode, egui::Slider::new(&mut val, min..=max).text(label));
+    let resp = ui.add_enabled(
+        !map_mode,
+        egui::Slider::new(&mut val, min..=max).text(label),
+    );
     if map_mode {
         param_map_overlay(ui, engine, resp.rect, id);
         return;
@@ -108,7 +111,10 @@ pub fn param_slider_int(
 ) {
     let mut val = engine.get_param_base(id).unwrap_or(0.0).round() as i32;
     let map_mode = crate::map_mode_active(engine);
-    let resp = ui.add_enabled(!map_mode, egui::Slider::new(&mut val, min..=max).text(label));
+    let resp = ui.add_enabled(
+        !map_mode,
+        egui::Slider::new(&mut val, min..=max).text(label),
+    );
     if map_mode {
         param_map_overlay(ui, engine, resp.rect, id);
     } else if resp.changed() {

@@ -1,3 +1,7 @@
+[alias]
+# `cargo xtask gates` runs every check CI requires (see CONTRIBUTING.md).
+xtask = "run --quiet --package xtask --"
+
 [target.aarch64-unknown-linux-gnu]
 linker = "aarch64-linux-gnu-gcc"
 

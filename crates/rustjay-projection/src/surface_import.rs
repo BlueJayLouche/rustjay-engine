@@ -410,8 +410,12 @@ pub fn detect_contours(img: &image::GrayImage, params: &DetectionParams) -> Dete
 
 /// Detect surfaces from SVG data (extracts geometric paths directly).
 pub fn detect_from_svg(svg_data: &[u8]) -> Result<DetectionResult, ImportError> {
-    let tree = usvg::Tree::from_data(svg_data, &usvg::Options::default())
-        .map_err(|e| ImportError::SvgParse(e.to_string()))?;
+    let tree = usvg::Tree::from_data(
+        svg_data,
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )
+    .map_err(|e| ImportError::SvgParse(e.to_string()))?;
 
     let mut polylines: Vec<Vec<[f32; 2]>> = Vec::new();
     walk_svg_group(tree.root(), &mut polylines);
@@ -537,9 +541,10 @@ fn flatten_svg_path(path: &tiny_skia_path::Path) -> Vec<[f32; 2]> {
             }
             tiny_skia_path::PathSegment::Close => {
                 if let Some(&first) = points.first()
-                    && ((last[0] - first[0]).abs() > 1e-4 || (last[1] - first[1]).abs() > 1e-4) {
-                        points.push(first);
-                    }
+                    && ((last[0] - first[0]).abs() > 1e-4 || (last[1] - first[1]).abs() > 1e-4)
+                {
+                    points.push(first);
+                }
             }
         }
     }

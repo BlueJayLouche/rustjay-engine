@@ -15,24 +15,24 @@ pub(crate) mod v4l2_devices;
 pub mod hap_encode;
 
 #[cfg(feature = "ffmpeg")]
-pub use input::ffmpeg::{detect_hap_codec, FfmpegDecoder, LoopMode, StreamDecoder, VideoFrame};
+pub use input::ffmpeg::{FfmpegDecoder, LoopMode, StreamDecoder, VideoFrame, detect_hap_codec};
 #[cfg(feature = "webcam")]
 pub use input::webcam::{WebcamCapture, WebcamFrame, list_cameras};
 // Without the feature the same names still exist, so a caller compiles either
 // way — `list_cameras` simply finds nothing.
-#[cfg(not(feature = "webcam"))]
-pub use input::{WebcamFrame, list_cameras};
 pub use input::InputManager;
 pub use input::SpoutSenderInfo;
 pub use input::SyphonServerInfo;
 #[cfg(feature = "ndi")]
 pub use input::{NdiPixelLayout, NdiReceiver, list_ndi_sources, low_bandwidth, set_low_bandwidth};
-#[cfg(target_os = "macos")]
-pub use input::{SyphonInputReceiver, SyphonDiscovery};
 #[cfg(target_os = "windows")]
 pub use input::{SpoutDiscovery, SpoutInputReceiver};
-pub use output::recorder::{list_audio_devices, Recorder, RecorderCodec};
+#[cfg(target_os = "macos")]
+pub use input::{SyphonDiscovery, SyphonInputReceiver};
+#[cfg(not(feature = "webcam"))]
+pub use input::{WebcamFrame, list_cameras};
 pub use output::OutputManager;
+pub use output::recorder::{Recorder, RecorderCodec, list_audio_devices};
 
 /// An FFmpeg command-line tool (`"ffmpeg"`, `"ffprobe"`) to run: the copy
 /// shipped next to the running executable when there is one, so a packaged app
@@ -61,7 +61,10 @@ mod ffmpeg_tool_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = format!("ffmpeg{}", std::env::consts::EXE_SUFFIX);
         // Nothing beside the executable: fall back to the bare name on PATH.
-        assert_eq!(super::tool_beside(Some(&dir), "ffmpeg"), std::path::PathBuf::from(&file));
+        assert_eq!(
+            super::tool_beside(Some(&dir), "ffmpeg"),
+            std::path::PathBuf::from(&file)
+        );
         std::fs::write(dir.join(&file), b"").unwrap();
         assert_eq!(super::tool_beside(Some(&dir), "ffmpeg"), dir.join(&file));
         std::fs::remove_dir_all(&dir).ok();

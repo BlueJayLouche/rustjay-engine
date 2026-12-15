@@ -8,14 +8,14 @@ pub(crate) mod fft;
 pub mod routing;
 
 pub use device::list_audio_devices;
-pub use fft::{DEFAULT_FFT_SIZE, FFT_SIZES, FFT_SIZE_LABELS};
+pub use fft::{DEFAULT_FFT_SIZE, FFT_SIZE_LABELS, FFT_SIZES};
 
 use crate::device::{build_stream_f32, build_stream_i16, build_stream_u16};
 use crate::fft::{AudioConfig, AudioOutput};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Real-time audio analyser with FFT, beat detection, and tap tempo.
 pub struct AudioAnalyzer {

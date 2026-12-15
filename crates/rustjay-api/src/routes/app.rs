@@ -8,10 +8,10 @@
 //! `set_param_base` via the same command channel the web UI / MIDI / OSC use;
 //! reads go to `get_param` so modulation is visible.
 
+use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use axum::Json;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -53,18 +53,18 @@ where
                 return Err((
                     StatusCode::SERVICE_UNAVAILABLE,
                     "Engine not yet initialized",
-                ))
+                ));
             }
         },
         Err(_) => {
             return Err((
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Server state lock poisoned",
-            ))
+            ));
         }
     };
     // Bind the result so the MutexGuard drops before `engine_arc`.
-    
+
     match engine_arc.lock() {
         Ok(e) => Ok(f(&e)),
         Err(_) => Err((
@@ -115,21 +115,17 @@ pub async fn get_app_ui(State(state): State<SharedState>) -> impl IntoResponse {
     let (engine, token) = {
         let ws = match state.lock() {
             Ok(g) => g,
-            Err(_) => {
-                return (StatusCode::INTERNAL_SERVER_ERROR, "lock poisoned").into_response()
-            }
+            Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "lock poisoned").into_response(),
         };
         (ws.engine_state.clone(), ws.bearer_token.clone())
     };
-    let html_opt = engine
-        .and_then(|arc| arc.lock().ok().and_then(|e| e.app_ui_html.clone()));
+    let html_opt = engine.and_then(|arc| arc.lock().ok().and_then(|e| e.app_ui_html.clone()));
 
     match html_opt {
         None => (StatusCode::NOT_FOUND, "No app UI registered").into_response(),
         Some(html) => {
             // Inject the bearer token so the page can authenticate API calls.
-            let script =
-                format!(r#"<script>window.RUSTJAY_TOKEN = "{token}";</script>"#);
+            let script = format!(r#"<script>window.RUSTJAY_TOKEN = "{token}";</script>"#);
             let html = html.replacen("<head>", &format!("<head>{script}"), 1);
             (
                 [
@@ -273,7 +269,7 @@ pub async fn set_param_by_path(
     let canonical = match try_engine(&state, |engine| resolve_path(engine, &body.path)) {
         Ok(Some(id)) => id,
         Ok(None) => {
-            return bad_request(format!("unknown param path: {}", body.path)).into_response()
+            return bad_request(format!("unknown param path: {}", body.path)).into_response();
         }
         Err(resp) => return resp.into_response(),
     };

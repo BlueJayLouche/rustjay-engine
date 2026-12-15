@@ -135,12 +135,13 @@ impl SyphonInputReceiver {
         #[cfg(target_os = "macos")]
         {
             if let Some(ref mut inner) = self.inner
-                && inner.receive_texture(device, queue) {
-                    if let Some(tex) = inner.output_texture() {
-                        self.resolution = (tex.width(), tex.height());
-                    }
-                    return true;
+                && inner.receive_texture(device, queue)
+            {
+                if let Some(tex) = inner.output_texture() {
+                    self.resolution = (tex.width(), tex.height());
                 }
+                return true;
+            }
         }
         let _ = (device, queue);
         false

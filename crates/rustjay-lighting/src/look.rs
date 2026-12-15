@@ -148,8 +148,20 @@ mod tests {
     #[test]
     fn pan_16bit_roundtrips_endpoints() {
         let p = mh();
-        let low = render_look(&p, &FixtureLook { pan: 0.0, ..Default::default() });
-        let high = render_look(&p, &FixtureLook { pan: 1.0, ..Default::default() });
+        let low = render_look(
+            &p,
+            &FixtureLook {
+                pan: 0.0,
+                ..Default::default()
+            },
+        );
+        let high = render_look(
+            &p,
+            &FixtureLook {
+                pan: 1.0,
+                ..Default::default()
+            },
+        );
         assert_eq!((low[0], low[1]), (0, 0));
         assert_eq!((high[0], high[1]), (255, 255));
     }
@@ -161,14 +173,32 @@ mod tests {
             name: "8-bit head".into(),
             channels: vec![ChannelRole::Pan, ChannelRole::Tilt, ChannelRole::Dimmer],
         };
-        let bytes = render_look(&p, &FixtureLook { pan: 0.5, tilt: 1.0, dimmer: 0.5, ..Default::default() });
+        let bytes = render_look(
+            &p,
+            &FixtureLook {
+                pan: 0.5,
+                tilt: 1.0,
+                dimmer: 0.5,
+                ..Default::default()
+            },
+        );
         assert_eq!(bytes, vec![127, 255, 127]);
     }
 
     #[test]
     fn lerp_snaps_strobe_and_gobo_at_end() {
-        let a = FixtureLook { strobe: 0.0, gobo: 10, dimmer: 0.0, ..Default::default() };
-        let b = FixtureLook { strobe: 1.0, gobo: 20, dimmer: 1.0, ..Default::default() };
+        let a = FixtureLook {
+            strobe: 0.0,
+            gobo: 10,
+            dimmer: 0.0,
+            ..Default::default()
+        };
+        let b = FixtureLook {
+            strobe: 1.0,
+            gobo: 20,
+            dimmer: 1.0,
+            ..Default::default()
+        };
         let mid = a.lerp(&b, 0.5);
         assert_eq!(mid.strobe, 0.0, "strobe holds until fade completes");
         assert_eq!(mid.gobo, 10, "gobo holds until fade completes");
@@ -185,7 +215,13 @@ mod tests {
             name: "x".into(),
             channels: vec![ChannelRole::Static(42), ChannelRole::White],
         };
-        let bytes = render_look(&p, &FixtureLook { white: 1.0, ..Default::default() });
+        let bytes = render_look(
+            &p,
+            &FixtureLook {
+                white: 1.0,
+                ..Default::default()
+            },
+        );
         assert_eq!(bytes, vec![42, 255]);
     }
 

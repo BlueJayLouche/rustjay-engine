@@ -26,7 +26,10 @@ fn img_size_aux_values_cover_every_texture() {
          void main() { gl_FragColor = vec4(_inputImage_imgSize + _noise_imgSize, _bufA_imgRect.zw); }",
     );
     assert!(
-        !t.manifest.input_fields.iter().any(|f| f.name.contains("_imgSize")),
+        !t.manifest
+            .input_fields
+            .iter()
+            .any(|f| f.name.contains("_imgSize")),
         "aux values must not be dead uniform fields"
     );
 }

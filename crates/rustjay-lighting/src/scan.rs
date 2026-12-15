@@ -92,14 +92,8 @@ fn tile_positions(cols: u32, rows: u32, order: ScanOrder) -> Vec<(u32, u32)> {
     let cols = cols.max(1);
     let rows = rows.max(1);
     let mut out = Vec::with_capacity((cols * rows) as usize);
-    let start_left = matches!(
-        order.start_corner,
-        Corner::TopLeft | Corner::BottomLeft
-    );
-    let start_top = matches!(
-        order.start_corner,
-        Corner::TopLeft | Corner::TopRight
-    );
+    let start_left = matches!(order.start_corner, Corner::TopLeft | Corner::BottomLeft);
+    let start_top = matches!(order.start_corner, Corner::TopLeft | Corner::TopRight);
 
     match order.primary {
         Axis::Horizontal => {

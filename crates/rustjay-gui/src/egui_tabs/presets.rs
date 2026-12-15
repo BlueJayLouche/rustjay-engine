@@ -25,7 +25,11 @@ impl EguiControlGui {
 
         for slot in 1..=8usize {
             let has_preset = slot_names[slot - 1].is_some();
-            let color = if has_preset { accent_cyan() } else { bg_widget() };
+            let color = if has_preset {
+                accent_cyan()
+            } else {
+                bg_widget()
+            };
             let text_color = if has_preset {
                 Color32::BLACK
             } else {

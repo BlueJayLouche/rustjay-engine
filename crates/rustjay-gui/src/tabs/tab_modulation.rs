@@ -5,8 +5,8 @@
 //! (M5.2) but functional for waaaves and other imgui-based apps.
 
 use crate::control_gui::ControlGui;
-use rustjay_core::modulation::{LFOWaveform, ModulationSource};
 use rustjay_core::lfo::beat_division_to_hz;
+use rustjay_core::modulation::{LFOWaveform, ModulationSource};
 
 impl ControlGui {
     /// Build the Modulation tab (M5.1 — renamed from LFO).
@@ -39,7 +39,11 @@ impl ControlGui {
         // Source list
         for (uuid, typ, val, enabled) in &sources {
             let token = ui.push_id(&uuid[..4]);
-            let color = if *enabled { [0.4, 0.8, 1.0, 1.0] } else { [0.5, 0.5, 0.5, 1.0] };
+            let color = if *enabled {
+                [0.4, 0.8, 1.0, 1.0]
+            } else {
+                [0.5, 0.5, 0.5, 1.0]
+            };
             ui.text_colored(color, format!("{}  {}  → {:.2}", typ, &uuid[..4], val));
             ui.same_line();
             if ui.small_button("Edit") {
@@ -157,9 +161,7 @@ impl ControlGui {
                 *frequency = frequency.clamp(0.01, 20.0);
             }
 
-            ui.input_float("Amplitude", amplitude)
-                .step(0.05)
-                .build();
+            ui.input_float("Amplitude", amplitude).step(0.05).build();
             *amplitude = amplitude.clamp(0.0, 1.0);
 
             ui.input_float("Phase Offset (°)", phase_offset_degrees)
@@ -170,7 +172,11 @@ impl ControlGui {
 
         // ADSR
         if let Some(ModulationSource::ADSR {
-            attack, decay, sustain, release, ..
+            attack,
+            decay,
+            sustain,
+            release,
+            ..
         }) = mod_eng.source_mut(uuid)
         {
             ui.input_float("Attack", attack).step(0.01).build();
@@ -192,7 +198,11 @@ impl ControlGui {
                 }
             })
             .unwrap_or(false);
-        let label = if is_gated { "Release Gate" } else { "Trigger Gate" };
+        let label = if is_gated {
+            "Release Gate"
+        } else {
+            "Trigger Gate"
+        };
         if ui.button(label) {
             if is_gated {
                 mod_eng.release_adsr(uuid);

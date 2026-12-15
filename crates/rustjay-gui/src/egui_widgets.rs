@@ -52,6 +52,7 @@ pub fn hud_frame<R>(
     egui::Frame::NONE
         .fill(surface_2())
         .stroke(Stroke::new(1.0_f32, hair_2()))
+        .corner_radius(crate::egui_theme::palette().radius.saturating_mul(2))
         .inner_margin(egui::Margin::same(pad as i8))
         .show(ui, |ui| {
             let r = add_contents(ui);
@@ -72,13 +73,7 @@ pub fn hud_frame<R>(
 ///
 /// Split out from the painting so the decision — and the clamping — can be
 /// tested without a `Ui`.
-fn ghost_span(
-    base: f32,
-    live: f32,
-    min: f32,
-    max: f32,
-    range: egui::Rangef,
-) -> Option<(f32, f32)> {
+fn ghost_span(base: f32, live: f32, min: f32, max: f32, range: egui::Rangef) -> Option<(f32, f32)> {
     let span = max - min;
     if span <= 0.0 || !live.is_finite() || !base.is_finite() {
         return None;
@@ -143,8 +138,7 @@ fn row_width(ui: &Ui) -> f32 {
 pub fn hud_section_header(ui: &mut Ui, title: &str, counter: Option<&str>) {
     ui.add_space(8.0);
     let row_height = 18.0;
-    let (rect, _) =
-        ui.allocate_exact_size(Vec2::new(row_width(ui), row_height), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(row_width(ui), row_height), Sense::hover());
     let painter = ui.painter();
 
     // Amber tick glyph ▌
@@ -159,7 +153,8 @@ pub fn hud_section_header(ui: &mut Ui, title: &str, counter: Option<&str>) {
 
     // Title (uppercase, letterspaced visually via tracking)
     let title_pos = rect.left_top() + Vec2::new(10.0, row_height / 2.0);
-    let title_galley = painter.layout_no_wrap(title.to_uppercase(), FontId::monospace(11.0), ink_2());
+    let title_galley =
+        painter.layout_no_wrap(title.to_uppercase(), FontId::monospace(11.0), ink_2());
     painter.galley(
         Pos2::new(title_pos.x, title_pos.y - title_galley.size().y / 2.0),
         title_galley.clone(),
@@ -211,8 +206,7 @@ pub fn hud_collapsible_section_header(
 ) -> bool {
     ui.add_space(8.0);
     let row_height = 18.0;
-    let (rect, resp) =
-        ui.allocate_exact_size(Vec2::new(row_width(ui), row_height), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(row_width(ui), row_height), Sense::click());
     let painter = ui.painter();
 
     // Subtle hover feedback
@@ -285,7 +279,11 @@ pub fn hud_collapsible_section_header(
     }
     ui.add_space(6.0);
 
-    if resp.clicked() { !collapsed } else { collapsed }
+    if resp.clicked() {
+        !collapsed
+    } else {
+        collapsed
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -423,7 +421,7 @@ pub fn status_pill(ui: &mut Ui, label: &str, state: PillState) -> Response {
     let painter = ui.painter();
     painter.rect_stroke(
         rect,
-        0.0,
+        crate::egui_theme::palette().radius,
         Stroke::new(1.0_f32, hair_2()),
         egui::StrokeKind::Inside,
     );
@@ -623,11 +621,7 @@ pub fn parameter_card_f32(
 ///
 /// `prefix` is the channel prefix (e.g. `"ch_pad0_"`). Binds to
 /// `{prefix}key_r`, `{prefix}key_g`, `{prefix}key_b`.
-pub fn key_color_picker(
-    ui: &mut egui::Ui,
-    engine: &mut rustjay_core::EngineState,
-    prefix: &str,
-) {
+pub fn key_color_picker(ui: &mut egui::Ui, engine: &mut rustjay_core::EngineState, prefix: &str) {
     let r_key = format!("{prefix}key_r");
     let g_key = format!("{prefix}key_g");
     let b_key = format!("{prefix}key_b");
@@ -648,15 +642,24 @@ pub fn key_color_picker(
 
     // Individual sliders so LFO/MIDI can modulate per-channel.
     let mut r = engine.get_param_base(&r_key).unwrap_or(0.0);
-    if ui.add(egui::Slider::new(&mut r, 0.0f32..=1.0).text("R")).changed() {
+    if ui
+        .add(egui::Slider::new(&mut r, 0.0f32..=1.0).text("R"))
+        .changed()
+    {
         engine.set_param_base(&r_key, r);
     }
     let mut g = engine.get_param_base(&g_key).unwrap_or(1.0);
-    if ui.add(egui::Slider::new(&mut g, 0.0f32..=1.0).text("G")).changed() {
+    if ui
+        .add(egui::Slider::new(&mut g, 0.0f32..=1.0).text("G"))
+        .changed()
+    {
         engine.set_param_base(&g_key, g);
     }
     let mut b = engine.get_param_base(&b_key).unwrap_or(0.0);
-    if ui.add(egui::Slider::new(&mut b, 0.0f32..=1.0).text("B")).changed() {
+    if ui
+        .add(egui::Slider::new(&mut b, 0.0f32..=1.0).text("B"))
+        .changed()
+    {
         engine.set_param_base(&b_key, b);
     }
 }
@@ -691,7 +694,10 @@ mod ghost_tests {
     use super::ghost_span;
     use egui::Rangef;
 
-    const RAIL: Rangef = Rangef { min: 0.0, max: 100.0 };
+    const RAIL: Rangef = Rangef {
+        min: 0.0,
+        max: 100.0,
+    };
 
     #[test]
     fn an_unmodulated_param_draws_nothing() {

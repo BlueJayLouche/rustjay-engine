@@ -2,14 +2,14 @@
 
 #![allow(clippy::too_many_arguments)]
 
-use crate::fft::{process_audio_frame, AudioConfig, AudioOutput};
+use crate::fft::{AudioConfig, AudioOutput, process_audio_frame};
 
 use cpal::traits::{DeviceTrait, HostTrait};
 use realfft::RealFftPlanner;
 use rustfft::num_complex::Complex;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub fn list_audio_devices() -> Vec<String> {
     let host = cpal::default_host();

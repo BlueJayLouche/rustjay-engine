@@ -97,8 +97,26 @@ mod tests {
                 image_wh: [1920, 1080],
             },
             leds: vec![
-                Led { i: 0, u: 0.12, v: 0.84, w: None, universe: 1, channel: 1, order: "GRB".into(), conf: 0.98 },
-                Led { i: 1, u: 0.50, v: 0.50, w: None, universe: 1, channel: 4, order: "GRB".into(), conf: 0.0 },
+                Led {
+                    i: 0,
+                    u: 0.12,
+                    v: 0.84,
+                    w: None,
+                    universe: 1,
+                    channel: 1,
+                    order: "GRB".into(),
+                    conf: 0.98,
+                },
+                Led {
+                    i: 1,
+                    u: 0.50,
+                    v: 0.50,
+                    w: None,
+                    universe: 1,
+                    channel: 4,
+                    order: "GRB".into(),
+                    conf: 0.0,
+                },
             ],
         };
         let json = serde_json::to_string(&map).unwrap();

@@ -141,7 +141,11 @@ pub struct Pass {
     pub float: bool,
     #[serde(default, deserialize_with = "deserialize_opt_string", rename = "WIDTH")]
     pub width: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_opt_string", rename = "HEIGHT")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_opt_string",
+        rename = "HEIGHT"
+    )]
     pub height: Option<String>,
 }
 
@@ -242,24 +246,24 @@ impl Serialize for Input {
         match ty {
             InputType::Event => {
                 dict.ty = "event".to_string();
-            },
+            }
 
             InputType::Bool(t) => {
                 dict.ty = "bool".to_string();
                 dict.default = t.default.map(Into::into);
-            },
+            }
 
             InputType::Long(t) => {
                 dict.ty = "long".to_string();
                 t.write_to_dict(&mut dict);
                 dict.values = t.values.clone();
                 dict.labels = t.labels.clone();
-            },
+            }
 
             InputType::Float(t) => {
                 dict.ty = "float".to_string();
                 t.write_to_dict(&mut dict);
-            },
+            }
 
             InputType::Point2d(t) => {
                 dict.ty = "point2D".to_string();
@@ -267,26 +271,26 @@ impl Serialize for Input {
                 dict.min = t.min.map(pt2_to_json_value);
                 dict.max = t.max.map(pt2_to_json_value);
                 dict.identity = t.identity.map(pt2_to_json_value);
-            },
+            }
 
             InputType::Color(t) => {
                 dict.ty = "color".to_string();
                 t.write_to_dict(&mut dict);
-            },
+            }
 
             InputType::Image => {
                 dict.ty = "image".to_string();
-            },
+            }
 
             InputType::Audio(t) => {
                 dict.ty = "audio".to_string();
                 dict.max = t.num_samples.map(Into::into);
-            },
+            }
 
             InputType::AudioFft(t) => {
                 dict.ty = "audioFFT".to_string();
                 dict.max = t.num_columns.map(Into::into);
-            },
+            }
         };
 
         dict.serialize(s)
@@ -407,12 +411,8 @@ where
 {
     let b = match serde_json::Value::deserialize(d)? {
         serde_json::Value::Bool(b) => b,
-        serde_json::Value::Number(n) if n.is_u64() => {
-            n.as_u64().unwrap() != 0
-        }
-        serde_json::Value::Number(n) if n.is_f64() => {
-            n.as_f64().unwrap() as u64 != 0
-        }
+        serde_json::Value::Number(n) if n.is_u64() => n.as_u64().unwrap() != 0,
+        serde_json::Value::Number(n) if n.is_f64() => n.as_f64().unwrap() as u64 != 0,
         value => serde_json::from_value(value).map_err(serde::de::Error::custom)?,
     };
     Ok(b)

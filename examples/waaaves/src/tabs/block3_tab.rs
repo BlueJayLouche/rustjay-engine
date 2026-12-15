@@ -584,19 +584,20 @@ impl AnyGuiTab for Block3Tab {
                 && let Some(path) = rfd::FileDialog::new()
                     .add_filter("JSON", &["json"])
                     .pick_file()
-                    && let Ok(json) = std::fs::read_to_string(&path) {
-                        match crate::legacy_preset::import_legacy_preset(&json) {
-                            Ok(imported) => {
-                                let max_delay = state.max_delay_frames;
-                                *state = imported;
-                                state.max_delay_frames = max_delay;
-                                super::sync_all_params(state, engine);
-                            }
-                            Err(e) => {
-                                log::warn!("Failed to import legacy preset: {e}");
-                            }
-                        }
+                && let Ok(json) = std::fs::read_to_string(&path)
+            {
+                match crate::legacy_preset::import_legacy_preset(&json) {
+                    Ok(imported) => {
+                        let max_delay = state.max_delay_frames;
+                        *state = imported;
+                        state.max_delay_frames = max_delay;
+                        super::sync_all_params(state, engine);
                     }
+                    Err(e) => {
+                        log::warn!("Failed to import legacy preset: {e}");
+                    }
+                }
+            }
 
             ui.separator();
             let w = engine.resolution.internal_width;

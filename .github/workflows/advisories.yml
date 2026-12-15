@@ -1,0 +1,14 @@
+name: Advisories
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  audit:
+    uses: ./.github/workflows/rust-advisories.yml

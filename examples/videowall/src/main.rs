@@ -10,7 +10,7 @@ mod ui;
 
 use std::sync::{Arc, Mutex};
 
-use app::{Outputs, OutputSync, VideoWallEffect};
+use app::{OutputSync, Outputs, VideoWallEffect};
 use rustjay_projection::{GridSize, ProjectionStage};
 use ui::MatrixTab;
 use winit::window::WindowAttributes;
@@ -29,8 +29,7 @@ fn main() -> anyhow::Result<()> {
     let tab = MatrixTab::new(outputs.clone());
 
     // Snapshot the Arcs for the setup closure (registers the initial windows).
-    let initial: Vec<OutputSync> =
-        outputs.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let initial: Vec<OutputSync> = outputs.lock().unwrap_or_else(|e| e.into_inner()).clone();
 
     rustjay_engine::run_with_projection_egui_tabs(plugin, vec![Box::new(tab)], move |sub| {
         for (i, o) in initial.iter().enumerate() {
@@ -42,10 +41,15 @@ fn main() -> anyhow::Result<()> {
                 .with_inner_size(winit::dpi::LogicalSize::new(960.0, 540.0));
             sub.add_projector(attrs, None, move |device, format| {
                 #[allow(unused_mut)]
-                let mut stages: Vec<Box<dyn ProjectionStage>> =
-                    vec![Box::new(rustjay_projection::MatrixStage::new(device, format, m.clone()))];
+                let mut stages: Vec<Box<dyn ProjectionStage>> = vec![Box::new(
+                    rustjay_projection::MatrixStage::new(device, format, m.clone()),
+                )];
                 #[cfg(feature = "videowall")]
-                stages.push(Box::new(rustjay_projection::TagGridStage::new(device, format, c.clone())));
+                stages.push(Box::new(rustjay_projection::TagGridStage::new(
+                    device,
+                    format,
+                    c.clone(),
+                )));
                 stages
             });
         }

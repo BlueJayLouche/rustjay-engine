@@ -5,11 +5,11 @@
 //! `shared_state` → `modulation` is never violated.
 
 use crate::egui_control_gui::EguiControlGui;
-use rustjay_core::routing::FftBand;
 use crate::egui_theme::colors::*;
 use egui::Color32;
-use rustjay_core::modulation::{LFOWaveform, ModulationSource};
 use rustjay_core::lfo::beat_division_to_hz;
+use rustjay_core::modulation::{LFOWaveform, ModulationSource};
+use rustjay_core::routing::FftBand;
 
 const WAVE_NAMES: &[(&str, LFOWaveform)] = &[
     ("Sine", LFOWaveform::Sine),
@@ -36,7 +36,11 @@ impl EguiControlGui {
             let state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
             let mod_arc = state.modulation.clone();
             let bpm = state.effective_bpm();
-            let mut ids = vec!["hue_shift".to_string(), "saturation".to_string(), "brightness".to_string()];
+            let mut ids = vec![
+                "hue_shift".to_string(),
+                "saturation".to_string(),
+                "brightness".to_string(),
+            ];
             let mut names = vec![
                 ("hue_shift".to_string(), "Hue Shift".to_string()),
                 ("saturation".to_string(), "Saturation".to_string()),
@@ -48,7 +52,14 @@ impl EguiControlGui {
                     names.push((d.id.clone(), d.name.clone()));
                 }
             }
-            (mod_arc, bpm, ids, names.into_iter().collect::<std::collections::HashMap<_, _>>())
+            (
+                mod_arc,
+                bpm,
+                ids,
+                names
+                    .into_iter()
+                    .collect::<std::collections::HashMap<_, _>>(),
+            )
         };
 
         // Snapshot source list for rendering
@@ -69,25 +80,33 @@ impl EguiControlGui {
 
         // S5: Guard stale expanded-source UUID (source may have been deleted via
         // ModulationCommand or another tab while this tab was not rendered).
-        let source_uuids: std::collections::HashSet<_> = sources_snapshot.iter().map(|(u, _, _, _)| u.clone()).collect();
+        let source_uuids: std::collections::HashSet<_> = sources_snapshot
+            .iter()
+            .map(|(u, _, _, _)| u.clone())
+            .collect();
         if let Some(ref u) = self.modulation_expanded_source
-            && !source_uuids.contains(u) {
-                self.modulation_expanded_source = None;
-            }
+            && !source_uuids.contains(u)
+        {
+            self.modulation_expanded_source = None;
+        }
 
         // Track which source is expanded (persisted in gui state)
-        let expanded_uuid = self
-            .modulation_expanded_source
-            .clone()
-            .unwrap_or_default();
+        let expanded_uuid = self.modulation_expanded_source.clone().unwrap_or_default();
 
         for (uuid, typ, value, enabled) in &sources_snapshot {
             let is_expanded = expanded_uuid == *uuid;
-            let header_color = if *enabled { accent_cyan() } else { text_secondary() };
+            let header_color = if *enabled {
+                accent_cyan()
+            } else {
+                text_secondary()
+            };
 
             egui::Frame::group(ui.style())
                 .fill(bg_widget())
-                .stroke(egui::Stroke::new(1.0_f32, if is_expanded { accent_cyan() } else { border() }))
+                .stroke(egui::Stroke::new(
+                    1.0_f32,
+                    if is_expanded { accent_cyan() } else { border() },
+                ))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
 
@@ -97,7 +116,11 @@ impl EguiControlGui {
                         let btn = egui::Button::new(
                             egui::RichText::new(label).color(header_color).strong(),
                         )
-                        .fill(if is_expanded { bg_hover() } else { bg_widget() });
+                        .fill(if is_expanded {
+                            bg_hover()
+                        } else {
+                            bg_widget()
+                        });
                         if ui.add(btn).clicked() {
                             self.modulation_expanded_source = if is_expanded {
                                 None
@@ -125,7 +148,13 @@ impl EguiControlGui {
                         }
                         // Assignments are drawn outside the mod_eng lock so we can re-lock
                         // for the assignment buttons/sliders (Mutex is not reentrant).
-                        self.draw_assignments_for_source(ui, uuid.clone(), &mod_arc, &param_ids, &param_names);
+                        self.draw_assignments_for_source(
+                            ui,
+                            uuid.clone(),
+                            &mod_arc,
+                            &param_ids,
+                            &param_names,
+                        );
                     }
                 });
 
@@ -266,12 +295,9 @@ impl EguiControlGui {
                     *division = div;
                 }
                 ui.label(
-                    egui::RichText::new(format!(
-                        "= {:.2} Hz",
-                        beat_division_to_hz(*division, bpm)
-                    ))
-                    .size(11.0)
-                    .color(text_secondary()),
+                    egui::RichText::new(format!("= {:.2} Hz", beat_division_to_hz(*division, bpm)))
+                        .size(11.0)
+                        .color(text_secondary()),
                 );
             } else {
                 ui.add(
@@ -297,16 +323,32 @@ impl EguiControlGui {
 
         // ── ADSR ─────────────────────────────────────────────────────────────
         if let Some(ModulationSource::ADSR {
-            attack, decay, sustain, release, ..
+            attack,
+            decay,
+            sustain,
+            release,
+            ..
         }) = mod_eng.source_mut(uuid)
         {
             ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(attack, 0.001..=5.0).text("Attack").logarithmic(true));
-                ui.add(egui::Slider::new(decay, 0.001..=5.0).text("Decay").logarithmic(true));
+                ui.add(
+                    egui::Slider::new(attack, 0.001..=5.0)
+                        .text("Attack")
+                        .logarithmic(true),
+                );
+                ui.add(
+                    egui::Slider::new(decay, 0.001..=5.0)
+                        .text("Decay")
+                        .logarithmic(true),
+                );
             });
             ui.horizontal(|ui| {
                 ui.add(egui::Slider::new(sustain, 0.0..=1.0).text("Sustain"));
-                ui.add(egui::Slider::new(release, 0.001..=5.0).text("Release").logarithmic(true));
+                ui.add(
+                    egui::Slider::new(release, 0.001..=5.0)
+                        .text("Release")
+                        .logarithmic(true),
+                );
             });
         }
         // F3: gate toggle must go through trigger_adsr/release_adsr, not direct mutation.
@@ -320,7 +362,11 @@ impl EguiControlGui {
                 }
             })
             .unwrap_or(false);
-        let gate_label = if is_gated { "Release Gate" } else { "Trigger Gate" };
+        let gate_label = if is_gated {
+            "Release Gate"
+        } else {
+            "Trigger Gate"
+        };
         let is_adsr = matches!(
             mod_eng.find_source_by_uuid(uuid).map(|e| &e.source),
             Some(ModulationSource::ADSR { .. })
@@ -349,7 +395,10 @@ impl EguiControlGui {
                         None => "— manual —".to_string(),
                     })
                     .show_ui(ui, |ui| {
-                        if ui.selectable_label(current.is_none(), "— manual —").clicked() {
+                        if ui
+                            .selectable_label(current.is_none(), "— manual —")
+                            .clicked()
+                        {
                             chosen = Some(None);
                         }
                         for (id, tag) in &triggers {
@@ -410,7 +459,11 @@ impl EguiControlGui {
 
         // ── Step Sequencer ───────────────────────────────────────────────────
         if let Some(ModulationSource::StepSequencer {
-            steps, rate, interpolation: _, bipolar, ..
+            steps,
+            rate,
+            interpolation: _,
+            bipolar,
+            ..
         }) = mod_eng.source_mut(uuid)
         {
             ui.horizontal(|ui| {
@@ -566,7 +619,10 @@ impl EguiControlGui {
 
         for (param_id, amount) in &assignments {
             ui.horizontal(|ui| {
-                let name = param_names.get(param_id).map(|s| s.as_str()).unwrap_or(param_id);
+                let name = param_names
+                    .get(param_id)
+                    .map(|s| s.as_str())
+                    .unwrap_or(param_id);
                 ui.label(format!("{} →", name));
                 let mut amt = *amount;
                 if ui
@@ -601,10 +657,18 @@ impl EguiControlGui {
 
         // Add assignment
         ui.horizontal(|ui| {
-            let mut selected = self.modulation_new_assignment_param.clone().unwrap_or_default();
+            let mut selected = self
+                .modulation_new_assignment_param
+                .clone()
+                .unwrap_or_default();
             egui::ComboBox::from_id_salt("mod_new_assign")
                 .width(160.0)
-                .selected_text(param_names.get(&selected).map(|s| s.as_str()).unwrap_or("—"))
+                .selected_text(
+                    param_names
+                        .get(&selected)
+                        .map(|s| s.as_str())
+                        .unwrap_or("—"),
+                )
                 .show_ui(ui, |ui| {
                     for pid in param_ids {
                         let name = param_names.get(pid).map(|s| s.as_str()).unwrap_or(pid);

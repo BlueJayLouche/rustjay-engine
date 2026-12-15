@@ -302,7 +302,10 @@ mod tests {
         let state = MixerState::from_json(&json).unwrap();
         let mut m2 = mixer_ab();
         let (_, legacy) = m2.apply_state(&state);
-        assert!(legacy.is_none(), "current-version preset should not return legacy engine");
+        assert!(
+            legacy.is_none(),
+            "current-version preset should not return legacy engine"
+        );
     }
 
     #[test]

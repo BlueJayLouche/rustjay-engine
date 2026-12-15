@@ -10,11 +10,11 @@
 //! runs on the scanner's clock rather than the engine's, so the host asks
 //! [`LaserDeck::due`] once per engine frame and renders only when it is.
 
+pub mod calibrate;
 /// Streaming to real hardware. Behind the `dac` feature: it pulls in libusb
 /// and CMake, and everything up to the point list works without it.
 #[cfg(feature = "dac")]
 pub mod dac;
-pub mod calibrate;
 pub mod frame;
 pub mod geometry;
 pub mod optimise;
@@ -68,7 +68,10 @@ pub struct Budget {
 
 impl Default for Budget {
     fn default() -> Self {
-        Self { points_per_second: 30_000, refresh_hz: 30.0 }
+        Self {
+            points_per_second: 30_000,
+            refresh_hz: 30.0,
+        }
     }
 }
 
@@ -159,7 +162,11 @@ impl LaserDeck {
         let state = effect.default_state();
 
         Ok(Self {
-            name: path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+            name: path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
             error: None,
             effect,
             state,
@@ -181,9 +188,7 @@ impl LaserDeck {
     pub fn init(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         EffectPlugin::init(&mut self.effect, device, queue);
         self.error = self.effect.transpile_error.clone();
-        if self.error.is_none()
-            && self.effect.manifest().is_some_and(|m| m.laser.is_none())
-        {
+        if self.error.is_none() && self.effect.manifest().is_some_and(|m| m.laser.is_none()) {
             self.error = Some("not a laser material: it has no laserMaterialFunc".into());
         }
         if self.error.is_some() {
@@ -192,7 +197,9 @@ impl LaserDeck {
         if let Some(settings) = self.effect.manifest().and_then(|m| m.laser.clone()) {
             self.optimiser = Optimiser::from_render_settings(&settings);
         }
-        self.targets = (0..2).map(|i| Target::new(device, self.point_count, i)).collect();
+        self.targets = (0..2)
+            .map(|i| Target::new(device, self.point_count, i))
+            .collect();
     }
 
     /// Points the material asks for each pass.
@@ -208,9 +215,10 @@ impl LaserDeck {
     /// feedback history over. Deliberately not something to do per frame.
     pub fn retune(&mut self, budget: Budget, device: &wgpu::Device, queue: &wgpu::Queue) {
         self.budget = budget;
-        let declared = self.effect.manifest().and_then(|m| {
-            m.laser.as_ref().and_then(|s| s.point_count)
-        });
+        let declared = self
+            .effect
+            .manifest()
+            .and_then(|m| m.laser.as_ref().and_then(|s| s.point_count));
         self.point_count = budget.points(declared);
         self.effect.offscreen_size = Some([self.point_count, LASER_ROWS]);
         self.readback = Readback::default();
@@ -274,7 +282,8 @@ impl LaserDeck {
             };
             EffectPlugin::render(&mut self.effect, &mut ctx, &mut self.state);
         }
-        self.readback.copy_from(device, encoder, &self.targets[back], self.point_count);
+        self.readback
+            .copy_from(device, encoder, &self.targets[back], self.point_count);
         self.front = back;
     }
 
@@ -318,7 +327,11 @@ impl LaserDeck {
 impl Target {
     fn new(device: &wgpu::Device, point_count: u32, index: usize) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(if index == 0 { "Laser Target A" } else { "Laser Target B" }),
+            label: Some(if index == 0 {
+                "Laser Target A"
+            } else {
+                "Laser Target B"
+            }),
             size: wgpu::Extent3d {
                 width: point_count,
                 height: LASER_ROWS,
@@ -458,7 +471,10 @@ mod tests {
 
     #[test]
     fn the_budget_is_what_the_scanner_can_draw() {
-        let budget = Budget { points_per_second: 30_000, refresh_hz: 30.0 };
+        let budget = Budget {
+            points_per_second: 30_000,
+            refresh_hz: 30.0,
+        };
 
         // 1000 a pass, less a quarter held back for the optimiser.
         assert_eq!(budget.points(None), 750);
@@ -466,7 +482,10 @@ mod tests {
 
     #[test]
     fn a_material_asking_for_less_keeps_its_own_count() {
-        let budget = Budget { points_per_second: 30_000, refresh_hz: 30.0 };
+        let budget = Budget {
+            points_per_second: 30_000,
+            refresh_hz: 30.0,
+        };
 
         assert_eq!(budget.points(Some(500)), 500);
         assert_eq!(budget.points(Some(2)), 2);
@@ -475,23 +494,38 @@ mod tests {
     // 8192 at 30k would redraw 3.7 times a second.
     #[test]
     fn a_material_asking_for_more_than_the_scanner_can_draw_is_capped() {
-        let budget = Budget { points_per_second: 30_000, refresh_hz: 30.0 };
+        let budget = Budget {
+            points_per_second: 30_000,
+            refresh_hz: 30.0,
+        };
 
         assert_eq!(budget.points(Some(8192)), 750);
     }
 
     #[test]
     fn a_faster_scanner_affords_more_points_at_the_same_refresh() {
-        let slow = Budget { points_per_second: 20_000, refresh_hz: 30.0 };
-        let fast = Budget { points_per_second: 40_000, refresh_hz: 30.0 };
+        let slow = Budget {
+            points_per_second: 20_000,
+            refresh_hz: 30.0,
+        };
+        let fast = Budget {
+            points_per_second: 40_000,
+            refresh_hz: 30.0,
+        };
 
         assert!(fast.points(None) > slow.points(None));
     }
 
     #[test]
     fn a_nonsense_refresh_cannot_allocate_something_absurd() {
-        let stopped = Budget { points_per_second: 30_000, refresh_hz: 0.0 };
-        let frantic = Budget { points_per_second: 30_000, refresh_hz: 100_000.0 };
+        let stopped = Budget {
+            points_per_second: 30_000,
+            refresh_hz: 0.0,
+        };
+        let frantic = Budget {
+            points_per_second: 30_000,
+            refresh_hz: 100_000.0,
+        };
 
         assert_eq!(stopped.points(None), MAX_POINTS);
         assert_eq!(frantic.points(None), MIN_POINTS);

@@ -1,0 +1,167 @@
+# The gates every pull request passes, shared by rustjay-engine, KOVVBOJ and
+# cuePool. Each OS job runs `cargo xtask gates`, the caller's own list of
+# checks, so a local `cargo xtask gates` and CI agree. Callers pin this file by
+# commit and bump it like a dependency.
+name: Rust gates
+
+on:
+  workflow_call:
+    inputs:
+      apt-packages:
+        description: Ubuntu packages the build needs
+        type: string
+        default: ""
+      linux-setup:
+        description: Bash run on Linux before the gates (e.g. writing $GITHUB_ENV)
+        type: string
+        default: ""
+      macos-setup:
+        description: Bash run on macOS before the gates
+        type: string
+        default: ""
+      windows-setup:
+        description: PowerShell run on Windows before the gates
+        type: string
+        default: ""
+      vcpkg-pthreads:
+        description: Install vcpkg's pthreads for apriltag-sys on Windows
+        type: boolean
+        default: false
+      windows:
+        type: boolean
+        default: true
+      macos:
+        type: boolean
+        default: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Rust (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: System packages
+        if: inputs.apt-packages != ''
+        run: sudo apt-get update && sudo apt-get install -y ${{ inputs.apt-packages }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Setup
+        if: inputs.linux-setup != ''
+        run: ${{ inputs.linux-setup }}
+      - run: cargo xtask gates
+      # egui_kittest writes the actual render and a diff beside a baseline that
+      # doesn't match: upload them, to see what changed or take the Linux
+      # renders when a baseline legitimately moves.
+      - name: Upload snapshot renders
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshot-renders
+          path: |
+            **/tests/snapshots/*.new.png
+            **/tests/snapshots/*.diff.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  windows:
+    name: Rust (Windows)
+    if: inputs.windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Set up MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+      # apriltag's workerpool.c is pthread-only and MSVC has no pthread.h:
+      # vcpkg's pthreads4w, static-md so it links in with the dynamic CRT.
+      - name: Cache vcpkg pthreads
+        if: inputs.vcpkg-pthreads
+        id: vcpkg-cache
+        uses: actions/cache@v4
+        with:
+          path: C:\vcpkg\installed
+          key: vcpkg-pthreads-x64-windows-static-md-v1
+      - name: Install pthreads for apriltag
+        if: inputs.vcpkg-pthreads && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        run: vcpkg install pthreads:x64-windows-static-md
+      - name: Point apriltag-sys at the pthreads
+        if: inputs.vcpkg-pthreads
+        shell: pwsh
+        run: |
+          $vcpkg = "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows-static-md"
+          "APRILTAG_SYS_WINDOWS_PTHREAD_INCLUDE_DIR=$vcpkg\include"           >> $env:GITHUB_ENV
+          "APRILTAG_SYS_WINDOWS_PTHREAD_STATIC_LIB=$vcpkg\lib\pthreadVC3.lib" >> $env:GITHUB_ENV
+      - name: Setup
+        if: inputs.windows-setup != ''
+        shell: pwsh
+        run: ${{ inputs.windows-setup }}
+      - run: cargo xtask gates
+
+  macos:
+    name: Rust (macOS)
+    if: inputs.macos
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Setup
+        if: inputs.macos-setup != ''
+        run: ${{ inputs.macos-setup }}
+      - run: cargo xtask gates
+
+  licences:
+    name: Licences
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses
+
+  # A new advisory changes the result with no change here, so only a pull
+  # request that changes Cargo.lock is held to it; the weekly
+  # rust-advisories.yml reports the rest as an issue.
+  advisories:
+    name: Advisories (lockfile changes)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Did Cargo.lock change?
+        id: lock
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            base="origin/${{ github.base_ref }}"
+          else
+            base="HEAD~1"
+          fi
+          if git diff --quiet "$base"...HEAD -- Cargo.lock 2>/dev/null; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Cargo.lock unchanged: nothing to audit"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: taiki-e/install-action@v2
+        if: steps.lock.outputs.changed == 'true'
+        with:
+          tool: cargo-audit
+      - if: steps.lock.outputs.changed == 'true'
+        run: cargo audit

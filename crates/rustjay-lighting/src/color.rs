@@ -266,9 +266,7 @@ pub fn color_pipeline(
     // 3. White extraction.
     let w = match color.white {
         WhiteMode::Off => 0.0,
-        WhiteMode::Min { amount } | WhiteMode::MinSubtract { amount } => {
-            r.min(g).min(b) * amount
-        }
+        WhiteMode::Min { amount } | WhiteMode::MinSubtract { amount } => r.min(g).min(b) * amount,
     };
     if let WhiteMode::MinSubtract { .. } = color.white {
         r = (r - w).max(0.0);
@@ -473,13 +471,19 @@ mod tests {
         // BGRA white pixel; white extraction Off so RGB survive to the
         // derivation step (default MinSubtract would zero them first).
         let px = [255, 255, 255, 255];
-        let base = SegmentColor { white: WhiteMode::Off, ..Default::default() };
+        let base = SegmentColor {
+            white: WhiteMode::Off,
+            ..Default::default()
+        };
         let off = color_pipeline(px, 2.2, &base, &profile);
         assert_eq!((off[4], off[5]), (0, 0), "A/UV stay dark by default");
         let on = color_pipeline(
             px,
             2.2,
-            &SegmentColor { derive_amber_uv: true, ..base },
+            &SegmentColor {
+                derive_amber_uv: true,
+                ..base
+            },
             &profile,
         );
         assert!(on[4] > 200 && on[5] > 150, "derived A/UV follow the colour");

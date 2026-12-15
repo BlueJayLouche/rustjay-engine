@@ -110,7 +110,10 @@ impl AnyEguiTab for SequencerTab {
                 .selected_text(format!("{len}"))
                 .show_ui(ui, |ui| {
                     for steps in [16usize, 32, 48, 64] {
-                        if ui.selectable_value(&mut len, steps, format!("{steps}")).clicked() {
+                        if ui
+                            .selectable_value(&mut len, steps, format!("{steps}"))
+                            .clicked()
+                        {
                             seq.patterns[seq.current_pattern].set_length(steps);
                         }
                     }
@@ -119,9 +122,11 @@ impl AnyEguiTab for SequencerTab {
 
         ui.separator();
         ui.label(
-            egui::RichText::new("Click a step to toggle · drag a step right to extend its gate (tie)")
-                .size(11.0)
-                .weak(),
+            egui::RichText::new(
+                "Click a step to toggle · drag a step right to extend its gate (tie)",
+            )
+            .size(11.0)
+            .weak(),
         );
 
         let pattern_len = seq.patterns[seq.current_pattern].length();
@@ -172,9 +177,9 @@ impl AnyEguiTab for SequencerTab {
 
                         let start = sub_row * STEPS_PER_ROW;
                         let end = (start + STEPS_PER_ROW).min(pattern_len);
-                        if let Some((toggle, extend)) = step_lane(
-                            ui, track_idx, start, end, playhead, lane,
-                        ) {
+                        if let Some((toggle, extend)) =
+                            step_lane(ui, track_idx, start, end, playhead, lane)
+                        {
                             if let Some(idx) = toggle {
                                 seq.toggle_step(track_idx, idx);
                                 // A freshly-activated step gets a full one-step gate.
@@ -279,10 +284,7 @@ fn step_lane(
     }
     if resp.dragged() {
         let origin = ui.memory(|m| m.data.get_temp::<usize>(drag_id));
-        if let (Some(origin), Some(cur)) = (
-            origin,
-            resp.interact_pointer_pos().and_then(cell_at),
-        ) {
+        if let (Some(origin), Some(cur)) = (origin, resp.interact_pointer_pos().and_then(cell_at)) {
             let gate = (cur.max(origin) - origin + 1) as f32;
             extend = Some((origin, gate.max(1.0)));
         }

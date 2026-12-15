@@ -7,9 +7,9 @@
 //! here — these tests hit the routes directly.
 
 use crate::build_router;
+use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use axum::Router;
 use std::sync::Arc;
 use tower::ServiceExt;
 

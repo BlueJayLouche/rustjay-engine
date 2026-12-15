@@ -7,11 +7,13 @@
 //! `RoutingMatrix` model in [`crate::lfo`] and [`crate::routing`].
 //! Adapters on those legacy types let you convert into this richer model.
 
-use crate::lfo::{beat_division_to_hz, BEAT_DIVISIONS};
+use crate::lfo::{BEAT_DIVISIONS, beat_division_to_hz};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-fn default_true() -> bool { true }
+fn default_true() -> bool {
+    true
+}
 
 // ─── UUID helper ───────────────────────────────────────────────────────────
 
@@ -52,7 +54,6 @@ pub enum AudioReactMode {
     #[serde(alias = "Increase", alias = "Decrease")]
     Direct,
 }
-
 
 /// ADSR envelope stage.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -380,7 +381,16 @@ impl ModulationSource {
                     phase_offset_degrees: po2,
                     ..
                 },
-            ) => w1 == w2 && f1 == f2 && p1 == p2 && a1 == a2 && b1 == b2 && t1 == t2 && d1 == d2 && po1 == po2,
+            ) => {
+                w1 == w2
+                    && f1 == f2
+                    && p1 == p2
+                    && a1 == a2
+                    && b1 == b2
+                    && t1 == t2
+                    && d1 == d2
+                    && po1 == po2
+            }
             (
                 ModulationSource::AudioBand {
                     source_id: s1,
@@ -547,7 +557,15 @@ impl ModulationSource {
     /// Calculate current value of this modulation source.
     ///
     /// Returns value in range `[-1, 1]` for bipolar or `[0, 1]` for unipolar.
-    pub fn calculate(&mut self, time: f32, dt: f32, bpm: f32, beat_phase: f32, audio: &AudioValues<'_>, prev_value: f32) -> f32 {
+    pub fn calculate(
+        &mut self,
+        time: f32,
+        dt: f32,
+        bpm: f32,
+        beat_phase: f32,
+        audio: &AudioValues<'_>,
+        prev_value: f32,
+    ) -> f32 {
         match self {
             ModulationSource::AudioTrigger {
                 band,
@@ -639,7 +657,13 @@ impl ModulationSource {
                 }
                 log::debug!(
                     "[LFO] freq={:.2} dt={:.4} phase={:.3}->{:.3} lbp={:.2}->{:.2} bp={:.2}",
-                    effective_freq, dt, old_phase, *phase, old_lbp, *last_beat_phase, beat_phase
+                    effective_freq,
+                    dt,
+                    old_phase,
+                    *phase,
+                    old_lbp,
+                    *last_beat_phase,
+                    beat_phase
                 );
                 if !phase.is_finite() {
                     *phase = 0.0;
@@ -811,11 +835,7 @@ impl ModulationSource {
                         steps[current_idx] * (1.0 - t) + steps[next_idx] * t
                     }
                 };
-                if *bipolar {
-                    raw * 2.0 - 1.0
-                } else {
-                    raw
-                }
+                if *bipolar { raw * 2.0 - 1.0 } else { raw }
             }
         }
     }
@@ -1151,14 +1171,16 @@ impl ModulationEngine {
         let mut deps: Vec<Vec<usize>> = vec![Vec::new(); n];
         for (key, mods) in &self.assignments {
             if let Some(target_uuid) = Self::parse_mod_target(key)
-                && let Some(target_idx) = self.source_idx(target_uuid) {
-                    for m in mods {
-                        if let Some(src_idx) = self.source_idx(&m.source_id)
-                            && src_idx != target_idx {
-                                deps[target_idx].push(src_idx);
-                            }
+                && let Some(target_idx) = self.source_idx(target_uuid)
+            {
+                for m in mods {
+                    if let Some(src_idx) = self.source_idx(&m.source_id)
+                        && src_idx != target_idx
+                    {
+                        deps[target_idx].push(src_idx);
                     }
                 }
+            }
         }
 
         let mut order = Vec::with_capacity(n);
@@ -1207,8 +1229,12 @@ impl ModulationEngine {
         // octave errors (2×/4× misreads), then smooth with a fast EMA (~0.33 s at 60 fps).
         let bpm = if bpm > 1.0 {
             let mut b = bpm;
-            while b > 180.0 { b /= 2.0; }
-            while b < 60.0 && b > 0.0 { b *= 2.0; }
+            while b > 180.0 {
+                b /= 2.0;
+            }
+            while b < 60.0 && b > 0.0 {
+                b *= 2.0;
+            }
             const ALPHA: f32 = 0.05;
             if self.bpm_smoothed <= 0.0 {
                 self.bpm_smoothed = b;
@@ -1220,7 +1246,12 @@ impl ModulationEngine {
             bpm
         };
 
-        log::debug!("[ModulationEngine::update] time={:.3} dt={:.4} bpm={:.1}", time, dt, bpm);
+        log::debug!(
+            "[ModulationEngine::update] time={:.3} dt={:.4} bpm={:.1}",
+            time,
+            dt,
+            bpm
+        );
 
         while self.prev_values.len() < self.sources.len() {
             self.prev_values.push(0.0);
@@ -1243,7 +1274,8 @@ impl ModulationEngine {
         for &i in order {
             let value = if self.has_mod_on_mod {
                 let mut effective = self.apply_mod_on_mod(i, &self.sources[i].source);
-                let value = effective.calculate(time, dt, bpm, beat_phase, audio, self.prev_values[i]);
+                let value =
+                    effective.calculate(time, dt, bpm, beat_phase, audio, self.prev_values[i]);
                 // Copy back mutable state changes (ADSR stage progression, LFO phase)
                 match (&mut self.sources[i].source, &effective) {
                     (
@@ -1265,8 +1297,16 @@ impl ModulationEngine {
                         *current_level = *eff_cl;
                     }
                     (
-                        ModulationSource::LFO { phase, last_beat_phase, .. },
-                        ModulationSource::LFO { phase: eff_phase, last_beat_phase: eff_lbp, .. },
+                        ModulationSource::LFO {
+                            phase,
+                            last_beat_phase,
+                            ..
+                        },
+                        ModulationSource::LFO {
+                            phase: eff_phase,
+                            last_beat_phase: eff_lbp,
+                            ..
+                        },
                     ) => {
                         *phase = *eff_phase;
                         *last_beat_phase = *eff_lbp;
@@ -1276,7 +1316,14 @@ impl ModulationEngine {
                 value
             } else {
                 // Fast path: mutate source in place, no clone (S4).
-                self.sources[i].source.calculate(time, dt, bpm, beat_phase, audio, self.prev_values[i])
+                self.sources[i].source.calculate(
+                    time,
+                    dt,
+                    bpm,
+                    beat_phase,
+                    audio,
+                    self.prev_values[i],
+                )
             };
 
             self.current_values[i] = value;
@@ -1308,7 +1355,10 @@ impl ModulationEngine {
                     return None;
                 };
                 let src = *self.uuid_to_idx.get(uuid)?;
-                Some((i, self.current_values.get(src).copied().unwrap_or(0.0) > 0.5))
+                Some((
+                    i,
+                    self.current_values.get(src).copied().unwrap_or(0.0) > 0.5,
+                ))
             })
             .collect();
 
@@ -1405,7 +1455,10 @@ impl ModulationEngine {
                 enabled,
                 last_beat_phase,
                 ..
-            } = &entry.source else { continue };
+            } = &entry.source
+            else {
+                continue;
+            };
 
             // Infer target from assignments: find the first param this source modulates.
             let target = self
@@ -1644,7 +1697,10 @@ mod tests {
         let audio = empty_audio();
         // beat_phase wraps from 0.9 to 0.1 → snap should reset phase to 0.0
         let val = lfo.calculate(0.0, 0.0, 120.0, 0.1, &audio, 0.0);
-        assert!((val - 0.0).abs() < 0.01, "Phase should snap to 0 on quantum boundary, got {val}");
+        assert!(
+            (val - 0.0).abs() < 0.01,
+            "Phase should snap to 0 on quantum boundary, got {val}"
+        );
     }
 
     #[test]
@@ -2072,7 +2128,9 @@ mod tests {
         let (low, high) = crate::routing::FftBand::Bass.freq_range();
         match source {
             ModulationSource::AudioBand {
-                freq_low, freq_high, ..
+                freq_low,
+                freq_high,
+                ..
             } => {
                 assert_eq!((freq_low, freq_high), (low, high));
             }
@@ -2170,7 +2228,10 @@ mod tests {
     fn audio_band_attack_zero_rises_instantly() {
         let (mut source, audio) = loud_band(0.0, 0.5);
         let val = source.calculate(0.0, 0.016, 120.0, 0.0, &audio, 0.0);
-        assert_eq!(val, 1.0, "attack 0.0 must behave exactly as before: instant rise");
+        assert_eq!(
+            val, 1.0,
+            "attack 0.0 must behave exactly as before: instant rise"
+        );
     }
 
     #[test]
@@ -2178,7 +2239,10 @@ mod tests {
         let (mut source, audio) = loud_band(0.9, 0.5);
         let mut prev = 0.0;
         let first = source.calculate(0.0, 0.016, 120.0, 0.0, &audio, prev);
-        assert!(first < 0.5, "a large attack must not reach the target in one update: {first}");
+        assert!(
+            first < 0.5,
+            "a large attack must not reach the target in one update: {first}"
+        );
         let mut last = first;
         for i in 1..50 {
             prev = last;
@@ -2524,11 +2588,11 @@ mod tests {
                 phase: 0.0,
                 amplitude: 1.0,
                 bipolar: true,
-            tempo_sync: false,
-            division: 2,
-            phase_offset_degrees: 0.0,
-            enabled: true,
-            last_beat_phase: 0.0,
+                tempo_sync: false,
+                division: 2,
+                phase_offset_degrees: 0.0,
+                enabled: true,
+                last_beat_phase: 0.0,
             };
             let val = lfo.calculate(1e10, 0.01, 120.0, 0.0, &audio, 0.0);
             let _ = val; // must not panic
@@ -2828,16 +2892,25 @@ mod tests {
         let audio = empty_audio();
         engine.update(0.0, 120.0, 0.0, &audio);
         let active_val = engine.get_modulation("test_param");
-        assert!(active_val.abs() > 0.01, "Enabled LFO should produce non-zero modulation");
+        assert!(
+            active_val.abs() > 0.01,
+            "Enabled LFO should produce non-zero modulation"
+        );
 
         // Disable the source (simulating web LfoEnable { slot: 0, enabled: false })
         if let Some(entry) = engine.sources.iter_mut().find(|s| s.uuid == uuid)
-            && let ModulationSource::LFO { ref mut enabled, .. } = entry.source {
-                *enabled = false;
-            }
+            && let ModulationSource::LFO {
+                ref mut enabled, ..
+            } = entry.source
+        {
+            *enabled = false;
+        }
         engine.update(0.1, 120.0, 0.0, &audio);
         let disabled_val = engine.get_modulation("test_param");
-        assert_eq!(disabled_val, 0.0, "Disabled LFO should produce zero modulation");
+        assert_eq!(
+            disabled_val, 0.0,
+            "Disabled LFO should produce zero modulation"
+        );
     }
 
     #[test]
@@ -2875,10 +2948,26 @@ mod tests {
             last_beat_phase: 0.0, // should be overwritten with existing
         };
         if let Some(idx) = engine.sources.iter().position(|s| s.uuid == "lfo_0") {
-            let existing_phase = if let ModulationSource::LFO { phase, .. } = engine.sources[idx].source { phase } else { 0.0 };
-            let existing_last = if let ModulationSource::LFO { last_beat_phase, .. } = engine.sources[idx].source { last_beat_phase } else { 0.0 };
+            let existing_phase =
+                if let ModulationSource::LFO { phase, .. } = engine.sources[idx].source {
+                    phase
+                } else {
+                    0.0
+                };
+            let existing_last = if let ModulationSource::LFO {
+                last_beat_phase, ..
+            } = engine.sources[idx].source
+            {
+                last_beat_phase
+            } else {
+                0.0
+            };
             engine.sources[idx].source = match new_source {
-                ModulationSource::LFO { ref mut phase, ref mut last_beat_phase, .. } => {
+                ModulationSource::LFO {
+                    ref mut phase,
+                    ref mut last_beat_phase,
+                    ..
+                } => {
                     *phase = existing_phase;
                     *last_beat_phase = existing_last;
                     new_source
@@ -2887,10 +2976,20 @@ mod tests {
             };
         }
 
-        if let ModulationSource::LFO { phase, last_beat_phase, waveform, .. } = &engine.sources[0].source {
+        if let ModulationSource::LFO {
+            phase,
+            last_beat_phase,
+            waveform,
+            ..
+        } = &engine.sources[0].source
+        {
             assert_eq!(*phase, 0.5, "Phase should be preserved");
             assert_eq!(*last_beat_phase, 0.8, "last_beat_phase should be preserved");
-            assert_eq!(*waveform, LFOWaveform::Triangle, "Waveform should be updated");
+            assert_eq!(
+                *waveform,
+                LFOWaveform::Triangle,
+                "Waveform should be updated"
+            );
         } else {
             panic!("Expected LFO source");
         }
@@ -2926,10 +3025,10 @@ mod trigger_tests {
     fn tick(src: &mut ModulationSource, level: f32, dt: f32) -> f32 {
         let (spectrum, level) = audio(level);
         let vals = AudioSourceValues {
-                fft: &spectrum,
-                level,
-                sample_rate: 44100.0,
-            };
+            fft: &spectrum,
+            level,
+            sample_rate: 44100.0,
+        };
         let mut sources = HashMap::new();
         sources.insert(0u32, vals);
         let audio = AudioValues { sources };
@@ -2964,7 +3063,10 @@ mod trigger_tests {
                 fired_again = true;
             }
         }
-        assert!(!fired_again, "stayed disarmed while the band was still loud");
+        assert!(
+            !fired_again,
+            "stayed disarmed while the band was still loud"
+        );
     }
 
     #[test]

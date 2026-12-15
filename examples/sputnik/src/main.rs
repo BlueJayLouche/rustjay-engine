@@ -326,7 +326,12 @@ impl EffectPlugin for SputnikEffect {
         _device: &wgpu::Device,
         _queue: &wgpu::Queue,
     ) {
-        let dt = engine.performance.lock().unwrap_or_else(|e| e.into_inner()).frame_time_ms / 1000.0;
+        let dt = engine
+            .performance
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .frame_time_ms
+            / 1000.0;
         let bpm = engine.effective_bpm();
         let xr = if state.x_tempo_sync {
             beat_division_to_hz(state.x_beat_division, bpm)
@@ -382,7 +387,8 @@ impl EffectPlugin for SputnikEffect {
             bands_b[i] = engine.audio.fft[i + 4] * audio_reactivity;
         }
 
-        let projection = glam::camera::rh::proj::directx::perspective(60.0f32.to_radians(), aspect, 0.1, 100.0);
+        let projection =
+            glam::camera::rh::proj::directx::perspective(60.0f32.to_radians(), aspect, 0.1, 100.0);
         let dist = camera_distance.max(0.1);
         let eye = glam::Vec3::new(0.0, camera_tilt.sin() * dist, camera_tilt.cos() * dist);
         let view = glam::camera::rh::view::look_at_mat4(eye, glam::Vec3::ZERO, glam::Vec3::Y);

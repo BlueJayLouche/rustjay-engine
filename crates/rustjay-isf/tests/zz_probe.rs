@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-
 #[test]
 fn probe() {
     // Same gate as `corpus_compile_rate`: without a corpus there is nothing
@@ -13,17 +12,21 @@ fn probe() {
     let mut n = 0;
     for e in std::fs::read_dir(&dir).unwrap().flatten() {
         let p = e.path();
-        if p.extension().and_then(|x| x.to_str()) != Some("fs") { continue; }
-        let Ok(src) = std::fs::read_to_string(&p) else { continue };
+        if p.extension().and_then(|x| x.to_str()) != Some("fs") {
+            continue;
+        }
+        let Ok(src) = std::fs::read_to_string(&p) else {
+            continue;
+        };
         n += 1;
         if let Err(err) = rustjay_isf::header::parse(&src) {
             let msg = err.to_string();
             // Normalise away line/column and quoted specifics.
-            let key = msg
-                .split(" at line ").next().unwrap_or(&msg)
-                .to_string();
-            buckets.entry(key).or_default().push(
-                p.file_name().unwrap().to_string_lossy().to_string());
+            let key = msg.split(" at line ").next().unwrap_or(&msg).to_string();
+            buckets
+                .entry(key)
+                .or_default()
+                .push(p.file_name().unwrap().to_string_lossy().to_string());
         }
     }
     let total: usize = buckets.values().map(|v| v.len()).sum();
@@ -32,6 +35,9 @@ fn probe() {
     rows.sort_by_key(|(_, v)| std::cmp::Reverse(v.len()));
     for (k, v) in rows {
         println!("{:5}  {k}", v.len());
-        println!("         e.g. {}", v.iter().take(3).cloned().collect::<Vec<_>>().join(", "));
+        println!(
+            "         e.g. {}",
+            v.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
+        );
     }
 }

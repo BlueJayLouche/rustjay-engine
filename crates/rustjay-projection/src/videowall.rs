@@ -197,7 +197,9 @@ pub struct AprilTagAutoDetector {
 
 impl AprilTagAutoDetector {
     pub fn new() -> Self {
-        Self { config: AutoDetectConfig::default() }
+        Self {
+            config: AutoDetectConfig::default(),
+        }
     }
     pub fn with_config(config: AutoDetectConfig) -> Self {
         Self { config }
@@ -269,7 +271,10 @@ impl AprilTagAutoDetector {
             );
         }
         // Anchor the output to the wall/calibration aspect so the layout maps 1:1.
-        let output_aspect = screens.first().map(|s| s.calib_aspect).unwrap_or(16.0 / 9.0);
+        let output_aspect = screens
+            .first()
+            .map(|s| s.calib_aspect)
+            .unwrap_or(16.0 / 9.0);
         VideoMatrixConfig {
             input_grid,
             output_grid,
@@ -278,7 +283,12 @@ impl AprilTagAutoDetector {
         }
     }
 
-    fn screen_from_detection(&self, d: &AprilTagDetection, img_w: f32, img_h: f32) -> DetectedScreen {
+    fn screen_from_detection(
+        &self,
+        d: &AprilTagDetection,
+        img_w: f32,
+        img_h: f32,
+    ) -> DetectedScreen {
         // Aspect-neutral wall units: normalise BOTH axes by HEIGHT. Pixels are
         // square, so /height keeps real proportions and bakes the photo aspect
         // into the x-range only (centre.x can exceed 1.0 on a wide photo).
@@ -287,7 +297,10 @@ impl AprilTagAutoDetector {
 
         // 2. orientation suggestion
         let orientation = detect_orientation(&d.corners);
-        let rotated = matches!(orientation, Orientation::Rotated90 | Orientation::Rotated270);
+        let rotated = matches!(
+            orientation,
+            Orientation::Rotated90 | Orientation::Rotated270
+        );
 
         // 3. aspect suggestion. The tag's edge lengths are measured along its OWN
         // (rotated) axes, which rotate WITH the screen — so width/height already
@@ -305,7 +318,11 @@ impl AprilTagAutoDetector {
         let tag_px = tag_size_px(&d.corners);
         let short_px = tag_px / self.config.tag_fill.clamp(0.05, 1.0);
         let long_px = short_px * aspect.as_f32();
-        let (w_px, h_px) = if rotated { (short_px, long_px) } else { (long_px, short_px) };
+        let (w_px, h_px) = if rotated {
+            (short_px, long_px)
+        } else {
+            (long_px, short_px)
+        };
         let s = self.config.screen_scale;
 
         DetectedScreen {
@@ -353,11 +370,7 @@ fn detect_orientation(c: &[[f32; 2]; 4]) -> Orientation {
 fn tag_aspect_px(c: &[[f32; 2]; 4]) -> f32 {
     let w = (dist(c[1], c[0]) + dist(c[2], c[3])) / 2.0; // bottom, top
     let h = (dist(c[3], c[0]) + dist(c[2], c[1])) / 2.0; // left, right
-    if h > 0.0 {
-        w / h
-    } else {
-        1.0
-    }
+    if h > 0.0 { w / h } else { 1.0 }
 }
 
 /// Square-tag side length in pixels (rotation invariant).
@@ -442,7 +455,11 @@ pub fn texture_to_gray_image(
                 rows_per_image: Some(height),
             },
         },
-        wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
     );
     queue.submit(std::iter::once(encoder.finish()));
 
@@ -464,7 +481,9 @@ pub fn texture_to_gray_image(
     };
     mapped.map_err(|e| anyhow::anyhow!("buffer map failed: {e:?}"))?;
 
-    let data = slice.get_mapped_range().expect("buffer mapped by map_async");
+    let data = slice
+        .get_mapped_range()
+        .expect("buffer mapped by map_async");
     let mut gray = Vec::with_capacity((width * height) as usize);
     for row in 0..height {
         let base = (row * bytes_per_row) as usize;
@@ -612,16 +631,38 @@ pub struct TagGridStage {
 }
 
 impl TagGridStage {
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, sync: Arc<Mutex<CalibSync>>) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        sync: Arc<Mutex<CalibSync>>,
+    ) -> Self {
         use crate::identity::BlitVertex;
         use wgpu::util::DeviceExt;
         let verts: &[BlitVertex] = &[
-            BlitVertex { position: [-1.0, -1.0], texcoord: [0.0, 1.0] },
-            BlitVertex { position: [1.0, -1.0], texcoord: [1.0, 1.0] },
-            BlitVertex { position: [-1.0, 1.0], texcoord: [0.0, 0.0] },
-            BlitVertex { position: [-1.0, 1.0], texcoord: [0.0, 0.0] },
-            BlitVertex { position: [1.0, -1.0], texcoord: [1.0, 1.0] },
-            BlitVertex { position: [1.0, 1.0], texcoord: [1.0, 0.0] },
+            BlitVertex {
+                position: [-1.0, -1.0],
+                texcoord: [0.0, 1.0],
+            },
+            BlitVertex {
+                position: [1.0, -1.0],
+                texcoord: [1.0, 1.0],
+            },
+            BlitVertex {
+                position: [-1.0, 1.0],
+                texcoord: [0.0, 0.0],
+            },
+            BlitVertex {
+                position: [-1.0, 1.0],
+                texcoord: [0.0, 0.0],
+            },
+            BlitVertex {
+                position: [1.0, -1.0],
+                texcoord: [1.0, 1.0],
+            },
+            BlitVertex {
+                position: [1.0, 1.0],
+                texcoord: [1.0, 0.0],
+            },
         ];
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("TagGrid Vertex Buffer"),
@@ -640,12 +681,22 @@ impl TagGridStage {
         }
     }
 
-    fn regenerate(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, grid: GridSize, size: [u32; 2]) {
+    fn regenerate(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        grid: GridSize,
+        size: [u32; 2],
+    ) {
         let frame = compose_tag_grid(self.family, grid, size[0].max(1), size[1].max(1), 0.6);
         let (w, h) = frame.dimensions();
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("TagGrid Texture"),
-            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -661,8 +712,16 @@ impl TagGridStage {
                 aspect: wgpu::TextureAspect::All,
             },
             &frame,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
-            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
         );
         self.tex_view = Some(texture.create_view(&wgpu::TextureViewDescriptor::default()));
         self.cached_bg = None;
@@ -698,8 +757,12 @@ impl ProjectionStage for TagGridStage {
         if self.cached_bg.is_none() {
             self.cached_bg = Some(self.blit.create_bind_group_nearest(ctx.device, view));
         }
-        self.blit
-            .blit(ctx.encoder, self.cached_bg.as_ref().unwrap(), output, &self.vertex_buffer);
+        self.blit.blit(
+            ctx.encoder,
+            self.cached_bg.as_ref().unwrap(),
+            output,
+            &self.vertex_buffer,
+        );
     }
 
     fn is_active(&self) -> bool {
@@ -809,7 +872,10 @@ mod tests {
         let s = det.screen_from_detection(&d, 1200.0, 900.0);
         assert_eq!(s.aspect_ratio, AspectRatio::Ratio4_3);
         let wall_ratio = s.wall_size[0] / s.wall_size[1];
-        assert!((wall_ratio - 4.0 / 3.0).abs() < 0.02, "wall aspect was {wall_ratio}");
+        assert!(
+            (wall_ratio - 4.0 / 3.0).abs() < 0.02,
+            "wall aspect was {wall_ratio}"
+        );
     }
 
     // A 4:3 screen rotated 270° shows a tag that is tall AND rotated. Aspect must

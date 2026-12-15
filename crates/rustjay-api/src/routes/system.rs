@@ -1,9 +1,9 @@
 //! System routes: health, state, shutdown, resolution, clock, workspace.
 
+use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use axum::Json;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -43,7 +43,7 @@ macro_rules! try_engine {
                         StatusCode::SERVICE_UNAVAILABLE,
                         "Engine not yet initialized",
                     )
-                        .into_response()
+                        .into_response();
                 }
             },
             Err(_) => {
@@ -51,7 +51,7 @@ macro_rules! try_engine {
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Server state lock poisoned",
                 )
-                    .into_response()
+                    .into_response();
             }
         };
         let snapshot = match engine_arc.lock() {
@@ -61,7 +61,7 @@ macro_rules! try_engine {
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Engine state lock poisoned",
                 )
-                    .into_response()
+                    .into_response();
             }
         };
         snapshot

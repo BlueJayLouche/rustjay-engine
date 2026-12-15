@@ -204,7 +204,13 @@ fn cubic_point(p0: [f32; 2], c1: [f32; 2], c2: [f32; 2], p1: [f32; 2], t: f32) -
 }
 
 /// Split a cubic at `t` (de Casteljau): left handles, split point, right handles.
-fn split_cubic(p0: [f32; 2], c1: [f32; 2], c2: [f32; 2], p3: [f32; 2], t: f32) -> (Edge, [f32; 2], Edge) {
+fn split_cubic(
+    p0: [f32; 2],
+    c1: [f32; 2],
+    c2: [f32; 2],
+    p3: [f32; 2],
+    t: f32,
+) -> (Edge, [f32; 2], Edge) {
     let (a, b, c) = (lerp2(p0, c1, t), lerp2(c1, c2, t), lerp2(c2, p3, t));
     let (d, e) = (lerp2(a, b, t), lerp2(b, c, t));
     ([a, d], lerp2(d, e, t), [e, c])
@@ -345,9 +351,14 @@ impl BezierWarp {
         }
         for (k, n, name) in [(&self.col_u, ac, "col_u"), (&self.row_v, ar, "row_v")] {
             if !k.is_empty()
-                && (k.len() != n || k[0] != 0.0 || k[n - 1] != 1.0 || k.windows(2).any(|w| w[0] >= w[1]))
+                && (k.len() != n
+                    || k[0] != 0.0
+                    || k[n - 1] != 1.0
+                    || k.windows(2).any(|w| w[0] >= w[1]))
             {
-                anyhow::bail!("bezier warp: {name} must be empty or {n} increasing values from 0 to 1");
+                anyhow::bail!(
+                    "bezier warp: {name} must be empty or {n} increasing values from 0 to 1"
+                );
             }
         }
         Ok(())
@@ -401,7 +412,10 @@ impl BezierWarp {
     /// perspective frame) so float drift can't accumulate.
     fn pin_corners(&mut self, outer: [[f32; 2]; 4]) {
         let (ac, ar) = (self.ac(), self.ar());
-        for (k, (r, c)) in [(0, 0), (0, ac - 1), (ar - 1, ac - 1), (ar - 1, 0)].into_iter().enumerate() {
+        for (k, (r, c)) in [(0, 0), (0, ac - 1), (ar - 1, ac - 1), (ar - 1, 0)]
+            .into_iter()
+            .enumerate()
+        {
             self.anchors[r * ac + c] = outer[k];
         }
     }
@@ -436,9 +450,15 @@ impl BezierWarp {
         Self {
             anchor_cols: ar as u32,
             anchor_rows: ac as u32,
-            anchors: (0..ac).flat_map(|c| (0..ar).map(move |r| self.anchor(r, c))).collect(),
-            h_horiz: (0..ac).flat_map(|c| (0..ar - 1).map(move |r| self.h_vert[r * ac + c])).collect(),
-            h_vert: (0..ac - 1).flat_map(|c| (0..ar).map(move |r| self.h_horiz[r * (ac - 1) + c])).collect(),
+            anchors: (0..ac)
+                .flat_map(|c| (0..ar).map(move |r| self.anchor(r, c)))
+                .collect(),
+            h_horiz: (0..ac)
+                .flat_map(|c| (0..ar - 1).map(move |r| self.h_vert[r * ac + c]))
+                .collect(),
+            h_vert: (0..ac - 1)
+                .flat_map(|c| (0..ar).map(move |r| self.h_horiz[r * (ac - 1) + c]))
+                .collect(),
             col_u: self.row_v.clone(),
             row_v: self.col_u.clone(),
             ..self.clone()
@@ -577,7 +597,11 @@ impl BezierWarp {
     /// stays put. Out-of-range entries are ignored.
     pub fn move_anchors(&mut self, sel: &[(usize, usize)], d: [f32; 2]) {
         let (ac, ar) = (self.ac(), self.ar());
-        let sel: Vec<_> = sel.iter().copied().filter(|&(r, c)| r < ar && c < ac).collect();
+        let sel: Vec<_> = sel
+            .iter()
+            .copied()
+            .filter(|&(r, c)| r < ar && c < ac)
+            .collect();
         if let [(r, c)] = sel[..] {
             self.move_anchor(r, c, add2(self.anchor(r, c), d));
             return;
@@ -593,10 +617,22 @@ impl BezierWarp {
     /// the handle on the other side of the same anchor turns to stay collinear
     /// (keeping its length), so the curve stays smooth through the anchor.
     /// No-op if the addressed edge does not exist.
-    pub fn move_handle(&mut self, horizontal: bool, r: usize, c: usize, which: usize, pos: [f32; 2], mirror: bool) {
+    pub fn move_handle(
+        &mut self,
+        horizontal: bool,
+        r: usize,
+        c: usize,
+        which: usize,
+        pos: [f32; 2],
+        mirror: bool,
+    ) {
         let (ac, ar) = (self.ac(), self.ar());
         let which = which.min(1);
-        let exists = if horizontal { r < ar && c + 1 < ac } else { r + 1 < ar && c < ac };
+        let exists = if horizontal {
+            r < ar && c + 1 < ac
+        } else {
+            r + 1 < ar && c < ac
+        };
         if !exists {
             return;
         }
@@ -633,7 +669,11 @@ impl BezierWarp {
     fn smooth_baseline(&self) -> (Vec<Edge>, Vec<Edge>) {
         let (ac, ar) = (self.ac(), self.ar());
         let pts: Vec<[f32; 2]> = match self.frame() {
-            Some((_, inv)) => self.anchors.iter().map(|&p| apply_homography(&inv, p)).collect(),
+            Some((_, inv)) => self
+                .anchors
+                .iter()
+                .map(|&p| apply_homography(&inv, p))
+                .collect(),
             None => self.anchors.clone(),
         };
         let at = |r: usize, c: usize| pts[r * ac + c];
@@ -641,19 +681,34 @@ impl BezierWarp {
             let d = sub2(f((i + 1).min(n - 1)), f(i.saturating_sub(1)));
             scale2(d, if i == 0 || i == n - 1 { 1.0 } else { 0.5 })
         };
-        let edge = |p0, t0, p1, t1| [add2(p0, scale2(t0, 1.0 / 3.0)), sub2(p1, scale2(t1, 1.0 / 3.0))];
+        let edge = |p0, t0, p1, t1| {
+            [
+                add2(p0, scale2(t0, 1.0 / 3.0)),
+                sub2(p1, scale2(t1, 1.0 / 3.0)),
+            ]
+        };
         let mut hh = Vec::with_capacity(ar * (ac - 1));
         for r in 0..ar {
             let f = |c: usize| at(r, c);
             for c in 0..ac - 1 {
-                hh.push(edge(at(r, c), tan(&f, c, ac), at(r, c + 1), tan(&f, c + 1, ac)));
+                hh.push(edge(
+                    at(r, c),
+                    tan(&f, c, ac),
+                    at(r, c + 1),
+                    tan(&f, c + 1, ac),
+                ));
             }
         }
         let mut hv = Vec::with_capacity((ar - 1) * ac);
         for r in 0..ar - 1 {
             for c in 0..ac {
                 let f = |r: usize| at(r, c);
-                hv.push(edge(at(r, c), tan(&f, r, ar), at(r + 1, c), tan(&f, r + 1, ar)));
+                hv.push(edge(
+                    at(r, c),
+                    tan(&f, r, ar),
+                    at(r + 1, c),
+                    tan(&f, r + 1, ar),
+                ));
             }
         }
         (hh, hv)
@@ -681,7 +736,10 @@ impl BezierWarp {
         let unit = |p| f0.as_ref().map_or(p, |(_, inv)| apply_homography(inv, p));
         let (bh, bv) = self.smooth_baseline();
         let offsets = |hs: &[Edge], base: &[Edge]| -> Vec<Edge> {
-            hs.iter().zip(base).map(|(h, b)| [sub2(unit(h[0]), b[0]), sub2(unit(h[1]), b[1])]).collect()
+            hs.iter()
+                .zip(base)
+                .map(|(h, b)| [sub2(unit(h[0]), b[0]), sub2(unit(h[1]), b[1])])
+                .collect()
         };
         let (oh, ov) = (offsets(&self.h_horiz, &bh), offsets(&self.h_vert, &bv));
         edit(self);
@@ -693,7 +751,10 @@ impl BezierWarp {
         let out = |p| f1.as_ref().map_or(p, |(h, _)| apply_homography(h, p));
         let (ah, av) = self.smooth_baseline();
         let place = |base: Vec<Edge>, off: Vec<Edge>| -> Vec<Edge> {
-            base.into_iter().zip(off).map(|(b, o)| [out(add2(b[0], o[0])), out(add2(b[1], o[1]))]).collect()
+            base.into_iter()
+                .zip(off)
+                .map(|(b, o)| [out(add2(b[0], o[0])), out(add2(b[1], o[1]))])
+                .collect()
         };
         self.h_horiz = place(ah, oh);
         self.h_vert = place(av, ov);
@@ -746,15 +807,26 @@ impl BezierWarp {
                     // carries the top/bottom curves' bulge at `s`.
                     let (l, rt) = (w.h_vert[r * ac + c], w.h_vert[r * ac + c + 1]);
                     let ca = sub2(mids[r], lerp2(w.anchor(r, c), w.anchor(r, c + 1), s));
-                    let cb = sub2(mids[r + 1], lerp2(w.anchor(r + 1, c), w.anchor(r + 1, c + 1), s));
-                    let q = |k: usize| add2(lerp2(l[k], rt[k], s), lerp2(ca, cb, (k + 1) as f32 / 3.0));
+                    let cb = sub2(
+                        mids[r + 1],
+                        lerp2(w.anchor(r + 1, c), w.anchor(r + 1, c + 1), s),
+                    );
+                    let q =
+                        |k: usize| add2(lerp2(l[k], rt[k], s), lerp2(ca, cb, (k + 1) as f32 / 3.0));
                     h_vert.push([q(0), q(1)]);
                 }
             }
         }
         let mut col_u: Vec<f32> = (0..ac).map(|c| w.col_u(c)).collect();
         col_u.insert(pc + 1, u);
-        let mut out = Self { anchor_cols: ac as u32 + 1, anchors, h_horiz, h_vert, col_u, ..w };
+        let mut out = Self {
+            anchor_cols: ac as u32 + 1,
+            anchors,
+            h_horiz,
+            h_vert,
+            col_u,
+            ..w
+        };
         if let Some((h, _)) = frame {
             out = out.mapped(&h);
             out.pin_corners(outer);
@@ -810,7 +882,14 @@ impl BezierWarp {
             .collect();
         let mut col_u: Vec<f32> = (0..ac).map(|cc| w.col_u(cc)).collect();
         col_u.remove(c);
-        let mut out = Self { anchor_cols: ac as u32 - 1, anchors, h_horiz, h_vert, col_u, ..w };
+        let mut out = Self {
+            anchor_cols: ac as u32 - 1,
+            anchors,
+            h_horiz,
+            h_vert,
+            col_u,
+            ..w
+        };
         if let Some((h, _)) = frame {
             out = out.mapped(&h);
             out.pin_corners(outer);
@@ -1379,9 +1458,24 @@ impl WarpStage {
             &self.params_buffer,
             0,
             bytemuck::bytes_of(&WarpParamsUniform {
-                h_row0: [self.last_homography[0], self.last_homography[1], self.last_homography[2], 0.0],
-                h_row1: [self.last_homography[3], self.last_homography[4], self.last_homography[5], 0.0],
-                h_row2: [self.last_homography[6], self.last_homography[7], self.last_homography[8], 0.0],
+                h_row0: [
+                    self.last_homography[0],
+                    self.last_homography[1],
+                    self.last_homography[2],
+                    0.0,
+                ],
+                h_row1: [
+                    self.last_homography[3],
+                    self.last_homography[4],
+                    self.last_homography[5],
+                    0.0,
+                ],
+                h_row2: [
+                    self.last_homography[6],
+                    self.last_homography[7],
+                    self.last_homography[8],
+                    0.0,
+                ],
                 use_homography: self.last_use_homography,
                 _pad0: 0.0,
                 _pad1: 0.0,
@@ -1409,11 +1503,7 @@ impl WarpStage {
             })
             .collect();
 
-        queue.write_buffer(
-            &self.vertex_buffer,
-            0,
-            bytemuck::cast_slice(&vertices),
-        );
+        queue.write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(&vertices));
     }
 }
 
@@ -1431,11 +1521,12 @@ impl ProjectionStage for WarpStage {
         _output_size: [u32; 2],
     ) {
         if self.is_identity
-            && let (Some(blit), Some(vb)) = (self.blit.as_ref(), self.blit_vb.as_ref()) {
-                let bg = blit.create_bind_group(ctx.device, input);
-                blit.blit(ctx.encoder, &bg, output, vb);
-                return;
-            }
+            && let (Some(blit), Some(vb)) = (self.blit.as_ref(), self.blit_vb.as_ref())
+        {
+            let bg = blit.create_bind_group(ctx.device, input);
+            blit.blit(ctx.encoder, &bg, output, vb);
+            return;
+        }
         self.draw(ctx, input, output, wgpu::LoadOp::Clear(wgpu::Color::BLACK));
     }
 
@@ -1551,8 +1642,16 @@ mod tests {
         let h = compute_forward_homography(&UNIT_SQUARE, corners);
         for p in &b.tessellate().points {
             let want = apply_homography(&h, p.uv);
-            let d = (p.position[0] - want[0]).abs().max((p.position[1] - want[1]).abs());
-            assert!(d < 1e-5, "uv {:?}: got {:?}, want {:?}", p.uv, p.position, want);
+            let d = (p.position[0] - want[0])
+                .abs()
+                .max((p.position[1] - want[1]).abs());
+            assert!(
+                d < 1e-5,
+                "uv {:?}: got {:?}, want {:?}",
+                p.uv,
+                p.position,
+                want
+            );
         }
     }
 
@@ -1587,9 +1686,15 @@ mod tests {
     #[test]
     fn inserting_rows_and_cols_is_exact_and_removing_undoes_it() {
         let anchors = vec![
-            [0.0, 0.0], [0.5, 0.05], [1.0, 0.0],
-            [0.05, 0.5], [0.5, 0.5], [0.95, 0.55],
-            [0.0, 1.0], [0.5, 0.9], [1.0, 1.0],
+            [0.0, 0.0],
+            [0.5, 0.05],
+            [1.0, 0.0],
+            [0.05, 0.5],
+            [0.5, 0.5],
+            [0.95, 0.55],
+            [0.0, 1.0],
+            [0.5, 0.9],
+            [1.0, 1.0],
         ];
         for perspective in [false, true] {
             let mut b = BezierWarp::from_anchors(3, 3, anchors.clone(), 8, perspective);
@@ -1631,7 +1736,10 @@ mod tests {
         // A mirrored handle drag swings the partner to stay collinear.
         b.move_handle(true, 1, 1, 0, [0.6, 0.3], true);
         let (c, dot) = cross(b.anchor(1, 1), b.h_horiz[4][0], b.h_horiz[3][1]);
-        assert!(c.abs() < 1e-6 && dot < 0.0, "mirror broke at (1,1): cross {c}");
+        assert!(
+            c.abs() < 1e-6 && dot < 0.0,
+            "mirror broke at (1,1): cross {c}"
+        );
     }
 
     #[test]
@@ -1740,7 +1848,15 @@ mod tests {
         let mut first = WarpStage::from_mode(&device, format, &left);
         let mut second = WarpStage::from_mode(&device, format, &right);
 
-        crate::test_harness::run_stage(&device, &queue, &mut first, &red, Some(&red_tex), &out, [4, 4]);
+        crate::test_harness::run_stage(
+            &device,
+            &queue,
+            &mut first,
+            &red,
+            Some(&red_tex),
+            &out,
+            [4, 4],
+        );
         let mut encoder = device.create_command_encoder(&Default::default());
         let dummy_vb = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -1760,7 +1876,11 @@ mod tests {
         let px = crate::test_harness::readback_rgba8(&device, &queue, &out_tex, 4, 4);
         let row1 = 4 * 4;
         assert_eq!(&px[row1..row1 + 4], &[255, 0, 0, 255], "left survives");
-        assert_eq!(&px[row1 + 12..row1 + 16], &[0, 255, 0, 255], "right drawn over");
+        assert_eq!(
+            &px[row1 + 12..row1 + 16],
+            &[0, 255, 0, 255],
+            "right drawn over"
+        );
     }
 
     #[test]

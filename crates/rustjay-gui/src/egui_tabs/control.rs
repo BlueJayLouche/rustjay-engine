@@ -123,8 +123,7 @@ impl EguiControlGui {
                 }
                 None => {
                     ui.label(
-                        egui::RichText::new("none yet — move a control")
-                            .color(text_secondary()),
+                        egui::RichText::new("none yet — move a control").color(text_secondary()),
                     );
                 }
             }
@@ -532,18 +531,17 @@ impl EguiControlGui {
 
             // Rebuild the matrix only when the URL changes.
             let need_rebuild = self.qr_cache.as_ref().is_none_or(|(u, _)| u != &qr_url);
-            if need_rebuild
-                && let Ok(code) = qrcode::QrCode::new(qr_url.as_bytes()) {
-                    let width = code.width();
-                    let matrix: Vec<Vec<bool>> = (0..width)
-                        .map(|row| {
-                            (0..width)
-                                .map(|col| code[(row, col)] == qrcode::Color::Dark)
-                                .collect()
-                        })
-                        .collect();
-                    self.qr_cache = Some((qr_url.clone(), matrix));
-                }
+            if need_rebuild && let Ok(code) = qrcode::QrCode::new(qr_url.as_bytes()) {
+                let width = code.width();
+                let matrix: Vec<Vec<bool>> = (0..width)
+                    .map(|row| {
+                        (0..width)
+                            .map(|col| code[(row, col)] == qrcode::Color::Dark)
+                            .collect()
+                    })
+                    .collect();
+                self.qr_cache = Some((qr_url.clone(), matrix));
+            }
 
             if let Some((_, matrix)) = &self.qr_cache {
                 let qr_size = 200.0_f32;
@@ -595,9 +593,10 @@ impl EguiControlGui {
                     .color(text_secondary()),
             );
             if ui.button("📋 Copy URL").clicked()
-                && let Err(e) = crate::control_gui::copy_to_clipboard(&full_url) {
-                    log::warn!("Failed to copy URL to clipboard: {}", e);
-                }
+                && let Err(e) = crate::control_gui::copy_to_clipboard(&full_url)
+            {
+                log::warn!("Failed to copy URL to clipboard: {}", e);
+            }
         } else if enabled {
             ui.label(egui::RichText::new("Server starting…").color(text_secondary()));
         } else {
@@ -614,7 +613,11 @@ impl EguiControlGui {
         ui.add_space(8.0);
 
         // ── LAN Trust toggle ─────────────────────────────────────────────────
-        ui.label(egui::RichText::new("Security").color(accent_cyan()).strong());
+        ui.label(
+            egui::RichText::new("Security")
+                .color(accent_cyan())
+                .strong(),
+        );
         let mut lan_trust_mut = lan_trust;
         if ui
             .checkbox(&mut lan_trust_mut, "Trusted LAN Mode")
@@ -645,7 +648,11 @@ impl EguiControlGui {
         ui.separator();
         ui.add_space(8.0);
 
-        ui.label(egui::RichText::new("Features:").color(accent_cyan()).strong());
+        ui.label(
+            egui::RichText::new("Features:")
+                .color(accent_cyan())
+                .strong(),
+        );
         ui.label("• Real-time bidirectional sync");
         ui.label("• Works on any device with a browser");
         ui.label("• Mobile-optimized touch interface");

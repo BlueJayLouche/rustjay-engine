@@ -1,0 +1,524 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "rustjay spatial example"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "LED_00",
+      "mesh": 0,
+      "translation": [
+        0,
+        -2,
+        -2
+      ],
+      "rotation": [
+        0,
+        0,
+        -0.7071067811865476,
+        0.7071067811865476
+      ],
+      "scale": [
+        0.08,
+        4,
+        0.08
+      ],
+      "extras": {
+        "pixels": 30,
+        "length": 4
+      }
+    },
+    {
+      "name": "LED_01",
+      "mesh": 0,
+      "translation": [
+        0,
+        -2,
+        2
+      ],
+      "rotation": [
+        0,
+        0,
+        -0.7071067811865476,
+        0.7071067811865476
+      ],
+      "scale": [
+        0.08,
+        4,
+        0.08
+      ],
+      "extras": {
+        "pixels": 30,
+        "length": 4
+      }
+    },
+    {
+      "name": "LED_02",
+      "mesh": 0,
+      "translation": [
+        0,
+        2,
+        -2
+      ],
+      "rotation": [
+        0,
+        0,
+        -0.7071067811865476,
+        0.7071067811865476
+      ],
+      "scale": [
+        0.08,
+        4,
+        0.08
+      ],
+      "extras": {
+        "pixels": 30,
+        "length": 4
+      }
+    },
+    {
+      "name": "LED_03",
+      "mesh": 0,
+      "translation": [
+        0,
+        2,
+        2
+      ],
+      "rotation": [
+        0,
+        0,
+        -0.7071067811865476,
+        0.7071067811865476
+      ],
+      "scale": [
+        0.08,
+        4,
+        0.08
+      ],
+      "extras": {
+        "pixels": 30,
+        "length": 4
+      }
+    },
+    {
+      "name": "LED_04",
+      "mesh": 0,
+      "translation": [
+        -2,
+        -2,
+        0
+      ],
+      "rotation": [
+        0.7071067811865476,
+        0,
+        0,
+        0.7071067811865476
+      ],
+      "scale": [
+        0.08,
+        4,
+        0.08
+      ],
+      "extras": {
+        "pixels": 30,
+        "length": 4
+      }
+    },
+    {
+      "name": "LED_05",
+      "mesh": 0,
+      "translation": [
+        -2,
+        2,
+        0
+      ],
+      "rotation": [
+        0.7071067811865476,
+        0,
+        0,
+        0.7071067811865476
+      ],
+      "scale": [
+        0.08,
+        4,
+        0.08
+      ],
+      "extras": {
+        "pixels": 30,
+        "length": 4
+      }
+    },
+    {
+      "name": "LED_06",
+      "mesh": 0,
+      "translation": [
+        2,
+        -2,
+        0
+      ],
+      "rotation": [
+        0.7071067811865476,
+        0,
+        0,
+        0.7071067811865476
+      ],
+      "scale": [
+        0.08,
+        4,
+        0.08
+      ],
+      "extras": {
+        "pixels": 30,
+        "length": 4
+      }
+    },
+    {
+      "name": "LED_07",
+      "mesh": 0,
+      "translation": [
+        2,
+        2,
+        0
+      ],
+      "rotation": [
+        0.7071067811865476,
+        0,
+        0,
+        0.7071067811865476
+      ],
+      "scale": [
+        0.08,
+        4,
+        0.08
+      ],
+      "extras": {
+        "pixels": 30,
+        "length": 4
+      }
+    },
+    {
+      "name": "LED_08",
+      "mesh": 0,
+      "translation": [
+        -2,
+        0,
+        -2
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        0.08,
+        4,
+        0.08
+      ],
+      "extras": {
+        "pixels": 30,
+        "length": 4
+      }
+    },
+    {
+      "name": "LED_09",
+      "mesh": 0,
+      "translation": [
+        -2,
+        0,
+        2
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        0.08,
+        4,
+        0.08
+      ],
+      "extras": {
+        "pixels": 30,
+        "length": 4
+      }
+    },
+    {
+      "name": "LED_10",
+      "mesh": 0,
+      "translation": [
+        2,
+        0,
+        -2
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        0.08,
+        4,
+        0.08
+      ],
+      "extras": {
+        "pixels": 30,
+        "length": 4
+      }
+    },
+    {
+      "name": "LED_11",
+      "mesh": 0,
+      "translation": [
+        2,
+        0,
+        2
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        0.08,
+        4,
+        0.08
+      ],
+      "extras": {
+        "pixels": 30,
+        "length": 4
+      }
+    },
+    {
+      "name": "SURFACE_Main",
+      "mesh": 1,
+      "translation": [
+        0,
+        0,
+        -3.5
+      ],
+      "scale": [
+        6.4,
+        3.6,
+        1
+      ]
+    },
+    {
+      "name": "PROJECTOR_Projector",
+      "camera": 0,
+      "translation": [
+        0,
+        0.5,
+        9
+      ]
+    }
+  ],
+  "meshes": [
+    {
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1
+          },
+          "indices": 2,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "Screen",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 3,
+            "NORMAL": 4,
+            "TEXCOORD_0": 5
+          },
+          "indices": 6,
+          "material": 1
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "LED bar housing",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.12,
+          0.16,
+          0.22,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.7
+      },
+      "doubleSided": true
+    },
+    {
+      "name": "Screen",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.05,
+          0.05,
+          0.06,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.9
+      },
+      "doubleSided": true
+    }
+  ],
+  "buffers": [
+    {
+      "byteLength": 788,
+      "uri": "data:application/octet-stream;base64,AAAAPwAAAL8AAAC/AAAAPwAAAD8AAAC/AAAAPwAAAD8AAAA/AAAAPwAAAL8AAAA/AAAAvwAAAL8AAAA/AAAAvwAAAD8AAAA/AAAAvwAAAD8AAAC/AAAAvwAAAL8AAAC/AAAAvwAAAD8AAAC/AAAAvwAAAD8AAAA/AAAAPwAAAD8AAAA/AAAAPwAAAD8AAAC/AAAAvwAAAL8AAAA/AAAAvwAAAL8AAAC/AAAAPwAAAL8AAAC/AAAAPwAAAL8AAAA/AAAAvwAAAL8AAAA/AAAAPwAAAL8AAAA/AAAAPwAAAD8AAAA/AAAAvwAAAD8AAAA/AAAAPwAAAL8AAAC/AAAAvwAAAL8AAAC/AAAAvwAAAD8AAAC/AAAAPwAAAD8AAAC/AACAPwAAAAAAAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAAAAAACAvwAAAAAAAAAAAACAvwAAAAAAAAAAAACAvwAAAAAAAAAAAACAvwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAABAAIAAAACAAMABAAFAAYABAAGAAcACAAJAAoACAAKAAsADAANAA4ADAAOAA8AEAARABIAEAASABMAFAAVABYAFAAWABcAAAAAvwAAAL8AAAAAAAAAPwAAAL8AAAAAAAAAPwAAAD8AAAAAAAAAvwAAAD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAgD8AAIA/AACAPwAAgD8AAAAAAAAAAAAAAAAAAAEAAgAAAAIAAwA="
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 288,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 288,
+      "byteLength": 288,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 576,
+      "byteLength": 72,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 648,
+      "byteLength": 48,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 696,
+      "byteLength": 48,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 744,
+      "byteLength": 32,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 776,
+      "byteLength": 12,
+      "target": 34963
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 24,
+      "type": "VEC3",
+      "min": [
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "max": [
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5126,
+      "count": 24,
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 2,
+      "componentType": 5123,
+      "count": 36,
+      "type": "SCALAR"
+    },
+    {
+      "bufferView": 3,
+      "componentType": 5126,
+      "count": 4,
+      "type": "VEC3",
+      "min": [
+        -0.5,
+        -0.5,
+        0
+      ],
+      "max": [
+        0.5,
+        0.5,
+        0
+      ]
+    },
+    {
+      "bufferView": 4,
+      "componentType": 5126,
+      "count": 4,
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 5,
+      "componentType": 5126,
+      "count": 4,
+      "type": "VEC2"
+    },
+    {
+      "bufferView": 6,
+      "componentType": 5123,
+      "count": 6,
+      "type": "SCALAR"
+    }
+  ],
+  "cameras": [
+    {
+      "name": "Projector lens",
+      "type": "perspective",
+      "perspective": {
+        "yfov": 0.5,
+        "aspectRatio": 1.7778,
+        "znear": 0.05,
+        "zfar": 100
+      }
+    }
+  ]
+}

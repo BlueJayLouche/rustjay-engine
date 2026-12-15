@@ -22,7 +22,9 @@ const W: usize = 320;
 const H: usize = 180;
 
 fn main() -> anyhow::Result<()> {
-    let path = std::env::args().nth(1).unwrap_or_else(|| "ledmap.json".into());
+    let path = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "ledmap.json".into());
     let pm = PointMap::load(&path)?;
     println!("Loaded {} LEDs from {path}", pm.len());
     if pm.is_empty() {
