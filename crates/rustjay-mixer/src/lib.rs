@@ -98,6 +98,11 @@ pub struct Channel {
     /// When `false` the channel is skipped entirely: no effect render pass and
     /// no composite step. Used by hosts (e.g. VP-404) to elide idle pads.
     pub active: bool,
+    /// Render an active channel even when it adds nothing to the composite
+    /// (opacity 0, muted, soloed away), so its output stays current for a host
+    /// that reads it elsewhere — a video router showing a hidden layer. It is
+    /// still left out of the composite.
+    pub render_hidden: bool,
 
     // Chroma/luma key defaults (engine params override these each frame).
     pub key_mode: u32,       // 0=none, 1=chroma, 2=luma
@@ -164,6 +169,7 @@ impl Channel {
             mute: false,
             group: None,
             active: true,
+            render_hidden: false,
             key_mode: 0,
             key_r: 0.0,
             key_g: 1.0,
@@ -1521,7 +1527,8 @@ impl EffectInstance for Mixer {
         });
 
         for (i, ch) in self.channels.iter_mut().enumerate() {
-            if eff.get(i).copied().unwrap_or(0.0) < 0.001 {
+            let hidden = eff.get(i).copied().unwrap_or(0.0) < 0.001;
+            if hidden && !(ch.render_hidden && ch.active) {
                 continue;
             }
             let input_select = engine
