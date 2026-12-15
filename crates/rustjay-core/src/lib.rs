@@ -8,6 +8,7 @@ pub mod params;
 pub mod plugin;
 pub mod routing;
 pub mod state;
+pub mod tap;
 pub mod vertex;
 
 pub use format::working_format;

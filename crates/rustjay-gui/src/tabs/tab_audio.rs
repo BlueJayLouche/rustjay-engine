@@ -608,58 +608,14 @@ impl ControlGui {
 
     /// Handle tap tempo button press
     pub fn handle_tap_tempo(&mut self) {
-        use std::time::{SystemTime, UNIX_EPOCH};
-
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs_f64();
-
-        let mut state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
-
-        let is_first_tap = now - state.audio.last_tap_time > 2.0;
-        if is_first_tap {
-            state.audio.tap_times.clear();
-            state.audio.tap_tempo_info = "Reset: new tempo sequence".to_string();
-            let mut mod_eng = state.modulation.lock().unwrap_or_else(|e| e.into_inner());
-            for entry in mod_eng.sources.iter_mut() {
-                if let rustjay_core::modulation::ModulationSource::LFO {
-                    phase,
-                    last_beat_phase,
-                    ..
-                } = &mut entry.source
-                {
-                    *phase = 0.0;
-                    *last_beat_phase = 0.0;
-                }
-            }
-        } else {
-            state.audio.tap_tempo_info =
-                format!("{} taps recorded", state.audio.tap_times.len() + 1);
-        }
-
-        state.audio.tap_times.push(now);
-        state.audio.last_tap_time = now;
-
-        if state.audio.tap_times.len() > 8 {
-            state.audio.tap_times.remove(0);
-        }
-
-        state.audio.beat_phase = 0.0;
-
-        if state.audio.tap_times.len() >= 4 {
-            let mut intervals = Vec::new();
-            for i in 1..state.audio.tap_times.len() {
-                intervals.push(state.audio.tap_times[i] - state.audio.tap_times[i - 1]);
-            }
-
-            let avg_interval: f64 = intervals.iter().sum::<f64>() / intervals.len() as f64;
-
-            if avg_interval > 0.1 && avg_interval < 3.0 {
-                let new_bpm = (60.0 / avg_interval) as f32;
-                state.audio.bpm = new_bpm.clamp(40.0, 200.0);
-                state.audio.tap_tempo_info = format!("BPM: {:.1}", state.audio.bpm);
-            }
-        }
+        let (beat, modulation) = {
+            let mut state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                state.audio.tap_now(),
+                std::sync::Arc::clone(&state.modulation),
+            )
+        };
+        let mut modulation = modulation.lock().unwrap_or_else(|e| e.into_inner());
+        modulation.align_to_tap(beat);
     }
 }

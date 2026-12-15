@@ -866,9 +866,6 @@ pub struct ModulationEngine {
     /// Cached evaluation order; invalidated when assignments or sources change.
     #[serde(skip)]
     cached_evaluation_order: Option<Vec<usize>>,
-    /// Smoothed BPM (EMA) to suppress audio-detector jitter and octave errors.
-    #[serde(skip)]
-    bpm_smoothed: f32,
 }
 
 impl ModulationEngine {
@@ -1225,27 +1222,10 @@ impl ModulationEngine {
         let dt = self.prev_time.map_or(0.016, |prev| time - prev);
         self.prev_time = Some(time);
 
-        // Fold raw BPM into a canonical octave range (60–180) to suppress detector
-        // octave errors (2×/4× misreads), then smooth with a fast EMA (~0.33 s at 60 fps).
-        let bpm = if bpm > 1.0 {
-            let mut b = bpm;
-            while b > 180.0 {
-                b /= 2.0;
-            }
-            while b < 60.0 && b > 0.0 {
-                b *= 2.0;
-            }
-            const ALPHA: f32 = 0.05;
-            if self.bpm_smoothed <= 0.0 {
-                self.bpm_smoothed = b;
-            } else {
-                self.bpm_smoothed = ALPHA * b + (1.0 - ALPHA) * self.bpm_smoothed;
-            }
-            self.bpm_smoothed
-        } else {
-            bpm
-        };
-
+        // The tempo arrives as tapped, or from Link or ProDJ, and LFOs follow it
+        // as is. Folding it into 60–180 and smoothing it (for a beat detector's
+        // BPM, which nothing produces any more) halved a tapped 200 BPM and
+        // made every tap glide in over a second.
         log::debug!(
             "[ModulationEngine::update] time={:.3} dt={:.4} bpm={:.1}",
             time,
