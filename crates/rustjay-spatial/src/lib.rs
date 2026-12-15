@@ -262,7 +262,7 @@ impl SpatialScene {
                 bound: None,
             })
             .collect();
-        let projectors: Vec<projector::Projector> = projector::with_stand_ins(
+        let projectors: Vec<projector::Projector> = projector::chosen(
             model.iter().flat_map(|m| m.projectors.clone()).collect(),
             &options.projectors,
         )
@@ -505,8 +505,8 @@ impl SpatialScene {
         self.surfaces[index].bound = wanted;
     }
 
-    /// The virtual projectors, by name: the model's `PROJECTOR_<name>`
-    /// cameras, then stand-ins for the host's others ([`SceneOptions::projectors`]).
+    /// The virtual projectors, by name: those the host chose
+    /// ([`SceneOptions::projectors`]), in its order.
     pub fn projectors(&self) -> impl Iterator<Item = &str> {
         self.projectors.iter().map(|p| p.spec.name.as_str())
     }
@@ -866,9 +866,11 @@ pub struct SceneOptions {
     /// The camera's render size, in pixels. Render what is shown: a host
     /// showing a 720p view should not pay for a 1080p render.
     pub size: [u32; 2],
-    /// The host's projectors, by name. Any the model has no `PROJECTOR_<name>`
-    /// for starts at a stand-in spot in front of the origin, aimed at it, to
-    /// be placed with [`SpatialScene::adjust_projector`].
+    /// The projectors in the scene, by name; none by default. The model's
+    /// `PROJECTOR_<name>` places one, and one it doesn't name starts at a
+    /// stand-in spot in front of the origin, aimed at it, to be placed with
+    /// [`SpatialScene::adjust_projector`]. The model's `PROJECTOR_` cameras
+    /// not listed here are left out.
     pub projectors: Vec<String>,
 }
 

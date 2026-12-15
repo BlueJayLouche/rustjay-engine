@@ -1,5 +1,5 @@
-//! Virtual projectors: `PROJECTOR_<name>` cameras in a model, or stand-ins for
-//! the host's projectors the model doesn't place, throwing a host picture onto
+//! Virtual projectors: the host's chosen projectors, placed by a model's
+//! `PROJECTOR_<name>` camera or else at a stand-in spot, throwing a host picture onto
 //! the set (a previs of a real projector), and, when the host asks, into the
 //! probes in place of the flat projection.
 
@@ -207,26 +207,32 @@ pub(crate) fn outline(projector: &Projector) -> [Vec3; 5] {
     projector.frustum(OUTLINE_DISTANCE)
 }
 
-/// The scene's projectors: the model's, then a stand-in for each of the
-/// host's (`wanted`, by name) the model doesn't place.
-pub(crate) fn with_stand_ins(
-    mut specs: Vec<ProjectorSpec>,
-    wanted: &[String],
-) -> Vec<ProjectorSpec> {
-    let mut missing: Vec<&str> = Vec::new();
+/// The scene's projectors: the host's (`wanted`, by name, first mention
+/// first), each where the model's `PROJECTOR_<name>` puts it or else at a
+/// stand-in spot. The model's others are left out: a projector is in the scene
+/// because the host chose it.
+pub(crate) fn chosen(model: Vec<ProjectorSpec>, wanted: &[String]) -> Vec<ProjectorSpec> {
+    let mut names: Vec<&str> = Vec::new();
     for name in wanted {
-        if !specs.iter().any(|s| &s.name == name) && !missing.contains(&name.as_str()) {
-            missing.push(name);
+        if !names.contains(&name.as_str()) {
+            names.push(name);
         }
     }
-    let count = missing.len();
-    specs.extend(
-        missing
-            .iter()
-            .enumerate()
-            .map(|(i, name)| stand_in(name, i, count)),
-    );
-    specs
+    let missing = names
+        .iter()
+        .filter(|n| !model.iter().any(|s| s.name == **n))
+        .count();
+    let mut stand_ins = 0;
+    names
+        .iter()
+        .map(|name| match model.iter().find(|s| s.name == *name) {
+            Some(spec) => spec.clone(),
+            None => {
+                stand_ins += 1;
+                stand_in(name, stand_ins - 1, missing)
+            }
+        })
+        .collect()
 }
 
 /// Where a projector the model doesn't place starts: 6 m in front of the
@@ -291,17 +297,19 @@ mod tests {
         assert!(ndc(&turned, Vec3::new(-5.0, 0.0, 10.0)).length() < 1e-4);
     }
 
-    /// A host projector the model lacks gets a stand-in aimed at the origin;
-    /// the model's own stay where it put them, and a name counts once.
+    /// Only the host's projectors are in the scene: one the model places stays
+    /// where it put it, one it lacks stands in aimed at the origin, one it
+    /// places but the host didn't choose is left out, and a name counts once.
     #[test]
-    fn a_projector_the_model_lacks_stands_in_aimed_at_the_origin() {
-        let model = vec![ProjectorSpec {
-            name: "Left".into(),
+    fn only_the_chosen_projectors_are_in_the_scene() {
+        let spec = |name: &str| ProjectorSpec {
+            name: name.into(),
             world: Mat4::IDENTITY,
             yfov: 0.5,
-        }];
+        };
+        let model = vec![spec("Left"), spec("Unchosen")];
         let wanted = ["Left", "Right", "Right", "Rear"].map(String::from);
-        let specs = with_stand_ins(model, &wanted);
+        let specs = chosen(model, &wanted);
         let names: Vec<&str> = specs.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["Left", "Right", "Rear"]);
         assert_eq!(specs[0].world, Mat4::IDENTITY);
