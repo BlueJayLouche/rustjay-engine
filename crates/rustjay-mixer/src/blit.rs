@@ -10,6 +10,8 @@ pub struct BlitPipeline {
     pipeline: wgpu::RenderPipeline,
     /// Same blit, but forcing alpha to 1 — see [`BlitPipeline::blit_opaque`].
     pipeline_opaque: wgpu::RenderPipeline,
+    /// Same blit, premultiplying — see [`BlitPipeline::blit_premultiplied`].
+    pipeline_premultiplied: wgpu::RenderPipeline,
     /// Unpacks packed 4:2:2 — see [`BlitPipeline::blit_uyvy`].
     pipeline_uyvy: wgpu::RenderPipeline,
     /// Combines two NV12 planes — see [`BlitPipeline::blit_nv12`].
@@ -51,6 +53,12 @@ impl BlitPipeline {
                 fn fs_opaque(in: VertexOutput) -> @location(0) vec4<f32> {
                     let c = textureSample(source_tex, source_sampler, in.texcoord);
                     return vec4<f32>(c.rgb, 1.0);
+                }
+
+                @fragment
+                fn fs_premultiplied(in: VertexOutput) -> @location(0) vec4<f32> {
+                    let c = textureSample(source_tex, source_sampler, in.texcoord);
+                    return vec4<f32>(c.rgb * c.a, c.a);
                 }
 
                 @group(0) @binding(2) var chroma_tex: texture_2d<f32>;
@@ -138,83 +146,40 @@ impl BlitPipeline {
             ..Default::default()
         });
 
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Mixer Blit Pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Some(Vertex::desc())],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline = render_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            format,
+            "Mixer Blit Pipeline",
+            "fs_main",
+        );
 
-        let pipeline_opaque = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Mixer Blit Pipeline (opaque)"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Some(Vertex::desc())],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_opaque"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline_opaque = render_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            format,
+            "Mixer Blit Pipeline (opaque)",
+            "fs_opaque",
+        );
+        let pipeline_premultiplied = render_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            format,
+            "Mixer Blit Pipeline (premultiplied)",
+            "fs_premultiplied",
+        );
 
-        let pipeline_uyvy = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Mixer Blit Pipeline (UYVY)"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Some(Vertex::desc())],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_uyvy"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline_uyvy = render_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            format,
+            "Mixer Blit Pipeline (UYVY)",
+            "fs_uyvy",
+        );
 
         let texture_entry = |binding| wgpu::BindGroupLayoutEntry {
             binding,
@@ -244,35 +209,19 @@ impl BlitPipeline {
             bind_group_layouts: &[Some(&nv12_layout)],
             ..Default::default()
         });
-        let pipeline_nv12 = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Mixer Blit Pipeline (NV12)"),
-            layout: Some(&nv12_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Some(Vertex::desc())],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_nv12"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline_nv12 = render_pipeline(
+            device,
+            &shader,
+            &nv12_pipeline_layout,
+            format,
+            "Mixer Blit Pipeline (NV12)",
+            "fs_nv12",
+        );
 
         Self {
             pipeline,
             pipeline_opaque,
+            pipeline_premultiplied,
             pipeline_uyvy,
             pipeline_nv12,
             nv12_layout,
@@ -314,6 +263,30 @@ impl BlitPipeline {
             dest,
             vertex_buffer,
             &self.pipeline_opaque,
+        );
+    }
+
+    /// Copy a straight-alpha `source` to `dest` with its colour multiplied by
+    /// its alpha.
+    ///
+    /// For consumers that expect premultiplied alpha, such as egui. Layers keep
+    /// straight alpha, so a white-on-transparent text layer copied as-is shows
+    /// there as a white box.
+    pub fn blit_premultiplied(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &wgpu::TextureView,
+        dest: &wgpu::TextureView,
+        vertex_buffer: &wgpu::Buffer,
+    ) {
+        self.blit_with(
+            device,
+            encoder,
+            source,
+            dest,
+            vertex_buffer,
+            &self.pipeline_premultiplied,
         );
     }
 
@@ -440,4 +413,40 @@ impl BlitPipeline {
         pass.set_bind_group(0, &bind_group, &[]);
         pass.draw(0..6, 0..1);
     }
+}
+
+/// A full-screen-quad pipeline drawing `entry` from the blit shader, without blending.
+fn render_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    format: wgpu::TextureFormat,
+    label: &str,
+    entry: &str,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(Vertex::desc())],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(entry),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    })
 }
