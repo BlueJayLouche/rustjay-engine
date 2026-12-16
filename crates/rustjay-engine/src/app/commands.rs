@@ -1131,61 +1131,15 @@ impl<P: EffectPlugin> App<P> {
                             }
                         }
                         rustjay_control::ModulationWebCommand::TapTempo => {
-                            use std::time::{SystemTime, UNIX_EPOCH};
-                            let now = SystemTime::now()
-                                .duration_since(UNIX_EPOCH)
-                                .unwrap_or_default()
-                                .as_secs_f64();
-                            // Phase 1: do all audio mutations under shared_state; capture
-                            // mod_arc only if this is a first-tap phase reset, then drop guard.
-                            let phase_reset_arc = {
+                            // Tap under shared_state, then align LFOs without holding it.
+                            let (beat, modulation) = {
                                 let mut state = lock(&self.shared_state);
-                                let is_first_tap = now - state.audio.last_tap_time > 2.0;
-                                let mod_arc = if is_first_tap {
-                                    state.audio.tap_times.clear();
-                                    Some(Arc::clone(&state.modulation))
-                                } else {
-                                    None
-                                };
-                                state.audio.tap_times.push(now);
-                                state.audio.last_tap_time = now;
-                                if state.audio.tap_times.len() > 8 {
-                                    state.audio.tap_times.remove(0);
-                                }
-                                state.audio.beat_phase = 0.0;
-                                if state.audio.tap_times.len() >= 2 {
-                                    let n = state.audio.tap_times.len();
-                                    let avg_interval: f64 = state
-                                        .audio
-                                        .tap_times
-                                        .windows(2)
-                                        .map(|w| w[1] - w[0])
-                                        .sum::<f64>()
-                                        / (n - 1) as f64;
-                                    if avg_interval > 0.1 && avg_interval < 3.0 {
-                                        state.audio.bpm = (60.0 / avg_interval) as f32;
-                                        state.audio.tap_tempo_info =
-                                            format!("{:.1} BPM ({} taps)", state.audio.bpm, n);
-                                    }
-                                } else {
-                                    state.audio.tap_tempo_info = "Tap again…".to_string();
-                                }
-                                mod_arc
-                                // shared_state guard drops here
+                                (state.audio.tap_now(), Arc::clone(&state.modulation))
                             };
-                            // Phase 2: reset LFO phases without holding shared_state.
-                            if let Some(mod_arc) = phase_reset_arc {
-                                let mut mod_eng = mod_arc.lock().unwrap_or_else(|e| e.into_inner());
-                                for entry in &mut mod_eng.sources {
-                                    if let rustjay_core::modulation::ModulationSource::LFO {
-                                        ref mut phase,
-                                        ..
-                                    } = entry.source
-                                    {
-                                        *phase = 0.0;
-                                    }
-                                }
-                            }
+                            modulation
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .align_to_tap(beat);
                             server.modulation_dirty = true;
                         }
                     },

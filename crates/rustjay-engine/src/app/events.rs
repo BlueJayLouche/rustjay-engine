@@ -621,7 +621,7 @@ impl<P: EffectPlugin> ApplicationHandler<WindowAction> for App<P> {
                                 if self.shift_pressed && key == "f" {
                                     self.toggle_fullscreen();
                                 }
-                                if self.shift_pressed && key == "t" {
+                                if self.shift_pressed && key == "t" && !event.repeat {
                                     self.trigger_tap_tempo();
                                 }
                             }
@@ -772,7 +772,7 @@ impl<P: EffectPlugin> ApplicationHandler<WindowAction> for App<P> {
                             }
                             winit::keyboard::Key::Character(ch) => {
                                 let key = ch.to_lowercase();
-                                if self.shift_pressed && key == "t" {
+                                if self.shift_pressed && key == "t" && !event.repeat {
                                     self.trigger_tap_tempo();
                                 }
                             }
