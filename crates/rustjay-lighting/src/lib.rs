@@ -22,6 +22,7 @@
 
 pub mod artnet;
 pub mod color;
+mod discover;
 pub mod e131;
 pub mod look;
 pub mod overlap;
@@ -41,6 +42,7 @@ pub use color::{
     ChannelRole, FixtureProfile, ProfileId, SegmentColor, WhiteMode, builtin_profiles,
     color_pipeline,
 };
+pub use discover::{discover, discover_at};
 pub use dmx::{DMX_UNIVERSE_SIZE, DmxFrame, Universe};
 pub use look::{FixtureLook, render_look};
 pub use overlap::{Overlap, PatchSpan, find_overlaps, segment_spans};
