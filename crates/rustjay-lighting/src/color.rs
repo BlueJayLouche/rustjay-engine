@@ -263,20 +263,26 @@ pub fn color_pipeline(
     g *= color.gain[1] * color.brightness;
     b *= color.gain[2] * color.brightness;
 
-    // 3. White extraction.
-    let w = match color.white {
+    // 3. White extraction, only for a profile with a white channel to carry it:
+    // subtracting it from an RGB fixture would drop every grey to black.
+    let white = if profile.channels.contains(&ChannelRole::White) {
+        color.white
+    } else {
+        WhiteMode::Off
+    };
+    let w = match white {
         WhiteMode::Off => 0.0,
         WhiteMode::Min { amount } | WhiteMode::MinSubtract { amount } => r.min(g).min(b) * amount,
     };
-    if let WhiteMode::MinSubtract { .. } = color.white {
+    if let WhiteMode::MinSubtract { .. } = white {
         r = (r - w).max(0.0);
         g = (g - w).max(0.0);
         b = (b - w).max(0.0);
     }
 
     // 4. Map to channel roles.
-    let dimmer = (color.master_dimmer * 255.0).clamp(0.0, 255.0) as u8;
-    let to_byte = |v: f32| (v * 255.0).clamp(0.0, 255.0) as u8;
+    let to_byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+    let dimmer = to_byte(color.master_dimmer);
 
     profile
         .channels
@@ -322,6 +328,28 @@ mod tests {
         assert!(bytes[0] > 200);
         assert_eq!(bytes[1], 0);
         assert_eq!(bytes[2], 0);
+    }
+
+    #[test]
+    fn profile_without_white_keeps_grey_under_default_white_mode() {
+        let rgb = &builtin_profiles()[0];
+        let bytes = color_pipeline([128, 128, 128, 255], 1.0, &SegmentColor::default(), rgb);
+        assert_eq!(bytes, [128, 128, 128]);
+    }
+
+    #[test]
+    fn bytes_round_to_nearest() {
+        let rgb = &builtin_profiles()[0];
+        let color = SegmentColor {
+            white: WhiteMode::Off,
+            brightness: 0.999,
+            master_dimmer: 0.999,
+            ..Default::default()
+        };
+        // 254.7 is 255, not 254.
+        assert_eq!(color_pipeline([255; 4], 1.0, &color, rgb), [255, 255, 255]);
+        let dimmer = &builtin_profiles()[6];
+        assert_eq!(color_pipeline([255; 4], 1.0, &color, dimmer), [255]);
     }
 
     #[test]
@@ -402,7 +430,7 @@ mod tests {
             ..Default::default()
         };
         let bytes = color_pipeline([0, 0, 255, 255], 2.2, &color, &profile);
-        assert_eq!(bytes[3], 127);
+        assert_eq!(bytes[3], 128);
     }
 
     #[test]
@@ -428,7 +456,7 @@ mod tests {
         };
         let bytes = color_pipeline([0, 0, 255, 255], 2.2, &color, &profile);
         assert_eq!(bytes.len(), 4);
-        assert_eq!(bytes[0], 127, "ch0 = master dimmer");
+        assert_eq!(bytes[0], 128, "ch0 = master dimmer");
         assert!(bytes[1] > 200, "ch1 = red");
         assert_eq!(bytes[2], 0, "ch2 = green");
         assert_eq!(bytes[3], 0, "ch3 = blue");
