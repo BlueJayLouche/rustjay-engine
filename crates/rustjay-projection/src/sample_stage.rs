@@ -22,6 +22,10 @@ pub struct AtlasTile {
     pub size: [u32; 2],
     /// Normalized source region to sample (`[u0, v0, u1, v1]`).
     pub region: [f32; 4],
+    /// Normalized source corners (top-left, top-right, bottom-right,
+    /// bottom-left) of a rotated or skewed parallelogram, sampled instead of
+    /// `region` when set. `from_segments` leaves it `None`.
+    pub corners: Option<[[f32; 2]; 4]>,
 }
 
 /// Layout of a packed sample atlas for one lighting output.
@@ -49,6 +53,7 @@ impl AtlasLayout {
                 offset: [x, 0],
                 size: [cols, rows],
                 region,
+                corners: None,
             });
             x += cols;
             height = height.max(rows);
@@ -70,6 +75,8 @@ impl AtlasLayout {
 struct TileDraw {
     viewport: [f32; 4],
     uniform_buffer: wgpu::Buffer,
+    /// The tile's own quad when it samples `corners`; `None` draws the shared one.
+    vertex_buffer: Option<wgpu::Buffer>,
     bind_group: Option<wgpu::BindGroup>,
     /// Optional per-tile source view override (e.g. a mixer channel texture).
     /// `None` = sample the shared `input` (master composite).
@@ -125,7 +132,12 @@ impl SampleStage {
                     tile.size[0] as f32,
                     tile.size[1] as f32,
                 ],
-                uniform_buffer: tile_uniform_buffer(device, tile.region),
+                // Corners go in the texcoords, so the crop is the whole source.
+                uniform_buffer: tile_uniform_buffer(
+                    device,
+                    tile.corners.map_or(tile.region, |_| [0.0, 0.0, 1.0, 1.0]),
+                ),
+                vertex_buffer: tile.corners.map(|corners| corner_quad(device, corners)),
                 bind_group: None,
                 source: None,
                 cached_src_ptr: None,
@@ -227,6 +239,8 @@ impl ProjectionStage for SampleStage {
                 1.0,
             );
             if let Some(bg) = tile.bind_group.as_ref() {
+                let quad = tile.vertex_buffer.as_ref().unwrap_or(&self.vertex_buffer);
+                pass.set_vertex_buffer(0, quad.slice(..));
                 pass.set_bind_group(0, bg, &[]);
                 pass.draw(0..6, 0..1);
             }
@@ -265,6 +279,25 @@ const FULLSCREEN_QUAD: [BlitVertex; 6] = [
     },
 ];
 
+/// The full-screen quad with each vertex's texcoord moved to its corner of
+/// the source parallelogram; the rasteriser interpolates between them.
+fn corner_quad(device: &wgpu::Device, [tl, tr, br, bl]: [[f32; 2]; 4]) -> wgpu::Buffer {
+    let vertices = FULLSCREEN_QUAD.map(|vertex| BlitVertex {
+        texcoord: match vertex.texcoord {
+            [0.0, 0.0] => tl,
+            [1.0, 0.0] => tr,
+            [1.0, 1.0] => br,
+            _ => bl,
+        },
+        ..vertex
+    });
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("SampleStage Tile Corners"),
+        contents: bytemuck::cast_slice(&vertices),
+        usage: wgpu::BufferUsages::VERTEX,
+    })
+}
+
 fn tile_uniform_buffer(device: &wgpu::Device, region: [f32; 4]) -> wgpu::Buffer {
     #[repr(C)]
     #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
@@ -282,4 +315,60 @@ fn tile_uniform_buffer(device: &wgpu::Device, region: [f32; 4]) -> wgpu::Buffer 
         }]),
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pixel_sampler::PixelSampler;
+
+    #[test]
+    fn corners_sample_a_rotated_region() {
+        let (device, queue) = pollster::block_on(crate::test_harness::init_wgpu());
+        // 2×2 RGBA: TL red, TR green, BL blue, BR white.
+        let texture = device.create_texture_with_data(
+            &queue,
+            &wgpu::TextureDescriptor {
+                label: Some("corners test source"),
+                size: wgpu::Extent3d {
+                    width: 2,
+                    height: 2,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            &[
+                255, 0, 0, 255, 0, 255, 0, 255, //
+                0, 0, 255, 255, 255, 255, 255, 255,
+            ],
+        );
+        let view = texture.create_view(&Default::default());
+        let mut layout = AtlasLayout::from_segments([([2, 2], [0.0, 0.0, 1.0, 1.0])]);
+        // A quarter turn clockwise: the tile's top-left reads the source's top-right.
+        layout.tiles[0].corners = Some([[1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]]);
+        let mut sampler = PixelSampler::new(&device, layout);
+        let start = std::time::Instant::now();
+        let atlas = loop {
+            sampler.render(&device, &queue, &view, Some(&texture), [2, 2]);
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            if let Some((atlas, _)) = sampler.latest_atlas() {
+                break atlas.to_vec();
+            }
+            assert!(start.elapsed().as_secs() < 5, "no readback");
+        };
+        // BGRA: green, white / red, blue.
+        assert_eq!(
+            atlas,
+            [
+                0, 255, 0, 255, 255, 255, 255, 255, //
+                0, 0, 255, 255, 255, 0, 0, 255,
+            ]
+        );
+    }
 }

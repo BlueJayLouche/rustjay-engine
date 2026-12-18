@@ -88,6 +88,7 @@ pub struct ArtNetTransport {
     dest: Dest,
     port: u16,
     seq: HashMap<u16, u8>,
+    sync: bool,
 }
 
 impl ArtNetTransport {
@@ -97,12 +98,20 @@ impl ArtNetTransport {
             dest,
             port: artnet::ARTNET_PORT,
             seq: HashMap::new(),
+            sync: false,
         })
     }
 
     /// Override the destination UDP port (loopback tests only).
     pub fn with_dest_port(mut self, port: u16) -> Self {
         self.port = port;
+        self
+    }
+
+    /// Follow each frame's ArtDMX with an ArtSync, so nodes that support it
+    /// output every universe of the frame together.
+    pub fn with_sync(mut self, sync: bool) -> Self {
+        self.sync = sync;
         self
     }
 
@@ -127,6 +136,12 @@ impl DmxTransport for ArtNetTransport {
             if let Err(e) = self.socket.send_to(&pkt, addr) {
                 log::warn!("Art-Net send to {addr} (universe {universe}) failed: {e}");
             }
+        }
+        if self.sync
+            && !frame.is_empty()
+            && let Err(e) = self.socket.send_to(&artnet::build_artsync(), addr)
+        {
+            log::warn!("ArtSync send to {addr} failed: {e}");
         }
     }
 }
@@ -166,6 +181,28 @@ mod tests {
             assert_eq!(&data[..3], &[11, 22, 33]);
             assert_eq!(buf[0x6F], expected_seq, "sequence should increment");
         }
+    }
+
+    #[test]
+    fn artnet_sync_follows_each_frames_universes() {
+        let rx = socket::rx_socket(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0)).unwrap();
+        let port = rx.local_addr().unwrap().port();
+        let mut tx = ArtNetTransport::new(Dest::Unicast(Ipv4Addr::LOCALHOST))
+            .unwrap()
+            .with_dest_port(port)
+            .with_sync(true);
+        let mut frame = DmxFrame::new();
+        frame.universe_mut(0)[0] = 1;
+        frame.universe_mut(1)[0] = 2;
+        tx.send(&frame);
+        let mut opcodes = Vec::new();
+        for _ in 0..3 {
+            let mut buf = [0u8; 600];
+            let n = recv_with_timeout(&rx, &mut buf, Duration::from_secs(2)).expect("a packet");
+            opcodes.push(u16::from_le_bytes([buf[8], buf[9]]));
+            assert!(n >= 14);
+        }
+        assert_eq!(opcodes, [0x5000, 0x5000, 0x5200]);
     }
 
     fn recv_with_timeout(sock: &UdpSocket, buf: &mut [u8], timeout: Duration) -> Option<usize> {
