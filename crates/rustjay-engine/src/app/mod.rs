@@ -228,7 +228,8 @@ pub(crate) struct App<P: EffectPlugin> {
 
     pub(crate) config_manager: ConfigManager,
 
-    pub(crate) shift_pressed: bool,
+    /// Held modifiers, from `WindowEvent::ModifiersChanged`, for every window.
+    pub(crate) modifiers: winit::keyboard::ModifiersState,
     pub(crate) output_occluded: bool,
     pub(crate) primary_output_hidden: bool,
     pub(crate) control_visible: bool,
@@ -573,7 +574,7 @@ impl<P: EffectPlugin> App<P> {
             prodj_manager: None,
             #[cfg(feature = "mtc")]
             mtc_receiver: Some(MtcReceiver::new()),
-            shift_pressed: false,
+            modifiers: Default::default(),
             output_occluded: false,
             primary_output_hidden: false,
             control_visible: true,
@@ -686,3 +687,36 @@ impl<P: EffectPlugin> App<P> {
 mod commands;
 mod events;
 mod update;
+
+/// The platform's shortcut modifier, ⌘ on macOS and Ctrl elsewhere, without
+/// Shift. Window shortcuts use it rather than Shift, which a text field reads
+/// as typing; leaving ⇧⌘ out keeps those chords free for the host's own keys.
+pub(crate) fn command(m: winit::keyboard::ModifiersState) -> bool {
+    !m.shift_key()
+        && if cfg!(target_os = "macos") {
+            m.super_key()
+        } else {
+            m.control_key()
+        }
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::command;
+    use winit::keyboard::ModifiersState as M;
+
+    /// ⌘ (Ctrl off macOS) alone is the shortcut modifier: Shift, or no
+    /// modifier, is typing, and ⇧⌘ belongs to the host.
+    #[test]
+    fn command_is_the_platform_key_without_shift() {
+        let cmd = if cfg!(target_os = "macos") {
+            M::SUPER
+        } else {
+            M::CONTROL
+        };
+        assert!(command(cmd));
+        assert!(!command(M::empty()));
+        assert!(!command(M::SHIFT));
+        assert!(!command(cmd | M::SHIFT));
+    }
+}

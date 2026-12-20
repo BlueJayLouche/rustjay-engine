@@ -138,9 +138,14 @@ impl ControlGui {
         ui.spacing();
 
         ui.text("Keyboard Shortcuts:");
-        ui.bullet_text("Shift+F - Toggle Fullscreen");
-        ui.bullet_text("Shift+T - Tap Tempo");
-        ui.bullet_text("Escape - Leave Fullscreen (Shift+Escape - Quit)");
+        let cmd = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        ui.bullet_text(format!("{cmd}+F - Toggle Fullscreen"));
+        ui.bullet_text(format!("{cmd}+B - Tap Tempo"));
+        ui.bullet_text(format!("Escape - Leave Fullscreen ({cmd}+Q - Quit)"));
 
         ui.separator();
 

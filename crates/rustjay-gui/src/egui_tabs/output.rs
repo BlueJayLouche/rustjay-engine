@@ -21,9 +21,13 @@ impl EguiControlGui {
             state.output_fullscreen = fs;
         }
         ui.label(
-            egui::RichText::new("Press Shift+F to toggle fullscreen")
-                .size(11.0)
-                .color(text_secondary()),
+            egui::RichText::new(if cfg!(target_os = "macos") {
+                "Press ⌘F to toggle fullscreen"
+            } else {
+                "Press Ctrl+F to toggle fullscreen"
+            })
+            .size(11.0)
+            .color(text_secondary()),
         );
 
         ui.add_space(12.0);
