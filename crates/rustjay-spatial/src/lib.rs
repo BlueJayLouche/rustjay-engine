@@ -527,8 +527,8 @@ impl SpatialScene {
     /// Throw `input` from projector `name`, onto the set and (with
     /// [`Self::use_projectors`]) into the probes; `None` leaves it dark. Its
     /// aspect follows the picture's. Cheap to call every frame: it only
-    /// rebinds on a new generation. A name the model has no projector for does
-    /// nothing.
+    /// rebinds on a new generation. A name not in the scene
+    /// ([`Self::projectors`]) does nothing.
     pub fn bind_projector(
         &mut self,
         device: &wgpu::Device,

@@ -228,6 +228,10 @@ pub(crate) fn chosen(model: Vec<ProjectorSpec>, wanted: &[String]) -> Vec<Projec
         .map(|name| match model.iter().find(|s| s.name == *name) {
             Some(spec) => spec.clone(),
             None => {
+                // Matching is exact: say so, or a typo just moves it.
+                log::info!(
+                    "Projector {name}: no PROJECTOR_{name} in the model, at a stand-in spot"
+                );
                 stand_ins += 1;
                 stand_in(name, stand_ins - 1, missing)
             }
@@ -312,6 +316,13 @@ mod tests {
         let specs = chosen(model, &wanted);
         let names: Vec<&str> = specs.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["Left", "Right", "Rear"]);
+        let order = chosen(vec![spec("Left")], &["Right", "Left"].map(String::from));
+        let order: Vec<&str> = order.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(
+            order,
+            ["Right", "Left"],
+            "in the host's order, not the model's"
+        );
         assert_eq!(specs[0].world, Mat4::IDENTITY);
         assert_ne!(specs[1].world, specs[2].world, "side by side, not stacked");
         for spec in &specs[1..] {
