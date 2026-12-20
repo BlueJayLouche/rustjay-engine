@@ -1,5 +1,5 @@
 //! Tap tempo, shared by every way a tap arrives: the GUI's TAP buttons,
-//! Shift+T, and the web, REST and OSC commands. Each used to carry its own
+//! ⌘B / Ctrl+B, and the web, REST and OSC commands. Each used to carry its own
 //! copy, and they disagreed (two taps or four, clamped or not).
 
 use std::time::{SystemTime, UNIX_EPOCH};

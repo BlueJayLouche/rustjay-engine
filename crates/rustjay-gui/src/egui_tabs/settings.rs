@@ -178,10 +178,15 @@ impl EguiControlGui {
                 .color(accent_cyan())
                 .strong(),
         );
-        ui.label("• Shift+F — Toggle Fullscreen");
-        ui.label("• Shift+T — Tap Tempo");
-        ui.label("• Escape — Leave Fullscreen (Shift+Escape — Quit)");
-        ui.label("• Shift+F1–F8 — Quick slot presets");
+        let cmd = if cfg!(target_os = "macos") {
+            "⌘"
+        } else {
+            "Ctrl+"
+        };
+        ui.label(format!("• {cmd}F — Toggle Fullscreen"));
+        ui.label(format!("• {cmd}B — Tap Tempo"));
+        ui.label(format!("• Escape — Leave Fullscreen ({cmd}Q — Quit)"));
+        ui.label(format!("• {cmd}F1–F8 — Quick slot presets"));
 
         ui.add_space(12.0);
         ui.separator();

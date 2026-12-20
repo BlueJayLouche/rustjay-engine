@@ -1,4 +1,4 @@
-use super::{App, AppSettings, WindowAction};
+use super::{App, AppSettings, WindowAction, command};
 use rustjay_core::{EffectPlugin, EngineState};
 use rustjay_gui::{ControlGui, ImGuiRenderer};
 #[cfg(feature = "egui")]
@@ -575,6 +575,10 @@ impl<P: EffectPlugin> ApplicationHandler<WindowAction> for App<P> {
         window_id: winit::window::WindowId,
         event: WindowEvent,
     ) {
+        // One modifier state for every window; the shortcuts below read it.
+        if let WindowEvent::ModifiersChanged(m) = &event {
+            self.modifiers = m.state();
+        }
         if let Some(output_window) = self.output_window.as_ref()
             && window_id == output_window.id()
         {
@@ -590,22 +594,11 @@ impl<P: EffectPlugin> ApplicationHandler<WindowAction> for App<P> {
                     output_window.set_cursor_visible(false);
                 }
                 WindowEvent::KeyboardInput { ref event, .. } => {
-                    if let winit::keyboard::Key::Named(winit::keyboard::NamedKey::Shift) =
-                        &event.logical_key
-                    {
-                        self.shift_pressed = event.state == winit::event::ElementState::Pressed;
-                    }
                     if event.state == winit::event::ElementState::Pressed {
                         match &event.logical_key {
                             // Escape leaves fullscreen, never quits — a
                             // stray press mid-show must not kill the app.
-                            // Shift+Escape is the deliberate quit gesture.
-                            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape)
-                                if self.shift_pressed =>
-                            {
-                                self.save_settings();
-                                event_loop.exit();
-                            }
+                            // ⌘Q / Ctrl+Q is the deliberate quit gesture.
                             winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) => {
                                 let fullscreen = self
                                     .shared_state
@@ -616,25 +609,32 @@ impl<P: EffectPlugin> ApplicationHandler<WindowAction> for App<P> {
                                     self.toggle_fullscreen();
                                 }
                             }
-                            winit::keyboard::Key::Character(ch) => {
-                                let key = ch.to_lowercase();
-                                if self.shift_pressed && key == "f" {
-                                    self.toggle_fullscreen();
-                                }
-                                if self.shift_pressed && key == "t" && !event.repeat {
-                                    self.trigger_tap_tempo();
+                            // ⌘ / Ctrl, never Shift: Shift+letter is typing.
+                            winit::keyboard::Key::Character(ch) if command(self.modifiers) => {
+                                match ch.to_lowercase().as_str() {
+                                    "f" => self.toggle_fullscreen(),
+                                    "b" if !event.repeat => self.trigger_tap_tempo(),
+                                    "q" => {
+                                        self.save_settings();
+                                        event_loop.exit();
+                                    }
+                                    _ => {}
                                 }
                             }
                             winit::keyboard::Key::Named(winit::keyboard::NamedKey::Space)
-                                if !self.shift_pressed =>
+                                if !self.modifiers.shift_key() =>
                             {
                                 let mut state =
                                     self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
                                 state.space_pressed = true;
                             }
-                            winit::keyboard::Key::Named(named) if self.shift_pressed => {
+                            winit::keyboard::Key::Named(named)
+                                if self.modifiers.shift_key() || command(self.modifiers) =>
+                            {
                                 match named {
-                                    winit::keyboard::NamedKey::Space => {
+                                    winit::keyboard::NamedKey::Space
+                                        if self.modifiers.shift_key() =>
+                                    {
                                         let mut state = self
                                             .shared_state
                                             .lock()
@@ -643,6 +643,7 @@ impl<P: EffectPlugin> ApplicationHandler<WindowAction> for App<P> {
                                     }
                                     _ => {
                                         let slot = match named {
+                                            _ if !command(self.modifiers) => None,
                                             winit::keyboard::NamedKey::F1 => Some(1),
                                             winit::keyboard::NamedKey::F2 => Some(2),
                                             winit::keyboard::NamedKey::F3 => Some(3),
@@ -755,31 +756,25 @@ impl<P: EffectPlugin> ApplicationHandler<WindowAction> for App<P> {
                 }
                 WindowEvent::CloseRequested => event_loop.exit(),
                 WindowEvent::KeyboardInput { ref event, .. } => {
-                    if let winit::keyboard::Key::Named(winit::keyboard::NamedKey::Shift) =
-                        &event.logical_key
-                    {
-                        self.shift_pressed = event.state == winit::event::ElementState::Pressed;
-                    }
                     if event.state == winit::event::ElementState::Pressed {
                         match &event.logical_key {
-                            // Nothing to leave here — plain Escape is
-                            // ignored; Shift+Escape is the quit gesture.
-                            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) => {
-                                if self.shift_pressed {
-                                    self.save_settings();
-                                    event_loop.exit();
-                                }
-                            }
-                            winit::keyboard::Key::Character(ch) => {
-                                let key = ch.to_lowercase();
-                                if self.shift_pressed && key == "t" && !event.repeat {
-                                    self.trigger_tap_tempo();
+                            // ⌘ / Ctrl, never Shift: these are read raw, so a
+                            // Shift chord fired while typing a capital letter
+                            // into a text field.
+                            winit::keyboard::Key::Character(ch) if command(self.modifiers) => {
+                                match ch.to_lowercase().as_str() {
+                                    "b" if !event.repeat => self.trigger_tap_tempo(),
+                                    "q" => {
+                                        self.save_settings();
+                                        event_loop.exit();
+                                    }
+                                    _ => {}
                                 }
                             }
                             winit::keyboard::Key::Named(winit::keyboard::NamedKey::Space) => {
                                 let mut state =
                                     self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                                if self.shift_pressed {
+                                if self.modifiers.shift_key() {
                                     state.shift_space_pressed = true;
                                 } else {
                                     state.space_pressed = true;
@@ -826,7 +821,7 @@ impl<P: EffectPlugin> ApplicationHandler<WindowAction> for App<P> {
             && let Some(ref device) = self.wgpu_device
         {
             let mut sub = sub.lock().unwrap_or_else(|e| e.into_inner());
-            sub.handle_window_event(window_id, &event, device, &mut self.shift_pressed);
+            sub.handle_window_event(window_id, &event, device, self.modifiers);
         }
     }
 

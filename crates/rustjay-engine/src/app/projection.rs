@@ -35,7 +35,7 @@ fn pick_projector_format(formats: &[wgpu::TextureFormat]) -> Option<wgpu::Textur
 fn should_toggle_projector_fullscreen(
     key: &winit::keyboard::Key,
     state: winit::event::ElementState,
-    shift_pressed: bool,
+    command: bool,
     fullscreen: bool,
 ) -> bool {
     if state != winit::event::ElementState::Pressed {
@@ -44,7 +44,7 @@ fn should_toggle_projector_fullscreen(
 
     match key {
         winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) => fullscreen,
-        winit::keyboard::Key::Character(ch) => shift_pressed && ch.eq_ignore_ascii_case("f"),
+        winit::keyboard::Key::Character(ch) => command && ch.eq_ignore_ascii_case("f"),
         _ => false,
     }
 }
@@ -794,7 +794,7 @@ impl ProjectionSubsystem {
         window_id: winit::window::WindowId,
         event: &winit::event::WindowEvent,
         device: &wgpu::Device,
-        shift_pressed: &mut bool,
+        modifiers: winit::keyboard::ModifiersState,
     ) -> bool {
         // A preview only needs sizing and closing; the projector handling below
         // (cursor hiding, fullscreen keys) is not for it.
@@ -823,20 +823,15 @@ impl ProjectionSubsystem {
                     winit::event::WindowEvent::CursorEntered { .. } => {
                         proj.hide_cursor();
                     }
-                    winit::event::WindowEvent::KeyboardInput { event, .. } => {
-                        if let winit::keyboard::Key::Named(winit::keyboard::NamedKey::Shift) =
-                            &event.logical_key
-                        {
-                            *shift_pressed = event.state == winit::event::ElementState::Pressed;
-                        }
+                    winit::event::WindowEvent::KeyboardInput { event, .. }
                         if should_toggle_projector_fullscreen(
                             &event.logical_key,
                             event.state,
-                            *shift_pressed,
+                            super::command(modifiers),
                             proj.is_fullscreen(),
-                        ) {
-                            proj.toggle_fullscreen();
-                        }
+                        ) =>
+                    {
+                        proj.toggle_fullscreen();
                     }
                     _ => {}
                 }
@@ -1402,6 +1397,13 @@ mod tests {
             ElementState::Released,
             true,
             true,
+        ));
+        // A bare F (or Shift+F) is typing, not a shortcut.
+        assert!(!should_toggle_projector_fullscreen(
+            &f,
+            ElementState::Pressed,
+            false,
+            false,
         ));
     }
 }

@@ -24,7 +24,11 @@ impl ControlGui {
             state.output_fullscreen = fs;
         }
 
-        ui.text_disabled("Press Shift+F to toggle fullscreen");
+        ui.text_disabled(if cfg!(target_os = "macos") {
+            "Press Cmd+F to toggle fullscreen"
+        } else {
+            "Press Ctrl+F to toggle fullscreen"
+        });
 
         // NDI Output
         #[cfg(feature = "ndi")]

@@ -19,7 +19,7 @@ rustjay-engine is a Cargo workspace of focused crates that handles all the infra
 - **MIDI** learn and mapping
 - **OSC** server
 - **Web** parameter server (REST + live push)
-- **Presets** with quick-slots (Shift+F1–F8)
+- **Presets** with quick-slots (⌘F1–F8, Ctrl+F1–F8 on Windows/Linux)
 - **Multi-channel mixer** — N-channel compositing with FX chains and scene persistence
 - **Projection mapping** — output post-processor with dome, warp, edge-blend, slicer
 - **DMX lighting output** — sACN / Art-Net with per-fixture pixel sampling
@@ -145,11 +145,12 @@ cargo run -p webapp        # Web control panel (open http://localhost:3000)
 cargo run -p ledmap-studio
 ```
 
-**Keyboard shortcuts** (output window):
-- `Shift+F` — toggle fullscreen
-- `Shift+T` — tap tempo
-- `Shift+F1–F8` — recall preset quick-slots
-- `Escape` — quit
+**Keyboard shortcuts** (output window; use Ctrl for ⌘ on Windows and Linux):
+
+- `⌘F` — toggle fullscreen
+- `⌘B` — tap tempo
+- `⌘F1–F8` — recall preset quick-slots
+- `⌘Q` — quit (Escape only leaves fullscreen)
 
 ## Platform requirements
 
