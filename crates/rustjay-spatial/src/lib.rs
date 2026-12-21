@@ -59,6 +59,8 @@ pub struct SpatialScene {
     input_crop: [f32; 4],
     surfaces: Vec<Surface>,
     projectors: Vec<projector::Projector>,
+    /// The model's own projectors, for placing renamed ones.
+    model_projectors: Vec<model::ProjectorSpec>,
     source: source::SourceTexture,
     presenter: source::TexturePresenter,
     probe: probe::ProbeEngine,
@@ -392,6 +394,7 @@ impl SpatialScene {
             input_crop: probe::FULL_CROP,
             surfaces,
             projectors,
+            model_projectors: model.iter().flat_map(|m| m.projectors.clone()).collect(),
             source,
             presenter,
             probe,
@@ -509,6 +512,24 @@ impl SpatialScene {
     /// ([`SceneOptions::projectors`]), in its order.
     pub fn projectors(&self) -> impl Iterator<Item = &str> {
         self.projectors.iter().map(|p| p.spec.name.as_str())
+    }
+
+    /// Rename the virtual projectors to `names`, in place: each is placed by
+    /// its new name as [`SceneOptions::projectors`] would place it, and keeps
+    /// its picture and nudge. No Bevy rebuild, no pipeline compile, so a host
+    /// can follow a name as it is typed. `false` when the set itself changed
+    /// (one added or removed, or two now share a name): that needs a new scene.
+    pub fn rename_projectors(&mut self, names: &[String]) -> bool {
+        let Some(specs) =
+            projector::renamed(self.model_projectors.clone(), names, self.projectors.len())
+        else {
+            return false;
+        };
+        for (i, spec) in specs.into_iter().enumerate() {
+            self.projectors[i].spec = spec;
+            self.refresh_projector(i);
+        }
+        true
     }
 
     /// Nudge projector `name` from where the model (or its stand-in spot) put
