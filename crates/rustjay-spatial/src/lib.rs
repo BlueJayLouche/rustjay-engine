@@ -32,12 +32,14 @@ use bevy::{
         Render, RenderApp, RenderPlugin,
         erased_render_asset::prepare_erased_assets,
         render_asset::{RenderAssets, prepare_assets},
+        render_resource::PipelineCache,
         renderer::{RenderAdapter, RenderAdapterInfo, RenderDevice, RenderInstance, RenderQueue},
         settings::{RenderCreation, WgpuSettings},
         texture::GpuImage,
     },
     time::TimeUpdateStrategy,
     window::{ExitCondition, WindowPlugin},
+    world_serialization::WorldInstance,
 };
 use rustjay_core::{EffectInput, GpuContext};
 
@@ -68,6 +70,10 @@ pub struct SpatialScene {
     last_frame: Instant,
     attempts: u64,
     presented: u64,
+    /// The model's scene and the entity it spawns under, while it loads.
+    model_scene: Option<(Handle<WorldAsset>, Entity)>,
+    /// Steps in a row, with the model in place, that compiled no pipeline.
+    settled: u32,
 }
 
 #[derive(Component)]
@@ -340,9 +346,11 @@ impl SpatialScene {
         }
 
         let ground_y = if model.is_some() { -2.1 } else { -1.05 };
-        if let Some(scene) = imported_scene {
-            app.world_mut().spawn(WorldAssetRoot(scene));
-        } else {
+        let model_scene = imported_scene.map(|scene| {
+            let root = app.world_mut().spawn(WorldAssetRoot(scene.clone())).id();
+            (scene, root)
+        });
+        if model_scene.is_none() {
             app.world_mut().spawn((
                 Mesh3d(cube_mesh),
                 MeshMaterial3d(cube_material.clone()),
@@ -402,6 +410,8 @@ impl SpatialScene {
             last_frame: Instant::now(),
             attempts: 0,
             presented: 0,
+            model_scene,
+            settled: 0,
         })
     }
 
@@ -672,8 +682,13 @@ impl SpatialScene {
             .resource_mut::<ShowClock>()
             .seconds = show_time_seconds;
         let bevy_started = Instant::now();
+        let compiled = self.pipelines();
         self.apps.update();
         let bevy_ms = bevy_started.elapsed().as_secs_f32() * 1000.0;
+        self.settled = match self.model_in_place() && self.pipelines() == compiled {
+            true => self.settled.saturating_add(1),
+            false => 0,
+        };
         let probe_started = Instant::now();
         self.probe.update(device, queue, show_time_seconds as f32);
         let mut preview = self.apps.main.world_mut().resource_mut::<ProbePreview>();
@@ -683,6 +698,48 @@ impl SpatialScene {
         }
         let probe_ms = probe_started.elapsed().as_secs_f32() * 1000.0;
         (bevy_ms, probe_ms)
+    }
+
+    /// Whether the scene draws as it will from now on: the model, and every
+    /// file and texture it loads with it, has loaded and spawned, and the last
+    /// steps compiled no pipeline. Bevy loads the model in the background and
+    /// compiles a pipeline the first time something draws with it, on the
+    /// thread that steps the scene, so a host that rests a scene steps it
+    /// until it's ready, or that compile lands on the frame it's next used.
+    ///
+    /// ponytail: what's off camera isn't drawn, so it isn't compiled until a
+    /// view turns to it; nor is the probe preview until it's switched on.
+    pub fn ready(&self) -> bool {
+        self.settled >= 2
+    }
+
+    fn model_in_place(&self) -> bool {
+        let Some((scene, root)) = &self.model_scene else {
+            return true;
+        };
+        let world = self.apps.main.world();
+        world
+            .resource::<AssetServer>()
+            .is_loaded_with_dependencies(scene)
+            && world.get::<WorldInstance>(*root).is_some_and(|instance| {
+                world
+                    .resource::<WorldInstanceSpawner>()
+                    .instance_is_ready(**instance)
+            })
+    }
+
+    /// How many pipelines Bevy has compiled, or begun to.
+    fn pipelines(&self) -> usize {
+        self.apps
+            .sub_apps
+            .get(&bevy::app::AppLabel::intern(&RenderApp))
+            .map_or(0, |render| {
+                render
+                    .world()
+                    .resource::<PipelineCache>()
+                    .pipelines()
+                    .count()
+            })
     }
 
     /// No live input this frame: draw the generated source instead, and if a
@@ -912,5 +969,60 @@ impl Default for SceneOptions {
             size: [1920, 1080],
             projectors: Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// wgpu's adapter and device requests resolve at once on native.
+    fn ready_now<F: std::future::Future>(f: F) -> F::Output {
+        let mut f = std::pin::pin!(f);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+                return v;
+            }
+        }
+    }
+
+    /// A host that rests a scene steps it until `ready`, so the pipeline
+    /// compile isn't left to the first frame it's used mid-show
+    /// (kovvbojAV/kovvboj#51). Ready means the steps after compile nothing.
+    /// GPU test: opt in with `RUSTJAY_GPU_TESTS=1`, like the ISF pixel tests.
+    #[test]
+    fn a_scene_is_ready_once_its_model_draws_without_compiling() {
+        if std::env::var("RUSTJAY_GPU_TESTS").as_deref() != Ok("1") {
+            eprintln!("RUSTJAY_GPU_TESTS != 1, skipping the scene GPU test");
+            return;
+        }
+        let instance = wgpu::Instance::default();
+        let adapter = ready_now(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .expect("no wgpu adapter");
+        let (device, queue) =
+            ready_now(adapter.request_device(&Default::default())).expect("no wgpu device");
+        let context = GpuContext {
+            instance: &instance,
+            adapter: &adapter,
+            device: &device,
+            queue: &queue,
+        };
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/led-cube.gltf");
+        let model = model::SpatialModel::load(path).expect("the sample model");
+        let mut scene =
+            SpatialScene::new(context, 0, Some(model), SceneOptions::default()).expect("a scene");
+        assert!(!scene.ready(), "not before it has stepped");
+        let steps = (1..=600).find(|_| {
+            scene.update(&device, &queue, 0.0);
+            scene.ready()
+        });
+        assert!(steps.is_some(), "ready within 600 steps");
+        let compiled = scene.pipelines();
+        assert!(compiled > 0, "the model compiled its pipelines");
+        for _ in 0..5 {
+            scene.update(&device, &queue, 0.0);
+        }
+        assert_eq!(scene.pipelines(), compiled, "nothing left to compile");
     }
 }
