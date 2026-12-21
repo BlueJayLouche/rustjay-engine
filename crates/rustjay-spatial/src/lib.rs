@@ -682,13 +682,9 @@ impl SpatialScene {
             .resource_mut::<ShowClock>()
             .seconds = show_time_seconds;
         let bevy_started = Instant::now();
-        let compiled = self.pipelines();
+        let (compiled, _) = self.pipelines();
         self.apps.update();
         let bevy_ms = bevy_started.elapsed().as_secs_f32() * 1000.0;
-        self.settled = match self.model_in_place() && self.pipelines() == compiled {
-            true => self.settled.saturating_add(1),
-            false => 0,
-        };
         let probe_started = Instant::now();
         self.probe.update(device, queue, show_time_seconds as f32);
         let mut preview = self.apps.main.world_mut().resource_mut::<ProbePreview>();
@@ -697,6 +693,16 @@ impl SpatialScene {
             preview.colors = Arc::clone(self.probe.latest_colors());
         }
         let probe_ms = probe_started.elapsed().as_secs_f32() * 1000.0;
+        // Counted once the probes have colours too: the preview draws its
+        // marks, and compiles their pipeline, only from then on.
+        let settled = self.model_in_place()
+            && (!self.probe.latest_colors().is_empty() || self.probes_none())
+            && self.pipelines() == (compiled, true);
+        self.settled = if settled {
+            self.settled.saturating_add(1)
+        } else {
+            0
+        };
         (bevy_ms, probe_ms)
     }
 
@@ -708,38 +714,58 @@ impl SpatialScene {
     /// until it's ready, or that compile lands on the frame it's next used.
     ///
     /// ponytail: what's off camera isn't drawn, so it isn't compiled until a
-    /// view turns to it; nor is the probe preview until it's switched on.
+    /// view turns to it; nor is the probe preview until it's switched on. A
+    /// wgpu error that stops Bevy rendering also stops the count, so a scene
+    /// that has stopped drawing can read as ready.
     pub fn ready(&self) -> bool {
         self.settled >= 2
     }
 
+    /// The model and everything it loads with it have arrived, or failed for
+    /// good (a missing texture, an image format there's no loader for): either
+    /// way nothing more is coming, and what did arrive has spawned.
     fn model_in_place(&self) -> bool {
+        use bevy::asset::{LoadState, RecursiveDependencyLoadState as Deps};
         let Some((scene, root)) = &self.model_scene else {
             return true;
         };
         let world = self.apps.main.world();
-        world
-            .resource::<AssetServer>()
-            .is_loaded_with_dependencies(scene)
-            && world.get::<WorldInstance>(*root).is_some_and(|instance| {
-                world
-                    .resource::<WorldInstanceSpawner>()
-                    .instance_is_ready(**instance)
-            })
+        let server = world.resource::<AssetServer>();
+        if matches!(server.load_state(scene), LoadState::Failed(_)) {
+            return true;
+        }
+        matches!(
+            server.recursive_dependency_load_state(scene),
+            Deps::Loaded | Deps::Failed(_)
+        ) && world.get::<WorldInstance>(*root).is_some_and(|instance| {
+            world
+                .resource::<WorldInstanceSpawner>()
+                .instance_is_ready(**instance)
+        })
     }
 
-    /// How many pipelines Bevy has compiled, or begun to.
-    fn pipelines(&self) -> usize {
-        self.apps
+    fn probes_none(&self) -> bool {
+        self.probe
+            .layout
+            .fixtures
+            .iter()
+            .all(|f| f.probe_count == 0)
+    }
+
+    /// How many pipelines Bevy has, and whether none is still waiting (on a
+    /// shader, say) to compile.
+    fn pipelines(&self) -> (usize, bool) {
+        let render = self
+            .apps
             .sub_apps
-            .get(&bevy::app::AppLabel::intern(&RenderApp))
-            .map_or(0, |render| {
-                render
-                    .world()
-                    .resource::<PipelineCache>()
-                    .pipelines()
-                    .count()
-            })
+            .get(&bevy::app::AppLabel::intern(&RenderApp));
+        render.map_or((0, true), |render| {
+            let cache = render.world().resource::<PipelineCache>();
+            (
+                cache.pipelines().count(),
+                cache.waiting_pipelines().next().is_none(),
+            )
+        })
     }
 
     /// No live input this frame: draw the generated source instead, and if a
@@ -1002,27 +1028,45 @@ mod tests {
             .expect("no wgpu adapter");
         let (device, queue) =
             ready_now(adapter.request_device(&Default::default())).expect("no wgpu device");
-        let context = GpuContext {
-            instance: &instance,
-            adapter: &adapter,
-            device: &device,
-            queue: &queue,
-        };
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/led-cube.gltf");
-        let model = model::SpatialModel::load(path).expect("the sample model");
-        let mut scene =
-            SpatialScene::new(context, 0, Some(model), SceneOptions::default()).expect("a scene");
-        assert!(!scene.ready(), "not before it has stepped");
-        let steps = (1..=600).find(|_| {
-            scene.update(&device, &queue, 0.0);
-            scene.ready()
-        });
-        assert!(steps.is_some(), "ready within 600 steps");
-        let compiled = scene.pipelines();
-        assert!(compiled > 0, "the model compiled its pipelines");
-        for _ in 0..5 {
-            scene.update(&device, &queue, 0.0);
+        // Bare, then as a host shows it: the probe preview on (the default),
+        // and a projector lighting the model, so its overlays compile too.
+        for projectors in [vec![], vec!["Left".to_string()]] {
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/led-cube.gltf");
+            let model = model::SpatialModel::load(path).expect("the sample model");
+            let options = SceneOptions {
+                projectors,
+                ..SceneOptions::default()
+            };
+            assert!(options.probe_preview);
+            let context = GpuContext {
+                instance: &instance,
+                adapter: &adapter,
+                device: &device,
+                queue: &queue,
+            };
+            let mut scene = SpatialScene::new(context, 0, Some(model), options).expect("a scene");
+            let mut slowest_before = 0.0f32;
+            let steps = (1..=600).find(|_| {
+                slowest_before = slowest_before.max(scene.update(&device, &queue, 0.0).0);
+                scene.ready()
+            });
+            assert!(steps.is_some(), "ready within 600 steps");
+            let (compiled, idle) = scene.pipelines();
+            assert!(compiled > 0 && idle, "compiled, and nothing waiting");
+            let mut slowest_after = 0.0f32;
+            for _ in 0..10 {
+                slowest_after = slowest_after.max(scene.update(&device, &queue, 0.0).0);
+            }
+            assert_eq!(
+                scene.pipelines(),
+                (compiled, true),
+                "nothing left to compile"
+            );
+            // And as timed, not only as counted: no step after is a compile.
+            assert!(
+                slowest_after * 3.0 < slowest_before,
+                "after {slowest_after} ms, before {slowest_before} ms"
+            );
         }
-        assert_eq!(scene.pipelines(), compiled, "nothing left to compile");
     }
 }
