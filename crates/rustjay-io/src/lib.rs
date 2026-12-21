@@ -32,7 +32,7 @@ pub use input::{SyphonDiscovery, SyphonInputReceiver};
 #[cfg(not(feature = "webcam"))]
 pub use input::{WebcamFrame, list_cameras};
 pub use output::OutputManager;
-pub use output::recorder::{Recorder, RecorderCodec, list_audio_devices};
+pub use output::recorder::{Recorder, RecorderCodec, list_audio_devices, wait_for_finishing};
 
 /// An FFmpeg command-line tool (`"ffmpeg"`, `"ffprobe"`) to run: the copy
 /// shipped next to the running executable when there is one, so a packaged app
