@@ -471,6 +471,59 @@ impl Recorder {
     }
 }
 
+/// Recordings still finishing, each on its own thread: draining the queue,
+/// ffmpeg's `+faststart` pass (which rewrites the whole file) and the audio
+/// mux's probes. Quit joins them through [`wait_for_finishing`].
+static FINISHING: std::sync::Mutex<Vec<JoinHandle<()>>> = std::sync::Mutex::new(Vec::new());
+
+impl Recorder {
+    /// Stop now and finish the file in the background, so the caller (the
+    /// render thread) never waits for it.
+    pub fn finish_in_background(self) {
+        let finish = |rec: Recorder| {
+            if let Err(e) = rec.finish() {
+                log::warn!("[Recorder] finish failed: {e}");
+            }
+        };
+        // Held outside the thread, so a failed spawn can still finish it here.
+        let slot = Arc::new(std::sync::Mutex::new(Some(self)));
+        let theirs = slot.clone();
+        let spawned = std::thread::Builder::new()
+            .name("recorder-finish".into())
+            .spawn(move || {
+                let rec = theirs.lock().unwrap_or_else(|e| e.into_inner()).take();
+                rec.map(finish);
+            });
+        match spawned {
+            Ok(handle) => {
+                let mut finishing = FINISHING.lock().unwrap_or_else(|e| e.into_inner());
+                finishing.retain(|h| !h.is_finished());
+                finishing.push(handle);
+            }
+            Err(e) => {
+                log::warn!("[Recorder] no thread to finish on ({e}); finishing here");
+                let rec = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+                rec.map(finish);
+            }
+        }
+    }
+}
+
+/// Block until every recording stopped so far is a finished file. For quit:
+/// exiting first would cut a take's tail and its audio mux.
+pub fn wait_for_finishing() {
+    let finishing = std::mem::take(&mut *FINISHING.lock().unwrap_or_else(|e| e.into_inner()));
+    if !finishing.is_empty() {
+        log::info!(
+            "[Recorder] waiting for {} recording(s) to finish",
+            finishing.len()
+        );
+    }
+    for handle in finishing {
+        let _ = handle.join();
+    }
+}
+
 /// Length of a media file in seconds, or 0 if ffprobe can't say.
 fn duration(path: &Path) -> f64 {
     Command::new(crate::ffmpeg_tool("ffprobe"))
@@ -791,5 +844,49 @@ mod tests {
         let (dropped, written) = take(Instant::now());
         assert!(dropped > 0, "past the grace a full queue drops");
         assert_eq!(dropped + written, 10);
+    }
+
+    /// Stopping must not wait for ffmpeg to finish the file. That wait (its
+    /// `+faststart` pass rewrites the whole take) ran on the render thread and
+    /// froze every output, for minutes after a long take. Quit still waits.
+    #[cfg(unix)]
+    #[test]
+    fn stopping_does_not_wait_for_ffmpeg_but_quit_does() {
+        // `cat` stands in for ffmpeg: it exits only once its stdin closes.
+        let mut child = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let (_spare_tx, spare) = crossbeam::channel::bounded(1);
+        let rec = Recorder {
+            child: Some(child),
+            frames: None,
+            spare,
+            stash: None,
+            writer: None,
+            failed: Arc::default(),
+            dropped: Arc::default(),
+            width: 1,
+            height: 1,
+            _fps: 60.0,
+            frame_count: 1,
+            startup_until: Instant::now(),
+            audio: None,
+            video_path: "unused.mp4".into(),
+            final_path: "unused.mp4".into(),
+        };
+        let (done_tx, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            rec.finish_in_background();
+            let _ = done_tx.send(());
+        });
+        // Never returns while ffmpeg runs, if stopping waits for it.
+        let returned = done.recv_timeout(Duration::from_secs(10)).is_ok();
+        drop(stdin); // ffmpeg would now write its index and exit
+        assert!(returned, "stopping waited for ffmpeg to exit");
+        wait_for_finishing();
+        assert!(FINISHING.lock().unwrap().is_empty());
     }
 }

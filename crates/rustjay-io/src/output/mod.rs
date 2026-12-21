@@ -357,10 +357,8 @@ impl OutputManager {
 
     /// Stop disk recording and flush the file.
     pub fn stop_recording(&mut self) {
-        if let Some(rec) = self.recorder.take()
-            && let Err(e) = rec.finish()
-        {
-            log::warn!("[OutputManager] recorder finish failed: {}", e);
+        if let Some(rec) = self.recorder.take() {
+            rec.finish_in_background();
         }
     }
 
