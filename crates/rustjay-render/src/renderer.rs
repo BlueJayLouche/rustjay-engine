@@ -147,7 +147,14 @@ impl<P: EffectPlugin> WgpuEngine<P> {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 required_features,
-                required_limits: wgpu::Limits::default(),
+                // Textures and buffers as large as this GPU makes them, not
+                // the portable 8192 px default: a Syphon or Spout frame is
+                // already a texture of the GPU's own size, and a bigger one
+                // made here was a validation panic (kovvboj#47).
+                required_limits: wgpu::Limits {
+                    max_buffer_size: adapter.limits().max_buffer_size,
+                    ..wgpu::Limits::default().using_resolution(adapter.limits())
+                },
                 label: Some("Device"),
                 memory_hints: wgpu::MemoryHints::default(),
                 trace: wgpu::Trace::Off,

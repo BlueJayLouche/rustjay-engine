@@ -48,6 +48,23 @@ impl<P: EffectPlugin> App<P> {
         is_second: bool,
         upload_texture: bool,
     ) {
+        // A frame larger than this GPU holds is refused, not shown: say so,
+        // once per size (kovvboj#47).
+        if let Some(ref mut engine) = self.output_engine {
+            let texture = if is_second {
+                &mut engine.second_input_texture
+            } else {
+                &mut engine.input_texture
+            };
+            if let Some(why) = texture.take_refusal() {
+                log::error!("[Input] {why}");
+                state.notify(
+                    why,
+                    rustjay_core::NotificationLevel::Error,
+                    std::time::Duration::from_secs(8),
+                );
+            }
+        }
         let manager_opt = if is_second {
             self.second_input_manager.as_mut()
         } else {

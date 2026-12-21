@@ -152,3 +152,27 @@ fn update_from_buffer_honours_the_row_stride() {
         }
     }
 }
+
+/// A frame past the device's texture limit is refused rather than a
+/// validation panic on the render thread (kovvboj#47): an NDI frame is
+/// whatever size its sender says.
+#[test]
+fn a_frame_past_the_texture_limit_is_refused_not_a_panic() {
+    let Some((device, queue)) = init_gpu() else {
+        return;
+    };
+    let max = device.limits().max_texture_dimension_2d;
+    let mut input = InputTexture::new(Arc::new(device.clone()), Arc::new(queue.clone()));
+    let (width, height) = (max + 1, 16);
+    input.update(
+        &vec![0; width as usize * height as usize * 4],
+        width,
+        height,
+    );
+    assert!(input.texture.is_none() && !input.has_data(), "not shown");
+    let why = input.take_refusal().expect("a refusal");
+    assert!(why.contains(&format!("{width}×{height}")), "{why}");
+    assert!(input.take_refusal().is_none(), "said once");
+    input.update(&[0; 4 * 4 * 4], 4, 4);
+    assert!(input.has_data(), "a frame that fits still shows");
+}
