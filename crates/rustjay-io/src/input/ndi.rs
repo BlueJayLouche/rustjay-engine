@@ -500,6 +500,18 @@ impl NdiReceiver {
         // frame falls back to the Vec path for good.
         let bytes_per_row =
             (layout.row_bytes(width) as u32).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        // A frame's size is the sender's. One past this device's limits isn't
+        // staged: it takes the CPU path, where the input texture refuses it,
+        // rather than panic the render thread here or hold buffers for a frame
+        // that can't be shown (kovvboj#47).
+        let limits = device.limits();
+        let max = limits.max_texture_dimension_2d;
+        if u64::from(bytes_per_row) * u64::from(height) > limits.max_buffer_size
+            || layout.row_bytes(width) / 4 > max as usize
+            || height > max
+        {
+            return;
+        }
         for _ in 0..if fresh { STAGING_BUFFERS } else { 1 } {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("NDI staging"),

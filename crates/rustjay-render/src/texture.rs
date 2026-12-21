@@ -5,6 +5,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static TEXTURE_GEN: AtomicU64 = AtomicU64::new(1);
 
+/// Whether a device with these limits can hold a `width`×`height` texture.
+/// An input frame is whatever size its sender says (NDI, Syphon, Spout, a
+/// camera), and creating a texture past the limit is a validation error that
+/// panics the render thread.
+pub fn fits(limits: &wgpu::Limits, width: u32, height: u32) -> bool {
+    let max = limits.max_texture_dimension_2d;
+    (1..=max).contains(&width) && (1..=max).contains(&height)
+}
+
 /// A GPU texture with its view, sampler, and dimensions.
 pub struct Texture {
     pub texture: wgpu::Texture,
@@ -172,7 +181,7 @@ impl Texture {
 
     /// Update the texture contents from raw pixel data.
     pub fn update(&self, queue: &wgpu::Queue, data: &[u8]) {
-        let expected = (self.width * self.height * 4) as usize;
+        let expected = self.width as usize * self.height as usize * 4;
         if data.len() != expected {
             log::warn!(
                 "Texture update data size mismatch: got {} bytes, expected {} for {}x{}",
@@ -206,7 +215,7 @@ impl Texture {
 
     /// Fill the texture with black.
     pub fn clear_to_black(&self, queue: &wgpu::Queue) {
-        let black = vec![0u8; (self.width * self.height * 4) as usize];
+        let black = vec![0u8; self.width as usize * self.height as usize * 4];
         self.update(queue, &black);
     }
 }
@@ -220,6 +229,8 @@ pub struct InputTexture {
     ext_view: Option<wgpu::TextureView>,
     ext_sampler: Option<wgpu::Sampler>,
     pub texture_generation: u64,
+    /// The size last refused, and whether that's been said yet.
+    refused: Option<((u32, u32), bool)>,
 }
 
 impl InputTexture {
@@ -233,11 +244,16 @@ impl InputTexture {
             ext_view: None,
             ext_sampler: None,
             texture_generation: 0, // 'no data' sentinel; first mutation bumps from global
+            refused: None,
         }
     }
 
-    /// Ensure the backing texture exists at the given size.
-    pub fn ensure_size(&mut self, width: u32, height: u32) {
+    /// Ensure the backing texture exists at the given size. `false`, and the
+    /// texture left as it is, for a size this device can't hold.
+    pub fn ensure_size(&mut self, width: u32, height: u32) -> bool {
+        if !fits(&self.device.limits(), width, height) {
+            return false;
+        }
         match &self.texture {
             Some(tex) if tex.width == width && tex.height == height => {}
             _ => {
@@ -248,16 +264,51 @@ impl InputTexture {
                     width,
                     height,
                     "Input Texture",
-                    &vec![0u8; (width * height * 4) as usize],
+                    &vec![0u8; width as usize * height as usize * 4],
                 ));
                 self.texture_generation = TEXTURE_GEN.fetch_add(1, Ordering::Relaxed);
             }
         }
+        true
+    }
+
+    /// Size the texture for an input's frame, or refuse the frame: one past
+    /// this device's limit would be a validation panic on the render thread
+    /// (kovvbojAV/kovvboj#47). A refused frame isn't shown: the texture is
+    /// cleared to black once, rather than the last frame staying up or a
+    /// stand-in being made every frame, and [`take_refusal`](Self::take_refusal)
+    /// says why.
+    fn accept(&mut self, width: u32, height: u32) -> bool {
+        if self.ensure_size(width, height) {
+            self.refused = None;
+            return true;
+        }
+        if self.refused.is_none_or(|(size, _)| size != (width, height)) {
+            self.refused = Some(((width, height), false));
+            if let Some(texture) = &self.texture {
+                texture.clear_to_black(&self.queue);
+            }
+        }
+        self.has_data = false;
+        false
+    }
+
+    /// Why the input isn't shown, once per refused size: its frames don't fit
+    /// this GPU's texture limit.
+    pub fn take_refusal(&mut self) -> Option<String> {
+        let ((width, height), said) = self.refused.as_mut()?;
+        if std::mem::replace(said, true) {
+            return None;
+        }
+        let max = self.device.limits().max_texture_dimension_2d;
+        Some(format!(
+            "Input frame {width}×{height} doesn't fit this GPU's {max} px texture limit, so it isn't shown"
+        ))
     }
 
     /// Upload raw pixel data, resizing if necessary.
     pub fn update(&mut self, data: &[u8], width: u32, height: u32) {
-        let expected = (width * height * 4) as usize;
+        let expected = width as usize * height as usize * 4;
         if data.len() != expected {
             log::warn!(
                 "InputTexture update data size mismatch: got {} bytes, expected {} for {}x{}",
@@ -272,7 +323,9 @@ impl InputTexture {
             self.ext_view = None;
             self.ext_sampler = None;
         }
-        self.ensure_size(width, height);
+        if !self.accept(width, height) {
+            return;
+        }
         if let Some(ref tex) = self.texture {
             tex.update(&self.queue, data);
             self.has_data = true;
@@ -297,7 +350,9 @@ impl InputTexture {
             self.ext_view = None;
             self.ext_sampler = None;
         }
-        self.ensure_size(width, height);
+        if !self.accept(width, height) {
+            return;
+        }
         let Some(ref dest) = self.texture else { return };
         let mut encoder = self
             .device
@@ -347,7 +402,9 @@ impl InputTexture {
     pub fn update_from_texture(&mut self, source: &wgpu::Texture) {
         let width = source.width();
         let height = source.height();
-        self.ensure_size(width, height);
+        if !self.accept(width, height) {
+            return;
+        }
         if let Some(ref dest) = self.texture {
             let mut encoder = self
                 .device
@@ -489,6 +546,22 @@ impl PreviousFrameTexture {
                 height,
                 depth_or_array_layers: 1,
             },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_frame_fits_up_to_the_limit_on_both_sides() {
+        let limits = wgpu::Limits::default();
+        let max = limits.max_texture_dimension_2d;
+        assert!(super::fits(&limits, max, 1) && super::fits(&limits, 1, max));
+        assert!(!super::fits(&limits, max + 1, 16));
+        assert!(!super::fits(&limits, 16, max + 1));
+        assert!(
+            !super::fits(&limits, 0, 16),
+            "an empty frame isn't a texture"
         );
     }
 }
