@@ -239,6 +239,21 @@ pub(crate) fn chosen(model: Vec<ProjectorSpec>, wanted: &[String]) -> Vec<Projec
         .collect()
 }
 
+/// The scene's `count` projectors renamed to `wanted`, placed as [`chosen`]
+/// places them; `None` when the names make a different number of projectors
+/// (one added or removed, or two now share a name).
+pub(crate) fn renamed(
+    model: Vec<ProjectorSpec>,
+    wanted: &[String],
+    count: usize,
+) -> Option<Vec<ProjectorSpec>> {
+    let specs = chosen(model, wanted);
+    (specs.len() == count).then_some(specs)
+}
+
+/// A dark projector's width over height, as a fresh one starts.
+pub(crate) const DEFAULT_ASPECT: f32 = 16.0 / 9.0;
+
 /// Where a projector the model doesn't place starts: 6 m in front of the
 /// origin at 1.5 m, aimed at it, through a 40° lens; the `index`th of `count`
 /// side by side, 2 m apart.
@@ -299,6 +314,42 @@ mod tests {
             ..Default::default()
         });
         assert!(ndc(&turned, Vec3::new(-5.0, 0.0, 10.0)).length() < 1e-4);
+    }
+
+    /// A rename keeps the count and places each projector by its new name, as
+    /// a new scene would; a change to the set itself is not a rename.
+    #[test]
+    fn a_rename_keeps_the_count_and_places_by_the_new_name() {
+        let left = ProjectorSpec {
+            name: "Left".into(),
+            world: Mat4::from_translation(Vec3::X),
+            yfov: 0.5,
+        };
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let renamed_to_left = renamed(vec![left.clone()], &names(&["Left", "Proj"]), 2).unwrap();
+        assert_eq!(renamed_to_left[0].name, "Left");
+        assert_eq!(
+            renamed_to_left[0].world, left.world,
+            "at the model's PROJECTOR_Left"
+        );
+        assert_eq!(renamed_to_left[1].name, "Proj");
+        let as_new = chosen(vec![left.clone()], &names(&["Left", "Proj"]));
+        assert_eq!(
+            renamed_to_left[1].world, as_new[1].world,
+            "where a new scene puts it"
+        );
+        assert!(
+            renamed(vec![left.clone()], &names(&["A", "B", "C"]), 2).is_none(),
+            "added"
+        );
+        assert!(
+            renamed(vec![left.clone()], &names(&["A"]), 2).is_none(),
+            "removed"
+        );
+        assert!(
+            renamed(vec![left], &names(&["A", "A"]), 2).is_none(),
+            "two now share a name"
+        );
     }
 
     /// Only the host's projectors are in the scene: one the model places stays

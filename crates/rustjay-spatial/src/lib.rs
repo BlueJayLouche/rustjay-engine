@@ -59,6 +59,8 @@ pub struct SpatialScene {
     input_crop: [f32; 4],
     surfaces: Vec<Surface>,
     projectors: Vec<projector::Projector>,
+    /// The model's own projectors, for placing renamed ones.
+    model_projectors: Vec<model::ProjectorSpec>,
     source: source::SourceTexture,
     presenter: source::TexturePresenter,
     probe: probe::ProbeEngine,
@@ -275,7 +277,7 @@ impl SpatialScene {
             let mut p = projector::Projector {
                 spec,
                 adjust: ProjectorAdjust::default(),
-                aspect: 16.0 / 9.0,
+                aspect: projector::DEFAULT_ASPECT,
                 image: image.clone(),
                 material: Handle::default(),
                 generation: None,
@@ -392,6 +394,7 @@ impl SpatialScene {
             input_crop: probe::FULL_CROP,
             surfaces,
             projectors,
+            model_projectors: model.iter().flat_map(|m| m.projectors.clone()).collect(),
             source,
             presenter,
             probe,
@@ -511,6 +514,28 @@ impl SpatialScene {
         self.projectors.iter().map(|p| p.spec.name.as_str())
     }
 
+    /// Rename the virtual projectors to `names`, in place: each is placed by
+    /// its new name as [`SceneOptions::projectors`] would place it. No Bevy
+    /// rebuild, no pipeline compile, so a host can follow a name as it is
+    /// typed. Pictures and nudges stay with their position, which is what a
+    /// typed rename wants; after a reorder, rebind by name
+    /// ([`Self::bind_projector`], [`Self::adjust_projector`]), and a picture
+    /// rebinds only if its generation differs, so generations must be unique
+    /// across inputs. `false` when the set itself changed (one added or
+    /// removed, or two now share a name): that needs a new scene.
+    pub fn rename_projectors(&mut self, names: &[String]) -> bool {
+        let Some(specs) =
+            projector::renamed(self.model_projectors.clone(), names, self.projectors.len())
+        else {
+            return false;
+        };
+        for (i, spec) in specs.into_iter().enumerate() {
+            self.projectors[i].spec = spec;
+            self.refresh_projector(i);
+        }
+        true
+    }
+
     /// Nudge projector `name` from where the model (or its stand-in spot) put
     /// it. Cheap to call
     /// every frame: it only moves on a change.
@@ -561,7 +586,12 @@ impl SpatialScene {
                     input.generation
                 );
             }
-            None => self.probe.set_projector_source(device, i, None),
+            None => {
+                // Dark: its outline goes back to a fresh projector's shape,
+                // not the last picture's.
+                self.projectors[i].aspect = projector::DEFAULT_ASPECT;
+                self.probe.set_projector_source(device, i, None);
+            }
         }
         self.projectors[i].generation = generation;
         self.refresh_projector(i);
