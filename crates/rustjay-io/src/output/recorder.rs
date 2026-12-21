@@ -203,6 +203,57 @@ pub struct Recorder {
     video_path: std::path::PathBuf,
     /// Where the finished recording belongs.
     final_path: std::path::PathBuf,
+    /// Holds `final_path` (and its sidecars) until the take is finished.
+    _claim: Claim,
+}
+
+/// Final paths of the recordings still recording or finishing.
+static CLAIMED: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// A recording's hold on its file names, released when dropped.
+struct Claim(std::path::PathBuf);
+
+impl Claim {
+    /// `path`, or `<stem>-2.<ext>`, `-3`, …: the first whose file and sidecars
+    /// aren't on disk and that no live recording holds.
+    fn new(path: &Path, video_ext: &str) -> Self {
+        let mut claimed = CLAIMED.lock().unwrap_or_else(|e| e.into_inner());
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        let ext = path
+            .extension()
+            .map(|e| format!(".{}", e.to_string_lossy()));
+        let ext = ext.unwrap_or_default();
+        let mut n = 1;
+        loop {
+            let candidate = match n {
+                1 => path.to_path_buf(),
+                n => path.with_file_name(format!("{stem}-{n}{ext}")),
+            };
+            let taken = claimed.contains(&candidate)
+                || candidate.exists()
+                || sidecar(&candidate, "video", video_ext).exists()
+                || sidecar(&candidate, "audio", "m4a").exists();
+            if !taken {
+                if n > 1 {
+                    log::warn!(
+                        "[Recorder] {} is taken — recording to {} instead",
+                        path.display(),
+                        candidate.display()
+                    );
+                }
+                claimed.push(candidate.clone());
+                return Self(candidate);
+            }
+            n += 1;
+        }
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        let mut claimed = CLAIMED.lock().unwrap_or_else(|e| e.into_inner());
+        claimed.retain(|p| *p != self.0);
+    }
 }
 
 /// Queue a frame for the writer, or hand it back to be counted as dropped
@@ -254,6 +305,13 @@ impl Recorder {
         } else {
             path
         };
+
+        // A take never writes over another: neither one on disk nor one still
+        // recording or finishing under this name (a restart within the second
+        // the name was stamped with).
+        let claim = Claim::new(path, codec.extension());
+        let claimed = claim.0.clone();
+        let path = claimed.as_path();
 
         let mut cmd = Command::new(crate::ffmpeg_tool("ffmpeg"));
         cmd.arg("-y") // overwrite
@@ -370,6 +428,7 @@ impl Recorder {
             audio,
             video_path,
             final_path: path.to_path_buf(),
+            _claim: claim,
         })
     }
 
@@ -514,7 +573,7 @@ impl Recorder {
 pub fn wait_for_finishing() {
     let finishing = std::mem::take(&mut *FINISHING.lock().unwrap_or_else(|e| e.into_inner()));
     if !finishing.is_empty() {
-        log::info!(
+        log::warn!(
             "[Recorder] waiting for {} recording(s) to finish",
             finishing.len()
         );
@@ -554,8 +613,8 @@ fn sidecar(path: &Path, tag: &str, ext: &str) -> std::path::PathBuf {
 
 /// Combine the video and audio sidecars into `out`, then delete them.
 ///
-/// Detached: a stream copy still rewrites every byte, which is minutes for a
-/// long ProRes take, and the caller is on the render thread.
+/// Waits for it: a stream copy still rewrites every byte, minutes for a long
+/// ProRes take, but `finish` runs off the render thread and quit waits for it.
 fn mux(video: &Path, audio: &Path, out: &Path) -> anyhow::Result<()> {
     // Capture opens before the first frame arrives, so the audio runs long at
     // the head — both were stopped together, so the excess is exactly the lead.
@@ -580,12 +639,11 @@ fn mux(video: &Path, audio: &Path, out: &Path) -> anyhow::Result<()> {
         .spawn()?;
     log_stderr(&mut child, "ffmpeg-mux");
 
-    let (video, audio, out) = (video.to_path_buf(), audio.to_path_buf(), out.to_path_buf());
     log::info!("[Recorder] muxing audio + video → {}", out.display());
-    std::thread::spawn(move || match child.wait() {
+    match child.wait() {
         Ok(s) if s.success() => {
-            let _ = std::fs::remove_file(&video);
-            let _ = std::fs::remove_file(&audio);
+            let _ = std::fs::remove_file(video);
+            let _ = std::fs::remove_file(audio);
             log::info!("[Recorder] {} is ready", out.display());
         }
         // Keep the halves on failure — they're the recording.
@@ -595,7 +653,7 @@ fn mux(video: &Path, audio: &Path, out: &Path) -> anyhow::Result<()> {
             audio.display()
         ),
         Err(e) => log::error!("[Recorder] mux wait failed: {e}"),
-    });
+    }
     Ok(())
 }
 
@@ -821,8 +879,65 @@ impl Drop for Recorder {
 }
 
 #[cfg(test)]
+impl Recorder {
+    /// A recorder around `child` alone (no writer, no audio), standing in
+    /// for ffmpeg in tests.
+    pub(crate) fn stub(child: Child, path: &Path) -> Self {
+        let (_spare_tx, spare) = crossbeam::channel::bounded(1);
+        Self {
+            child: Some(child),
+            frames: None,
+            spare,
+            stash: None,
+            writer: None,
+            failed: Arc::default(),
+            dropped: Arc::default(),
+            width: 1,
+            height: 1,
+            _fps: 60.0,
+            frame_count: 1,
+            startup_until: Instant::now(),
+            audio: None,
+            video_path: path.to_path_buf(),
+            final_path: path.to_path_buf(),
+            _claim: Claim::new(path, "mp4"),
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A take never gets a name a file on disk, or a live recording, already
+    /// has: a restart in the same second used to open the same files with
+    /// `-y` while the last take was still finishing them.
+    #[test]
+    fn a_take_never_gets_a_name_already_in_use() {
+        let dir = std::env::temp_dir().join(format!("rj-claim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("take_100.mp4");
+        let first = Claim::new(&path, "mp4");
+        assert_eq!(first.0, path);
+        let second = Claim::new(&path, "mp4");
+        assert_eq!(
+            second.0,
+            dir.join("take_100-2.mp4"),
+            "held by a live recording"
+        );
+        drop(first);
+        drop(second);
+        std::fs::write(sidecar(&path, "audio", "m4a"), "").unwrap();
+        assert_eq!(
+            Claim::new(&path, "mp4").0,
+            dir.join("take_100-2.mp4"),
+            "a sidecar on disk"
+        );
+        std::fs::remove_file(sidecar(&path, "audio", "m4a")).unwrap();
+        assert_eq!(Claim::new(&path, "mp4").0, path, "released and free again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// ffmpeg opens its encoder before reading a byte: a writer that starts
     /// draining 150 ms late must not cost the take its first frames.
@@ -844,49 +959,5 @@ mod tests {
         let (dropped, written) = take(Instant::now());
         assert!(dropped > 0, "past the grace a full queue drops");
         assert_eq!(dropped + written, 10);
-    }
-
-    /// Stopping must not wait for ffmpeg to finish the file. That wait (its
-    /// `+faststart` pass rewrites the whole take) ran on the render thread and
-    /// froze every output, for minutes after a long take. Quit still waits.
-    #[cfg(unix)]
-    #[test]
-    fn stopping_does_not_wait_for_ffmpeg_but_quit_does() {
-        // `cat` stands in for ffmpeg: it exits only once its stdin closes.
-        let mut child = Command::new("cat")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
-        let stdin = child.stdin.take().unwrap();
-        let (_spare_tx, spare) = crossbeam::channel::bounded(1);
-        let rec = Recorder {
-            child: Some(child),
-            frames: None,
-            spare,
-            stash: None,
-            writer: None,
-            failed: Arc::default(),
-            dropped: Arc::default(),
-            width: 1,
-            height: 1,
-            _fps: 60.0,
-            frame_count: 1,
-            startup_until: Instant::now(),
-            audio: None,
-            video_path: "unused.mp4".into(),
-            final_path: "unused.mp4".into(),
-        };
-        let (done_tx, done) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            rec.finish_in_background();
-            let _ = done_tx.send(());
-        });
-        // Never returns while ffmpeg runs, if stopping waits for it.
-        let returned = done.recv_timeout(Duration::from_secs(10)).is_ok();
-        drop(stdin); // ffmpeg would now write its index and exit
-        assert!(returned, "stopping waited for ffmpeg to exit");
-        wait_for_finishing();
-        assert!(FINISHING.lock().unwrap().is_empty());
     }
 }

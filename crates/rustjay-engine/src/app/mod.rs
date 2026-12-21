@@ -33,6 +33,17 @@ mod macos;
 #[cfg(feature = "projection")]
 pub mod projection;
 
+/// Waits for recordings still finishing when dropped. Declared before the
+/// app, it outlives it: a panic that unwinds past `exiting` drops every
+/// output (which stops its recording) and must still leave finished files.
+struct FinishRecordings;
+
+impl Drop for FinishRecordings {
+    fn drop(&mut self) {
+        rustjay_io::wait_for_finishing();
+    }
+}
+
 pub(crate) fn run_app<P: EffectPlugin>(
     shared_state: Arc<std::sync::Mutex<EngineState>>,
     plugin: P,
@@ -59,6 +70,7 @@ pub(crate) fn run_app_with_projection<
     #[cfg(target_os = "macos")]
     let proxy = event_loop.create_proxy();
 
+    let _recordings = FinishRecordings;
     let mut app = App::new(shared_state, plugin, false, tabs, nogui);
 
     #[cfg(target_os = "macos")]
@@ -91,6 +103,7 @@ pub(crate) fn run_app_with_projection<P: EffectPlugin>(
     #[cfg(target_os = "macos")]
     let proxy = event_loop.create_proxy();
 
+    let _recordings = FinishRecordings;
     let mut app = App::new(shared_state, plugin, false, tabs, nogui);
 
     #[cfg(target_os = "macos")]
@@ -117,6 +130,7 @@ pub(crate) fn run_egui_app<P: EffectPlugin>(
     #[cfg(target_os = "macos")]
     let proxy = event_loop.create_proxy();
 
+    let _recordings = FinishRecordings;
     let mut app = App::new_with_egui(shared_state, plugin, tabs, shell, false);
 
     #[cfg(target_os = "macos")]
@@ -148,6 +162,7 @@ pub(crate) fn run_egui_app_with_projection<
     #[cfg(target_os = "macos")]
     let proxy = event_loop.create_proxy();
 
+    let _recordings = FinishRecordings;
     let mut app = App::new_with_egui(shared_state, plugin, tabs, shell, nogui);
 
     #[cfg(target_os = "macos")]
@@ -176,6 +191,7 @@ pub(crate) fn run_gles2_app<P: EffectPlugin>(
     let event_loop = EventLoop::<WindowAction>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Poll);
 
+    let _recordings = FinishRecordings;
     let mut app = App::new(shared_state, plugin, false, vec![], true);
     app.gles2_effect = Some(gles2);
     #[cfg(feature = "drm-gles2")]

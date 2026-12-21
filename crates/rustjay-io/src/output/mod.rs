@@ -355,7 +355,8 @@ impl OutputManager {
         Ok(())
     }
 
-    /// Stop disk recording and flush the file.
+    /// Stop disk recording; the file finishes in the background (see
+    /// [`recorder::wait_for_finishing`]).
     pub fn stop_recording(&mut self) {
         if let Some(rec) = self.recorder.take() {
             rec.finish_in_background();
@@ -739,6 +740,44 @@ impl Drop for OutputManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Stopping must not wait for ffmpeg to finish the file. That wait (its
+    /// `+faststart` pass rewrites the whole take) ran on the render thread and
+    /// froze every output, for minutes after a long take. Quit still waits:
+    /// `wait_for_finishing` returns only once the file is done.
+    #[cfg(unix)]
+    #[test]
+    fn stopping_returns_while_the_file_finishes_and_quit_waits_for_it() {
+        let dir = std::env::temp_dir().join(format!("rj-stop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let done = dir.join("finished");
+        // Stands in for ffmpeg: reads its input to the end, takes a moment to
+        // write the file's index, then exits.
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "cat >/dev/null; sleep 0.2; touch \"$0\""])
+            .arg(&done)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let mut manager = OutputManager::new();
+        manager.recorder = Some(recorder::Recorder::stub(child, &dir.join("take.mp4")));
+        let (stopped_tx, stopped) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            manager.stop_recording();
+            let _ = stopped_tx.send(());
+        });
+        // Never returns while ffmpeg runs, if stopping waits for it.
+        let returned = stopped
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .is_ok();
+        drop(stdin);
+        assert!(returned, "stopping waited for ffmpeg to exit");
+        recorder::wait_for_finishing();
+        assert!(done.exists(), "quit returned before the file was finished");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
         pollster::block_on(async {
