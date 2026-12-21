@@ -878,7 +878,8 @@ impl Drop for Recorder {
     }
 }
 
-#[cfg(test)]
+// Only the Unix test (which runs `sh` as ffmpeg) uses it.
+#[cfg(all(test, unix))]
 impl Recorder {
     /// A recorder around `child` alone (no writer, no audio), standing in
     /// for ffmpeg in tests.
