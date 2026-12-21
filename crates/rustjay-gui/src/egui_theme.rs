@@ -356,6 +356,84 @@ impl Palette {
 #[cfg(test)]
 mod tests {
     use super::Palette;
+    use egui::Color32;
+
+    /// WCAG 2.2 contrast ratio of two opaque colours.
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let lum = |c: Color32| {
+            let l = egui::Rgba::from(c);
+            0.2126 * l.r() + 0.7152 * l.g() + 0.0722 * l.b()
+        };
+        let (a, b) = (lum(a), lum(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// Where a shipped preset misses its threshold today: (preset id, check,
+    /// the ratio it reaches). A row may only rise, and goes once its check
+    /// passes; a new preset or role has no row, so it must pass.
+    const SHORTFALLS: &[(&str, &str, f32)] = &[
+        ("hud_amber", "ink_3", 2.92),
+        ("hud_amber", "ink_4", 1.35),
+        ("hud_amber", "alert", 4.26),
+        ("hud_amber", "chosen text on accent", 1.84),
+        ("kovvboj", "ink_3", 2.92),
+        ("kovvboj", "ink_4", 1.35),
+        ("kovvboj", "accent", 4.24),
+        ("kovvboj", "alert", 3.86),
+        ("kovvboj", "chosen text on accent", 2.79),
+        ("kovvboj_noir", "ink_4", 2.11),
+        ("kovvboj_noir", "alert", 4.27),
+    ];
+
+    /// Every role that carries text reads at 4.5:1 on every ground it can sit
+    /// on (WCAG 1.4.3), chosen text included; the FFT bands are graphics and
+    /// read at 3:1 (1.4.11). Hairlines and `accent_dim` (an open widget's
+    /// border, beside the popup that shows it open) are decoration.
+    #[test]
+    fn every_preset_reads_at_wcag_aa() {
+        let mut problems = Vec::new();
+        for (id, _) in Palette::PRESETS {
+            let p = Palette::by_id(id);
+            let grounds = [p.bg, p.surface, p.surface_2, p.bg_hover, p.bg_active];
+            let worst = |cs: &[Color32], on: &[Color32]| {
+                let pairs = cs
+                    .iter()
+                    .flat_map(|&c| on.iter().map(move |&g| contrast(c, g)));
+                pairs.fold(f32::MAX, f32::min)
+            };
+            let checks = [
+                ("ink", worst(&[p.ink], &grounds), 4.5),
+                ("ink_2", worst(&[p.ink_2], &grounds), 4.5),
+                ("ink_3", worst(&[p.ink_3], &grounds), 4.5),
+                ("ink_4", worst(&[p.ink_4], &grounds), 4.5),
+                ("accent", worst(&[p.accent], &grounds), 4.5),
+                ("signal", worst(&[p.signal], &grounds), 4.5),
+                ("alert", worst(&[p.alert], &grounds), 4.5),
+                ("cool", worst(&[p.cool], &grounds), 4.5),
+                (
+                    "chosen text on accent",
+                    worst(&[p.chosen_ink.unwrap_or(p.ink)], &[p.accent]),
+                    4.5,
+                ),
+                ("fft bands", worst(&p.fft_bands, &[p.bg]), 3.0),
+            ];
+            for (check, ratio, needs) in checks {
+                match SHORTFALLS.iter().find(|r| r.0 == id && r.1 == check) {
+                    None if ratio < needs => {
+                        problems.push(format!("{id} {check}: {ratio:.2}:1, needs {needs}:1"))
+                    }
+                    Some(_) if ratio >= needs => {
+                        problems.push(format!("{id} {check}: passes now, remove its row"))
+                    }
+                    Some((.., floor)) if ratio < floor - 0.005 => problems.push(format!(
+                        "{id} {check}: {ratio:.2}:1, worse than its row's {floor}:1"
+                    )),
+                    _ => {}
+                }
+            }
+        }
+        assert!(problems.is_empty(), "contrast:\n{}", problems.join("\n"));
+    }
 
     /// A preset added to `PRESETS` without a `by_id` arm would persist an id
     /// that silently loads as HUD Amber.
