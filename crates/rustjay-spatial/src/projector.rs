@@ -239,11 +239,6 @@ pub(crate) fn chosen(model: Vec<ProjectorSpec>, wanted: &[String]) -> Vec<Projec
         .collect()
 }
 
-/// Where a projector the model doesn't place starts: 6 m in front of the
-/// origin at 1.5 m, aimed at it, through a 40° lens; the `index`th of `count`
-/// side by side, 2 m apart.
-/// ponytail: assumes a set around the origin at metre scale, as the default
-/// camera does; fit to the model's bounds if sets stray far from it.
 /// The scene's `count` projectors renamed to `wanted`, placed as [`chosen`]
 /// places them; `None` when the names make a different number of projectors
 /// (one added or removed, or two now share a name).
@@ -256,6 +251,14 @@ pub(crate) fn renamed(
     (specs.len() == count).then_some(specs)
 }
 
+/// A dark projector's width over height, as a fresh one starts.
+pub(crate) const DEFAULT_ASPECT: f32 = 16.0 / 9.0;
+
+/// Where a projector the model doesn't place starts: 6 m in front of the
+/// origin at 1.5 m, aimed at it, through a 40° lens; the `index`th of `count`
+/// side by side, 2 m apart.
+/// ponytail: assumes a set around the origin at metre scale, as the default
+/// camera does; fit to the model's bounds if sets stray far from it.
 fn stand_in(name: &str, index: usize, count: usize) -> ProjectorSpec {
     let eye = Vec3::new((index as f32 - (count as f32 - 1.0) / 2.0) * 2.0, 1.5, 6.0);
     let aim = Transform::from_translation(eye).looking_at(Vec3::ZERO, Vec3::Y);

@@ -277,7 +277,7 @@ impl SpatialScene {
             let mut p = projector::Projector {
                 spec,
                 adjust: ProjectorAdjust::default(),
-                aspect: 16.0 / 9.0,
+                aspect: projector::DEFAULT_ASPECT,
                 image: image.clone(),
                 material: Handle::default(),
                 generation: None,
@@ -515,10 +515,14 @@ impl SpatialScene {
     }
 
     /// Rename the virtual projectors to `names`, in place: each is placed by
-    /// its new name as [`SceneOptions::projectors`] would place it, and keeps
-    /// its picture and nudge. No Bevy rebuild, no pipeline compile, so a host
-    /// can follow a name as it is typed. `false` when the set itself changed
-    /// (one added or removed, or two now share a name): that needs a new scene.
+    /// its new name as [`SceneOptions::projectors`] would place it. No Bevy
+    /// rebuild, no pipeline compile, so a host can follow a name as it is
+    /// typed. Pictures and nudges stay with their position, which is what a
+    /// typed rename wants; after a reorder, rebind by name
+    /// ([`Self::bind_projector`], [`Self::adjust_projector`]), and a picture
+    /// rebinds only if its generation differs, so generations must be unique
+    /// across inputs. `false` when the set itself changed (one added or
+    /// removed, or two now share a name): that needs a new scene.
     pub fn rename_projectors(&mut self, names: &[String]) -> bool {
         let Some(specs) =
             projector::renamed(self.model_projectors.clone(), names, self.projectors.len())
@@ -582,7 +586,12 @@ impl SpatialScene {
                     input.generation
                 );
             }
-            None => self.probe.set_projector_source(device, i, None),
+            None => {
+                // Dark: its outline goes back to a fresh projector's shape,
+                // not the last picture's.
+                self.projectors[i].aspect = projector::DEFAULT_ASPECT;
+                self.probe.set_projector_source(device, i, None);
+            }
         }
         self.projectors[i].generation = generation;
         self.refresh_projector(i);
