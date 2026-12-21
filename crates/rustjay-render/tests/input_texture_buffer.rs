@@ -153,9 +153,44 @@ fn update_from_buffer_honours_the_row_stride() {
     }
 }
 
+/// The first pixel of `texture`, read back.
+fn first_pixel(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> [u8; 4] {
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("readback"),
+        size: 256,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(256),
+                rows_per_image: Some(1),
+            },
+        },
+        wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit([encoder.finish()]);
+    readback
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let pixel = readback.slice(..4).get_mapped_range().expect("mapped");
+    [pixel[0], pixel[1], pixel[2], pixel[3]]
+}
+
 /// A frame past the device's texture limit is refused rather than a
 /// validation panic on the render thread (kovvboj#47): an NDI frame is
-/// whatever size its sender says.
+/// whatever size its sender says. It isn't shown, the last frame included,
+/// and the refusal survives the renderer's stand-in texture to be reported.
 #[test]
 fn a_frame_past_the_texture_limit_is_refused_not_a_panic() {
     let Some((device, queue)) = init_gpu() else {
@@ -163,16 +198,32 @@ fn a_frame_past_the_texture_limit_is_refused_not_a_panic() {
     };
     let max = device.limits().max_texture_dimension_2d;
     let mut input = InputTexture::new(Arc::new(device.clone()), Arc::new(queue.clone()));
+    // A frame on screen first.
+    input.update(&[0xff; 4 * 4 * 4], 4, 4);
     let (width, height) = (max + 1, 16);
     input.update(
         &vec![0; width as usize * height as usize * 4],
         width,
         height,
     );
-    assert!(input.texture.is_none() && !input.has_data(), "not shown");
+    assert!(!input.has_data(), "not shown");
+    let texture = &input.texture.as_ref().expect("kept").texture;
+    assert_eq!(
+        first_pixel(&device, &queue, texture),
+        [0; 4],
+        "nor the last frame"
+    );
+    // The renderer stands a texture in for a missing one before the report
+    // is read; that mustn't swallow it.
+    input.ensure_size(1920, 1080);
     let why = input.take_refusal().expect("a refusal");
     assert!(why.contains(&format!("{width}×{height}")), "{why}");
-    assert!(input.take_refusal().is_none(), "said once");
+    input.update(
+        &vec![0; width as usize * height as usize * 4],
+        width,
+        height,
+    );
+    assert!(input.take_refusal().is_none(), "said once per size");
     input.update(&[0; 4 * 4 * 4], 4, 4);
     assert!(input.has_data(), "a frame that fits still shows");
 }
