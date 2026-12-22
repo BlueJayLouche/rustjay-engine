@@ -1,8 +1,8 @@
 # Audio ML — tempo, beat, downbeat and per-instrument activations
 
-Status: **planned 2026-12-22** (grilled). **M0 in progress** on `feat/audio-tracker`:
-the DSP core, tracker, analysis thread and `AudioState` wiring are built and
-tested; `eval.rs` waits for M1's renders. Inspired by VJ Lab's
+Status: **planned 2026-12-22** (grilled). **M0 merged** (#349; the tap lock
+#350). **M1 started:** the render spike works and the first DSP baseline on
+exact labels is in [M1 so far](#m1-so-far-2026-12-22). Inspired by VJ Lab's
 [BeatSage](https://vjlab.ai/docs/beatsage/) (tempo/beat/downbeat → Link/OSC) and
 [AudioSlice](https://vjlab.ai/docs/audioslice/what-is-audioslice) (per-instrument
 signals from a small CPU network), and by krotala (`../krotala`, a friend's C++
@@ -295,8 +295,45 @@ Decisions that came out of building it, each forced by a failing test in
   six of the last eight beats ends the lock. A lock by hand (`Lock(true)`)
   never lets go by itself.
 
+## M1 so far (2026-12-22)
+
+The repo `rustjay-audio-model` exists only on this machine for now. It holds
+`render.py` (outline song → transit → mix, stems, labels) and `score.py` (the
+`listen --file` CSV against the labels). Renders are on ColdStore under
+`rustjay-audio-model/renders/`.
+
+- **The K117 spike works.** transit opens outline's `.dawproject` with notes,
+  tempo and markers, but every track arrives on `macro_oscillator`.
+  `render.py` sets a sampler on each drum track and loads one Bitwig one-shot.
+  outline puts every drum on note 36, which is a new kit's first pad. Other
+  tracks get a random `macro_oscillator` patch; `render.py` also sets random
+  volumes and adds a master track with a random compressor.
+- **transit gotchas:**
+  - the kit loader skips symlinks;
+  - a failed kit load is a reply, not an error;
+  - relative paths resolve against the session's folder;
+  - a new track's id follows the import's ids.
+- **Stems carry the track's fader and the master's processing**, so they're
+  bounced with the master compressor bypassed.
+- **Cost:** a 232 s song renders in 54 s and takes 230 MB of 24-bit FLAC.
+- **The render is sample-accurate.** Every hit of a sample lands at the same
+  offset from its note (spread 0.02 ms). An onset label is the note's time
+  plus the sample's attack (first sample at a tenth of its peak, at the file's
+  own rate). `render.py --check` asserts this on a synthetic kit, and fails
+  with the clip offset, the attack or the tempo wrong.
+- **First DSP baseline: tempo is solved, the beat isn't.** Over five outline
+  templates and five kits, Acc1 is 1.0, except 0.87 on a broken-kick song.
+  Beat F (±70 ms) runs 0.37–0.99. Matched beats run 15–20 ms late (the causal
+  window).
+  - **About 50 ms late:** in some mixes the grid sits at +65–85 ms by section.
+    A hat 18.5 dB under the kick, on the off-beats, is enough; the kick alone
+    tracks at +17 ms (#351). The real-house proxy couldn't see this: it
+    measured beats against kick-band onsets.
+  - **Off-beat lock:** the `kick:broken` sections of knife-inspired lock half
+    a beat off (the #345 class).
+
 ## Open
 
 - Decision 8 is tentative.
-- Needs the external drive, 2 CC0 kits, and the transit K117 spike.
+- Needs 2 CC0 kits for the eval set.
 - Vocals, pan and pitch per source are out of v1 (no usable dataset with vocals).
