@@ -245,16 +245,19 @@ Decisions that came out of building it, each forced by a failing test in
   If that band isn't regular (comb < 0.5, a busy bassline) the tempo input
   decides instead. `every_tempo_from_60_to_200_on_every_pattern` sweeps 198
   cases as a ratchet: two no-kick cases fail today and are listed.
-- **Sure only of a regular kick (the user's call after review round 5).**
-  Breakbeat-family grooves (DnB two-step, boom bap, breaks, half-time, 3/4)
-  got a confident grid on the "and" or at the wrong level, and LFOs snapped
-  off the beat. The tracker now takes a `pulse` input (the kick while it
-  plays), and the reported confidence is scaled by how well it repeats one
-  grid beat on: 0 at ≤ 0.65, full at ≥ 0.85. Synthetic four-on-the-floor
-  measures ≥ 0.88, breakbeats ~0.5, a busy bassline ≤ 0.66, DnB 0. The level
-  correction uses the pulse too (the blended beat band carries eighths:
-  boom bap read 180). **Not yet calibrated on real four-on-the-floor:** the
-  recordings so far (not kick-led, or ambiguous) read 0.2–0.4, so 0.
+- **No gate on the kick: the DSP can't tell a sure grid from a wrong one on
+  breakbeats.** Review round 5 found breakbeat-family grooves (DnB two-step,
+  boom bap, breaks) confidently wrong, and LFOs snapping off the beat. A gate
+  on how regularly the kick repeats rejected them, and real house with them:
+  on a real house track tracked perfectly (120.0 BPM, 112 of 119 beats on the
+  kick) the kick band repeats 0.07–0.32 a beat on and contrasts 2.7 at the
+  grid's beats, while the synthetic breaks read ~0.5 and 3.3–5 (no bassline,
+  no reverb). The user chose to ship without it: the breakbeat grooves, the
+  busy no-kick bassline and a hats-only intro after a pause are ratchets in
+  `tests/beat.rs` (#344, #345). The tracker keeps the `pulse` input (the kick
+  while it plays) for the level correction. Real recordings: house 97% of
+  beats at ≥ 0.6, a 142 BPM track 86% (but its beats-on-onsets is 0.89, an
+  open question), the rest as before.
 - **A stop clears the tempo history, and silence holds the estimate.**
   Frozen across a pause it brought the last track's tempo back and started
   the grid on an intro's first (off-beat) hat; the estimate needs 4.5 s

@@ -30,11 +30,6 @@ const ESTIMATE_EVERY: u32 = 10;
 const RELATED: [f32; 7] = [1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0, 1.5, 2.0, 3.0];
 /// A faster level is the beat if the beat band repeats this well there.
 const LEVEL_MARGIN: f32 = 0.9;
-/// `pulse` repeating this well one grid beat on leaves the confidence as it
-/// is, and this badly takes it to 0. Four-on-the-floor kicks measured 0.88+
-/// at every tempo; a breakbeat's ~0.5, a busy bassline's ≤ 0.66, DnB's 0.
-const PULSE_REGULAR: f32 = 0.85;
-const PULSE_IRREGULAR: f32 = 0.65;
 /// The beat band picks the level only if it repeats at least this well.
 const REGULAR: f32 = 0.5;
 /// How much of the tempo histogram survives each estimate.
@@ -145,8 +140,6 @@ pub(crate) struct Tracker {
     act: Ring,
     /// `pulse`'s history: a kick, when it's regular, is the beat.
     pulse: Ring,
-    /// How well `pulse` repeats one grid beat on, 0–1.
-    pulse_regular: f32,
     accent: Ring,
     score: Ring,
     frame: u64,
@@ -194,7 +187,6 @@ impl Tracker {
         Self {
             act: Ring::new(),
             pulse: Ring::new(),
-            pulse_regular: 0.0,
             accent: Ring::new(),
             score: Ring::new(),
             frame: 0,
@@ -298,12 +290,11 @@ impl Tracker {
             // The current run of unsupported beats, not the window's count:
             // the first beat a drop supports brings the confidence back.
             let run = self.support.trailing_zeros().min(FLYWHEEL_BEATS);
-            // Sure only of what it can know: a kick that leads and lands on
-            // every beat. Breaks, DnB, boom bap, half-time and 3/4 keep a
-            // tempo but stay under the LFO-snap line, as does a hats intro.
-            let sure = ((self.pulse_regular - PULSE_IRREGULAR) / (PULSE_REGULAR - PULSE_IRREGULAR))
-                .clamp(0.0, 1.0);
-            self.conf * (1.0 - run as f32 / FLYWHEEL_BEATS as f32) * sure
+            // ponytail: nothing here can tell a confident grid on the "and"
+            // of a breakbeat from a right one. A gate on the kick's regularity
+            // that rejected synthetic breaks rejected real house too (its
+            // bassline shares the kick band). M2's learned beat activation.
+            self.conf * (1.0 - run as f32 / FLYWHEEL_BEATS as f32)
         };
         Grid {
             bpm: 60.0 * FPS / self.tau,
@@ -381,7 +372,6 @@ impl Tracker {
         // intro's first (off-beat) hit.
         self.act.clear();
         self.pulse.clear();
-        self.pulse_regular = 0.0;
     }
 
     /// The beat is now: the score's history is replaced by a grid through now,
@@ -482,19 +472,6 @@ impl Tracker {
                 self.est_bpm = level.min(BPM_MAX);
             }
         }
-        let grid_lag = 60.0 * FPS
-            / if self.tau > 0.0 {
-                60.0 * FPS / self.tau
-            } else {
-                self.est_bpm
-            };
-        // One beat on, not the comb: a kick every other beat (DnB, half-time)
-        // or every third (3/4) repeats at two or four, not at one.
-        self.pulse_regular = if pulse_ok {
-            lerp(&self.pulse_acf, grid_lag).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
         let raw = comb(&self.acf, 60.0 * FPS / self.est_bpm).min(1.0);
         self.conf = self.conf * 0.7 + raw * 0.3;
     }
