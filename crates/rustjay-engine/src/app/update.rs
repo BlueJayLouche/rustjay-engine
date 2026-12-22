@@ -255,15 +255,12 @@ impl<P: EffectPlugin> App<P> {
             let fft = analyzer.get_fft();
             analyzer.get_spectrum_into(&mut self.cached_spectrum);
             let volume = analyzer.get_volume();
-            let beat = analyzer.is_beat();
-            let phase = analyzer.get_beat_phase();
 
             if state.audio.enabled {
                 state.audio.fft = fft;
                 std::mem::swap(&mut state.audio.spectrum, &mut self.cached_spectrum);
                 state.audio.volume = volume;
-                state.audio.beat = beat;
-                state.audio.beat_phase = phase;
+                analyzer.read_grid(&mut state.audio);
                 state.audio.sample_rate = analyzer.sample_rate();
 
                 // Always reset modulated params to their base values before applying

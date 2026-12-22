@@ -1,0 +1,94 @@
+//! The audio analysis state: FFT bands, the beat tracker's grid, per-source
+//! signals, tap tempo. Split from `state.rs` by concern.
+
+/// Audio tempo confidence at which the beat tracker's phase is steady enough
+/// to snap tempo-synced LFOs to (see [`crate::EngineState::stable_beat_phase`]).
+pub const STABLE_CONFIDENCE: f32 = 0.6;
+
+/// Live state of the audio analysis subsystem.
+#[derive(Debug, Clone)]
+pub struct AudioState {
+    /// Per-band FFT magnitudes (8 bands, 0–1).
+    pub fft: [f32; 8],
+    /// Full per-bin FFT spectrum (0–1, length = fft_size/2+1).
+    pub spectrum: Vec<f32>,
+    /// Overall volume level (0–1).
+    pub volume: f32,
+    /// True if a beat fell since the last frame.
+    pub beat: bool,
+    /// Estimated beats-per-minute. Keeps the last tempo when the beat
+    /// tracker's grid stops, so tempo-synced LFOs carry on.
+    pub bpm: f32,
+    /// Current position within a beat cycle (0–1).
+    pub beat_phase: f32,
+    /// Beats so far, from the beat tracker; compare with the last value seen.
+    pub beats: u32,
+    /// Downbeats so far, from the beat tracker.
+    pub downbeats: u32,
+    /// Position in the bar, 0 on the 1.
+    pub beat_in_bar: u8,
+    /// 0–1: how sure the beat tracker is of its tempo; 0 when its grid stops.
+    pub tempo_confidence: f32,
+    /// The tracker's tempo is held (by hand or auto-lock), not following.
+    pub tempo_locked: bool,
+    /// Per source — Kick, Snare, Hats, Bass, Other, Mix — level 0–1.
+    pub source_levels: [f32; 6],
+    /// Per source, onsets so far; compare with the last value seen.
+    pub source_onsets: [u32; 6],
+    /// Whether audio analysis is active.
+    pub enabled: bool,
+    /// Input gain applied before FFT.
+    pub amplitude: f32,
+    /// Smoothing factor for FFT output (0–1).
+    pub smoothing: f32,
+    /// Name of the selected audio device, if any.
+    pub selected_device: Option<String>,
+    /// Names of all discovered audio devices.
+    pub available_devices: Vec<String>,
+    /// Whether automatic peak normalisation is enabled.
+    pub normalize: bool,
+    /// Whether pink-noise compensation shaping is enabled.
+    pub pink_noise_shaping: bool,
+    /// FFT window size (1024, 2048, 4096, or 8192).
+    pub fft_size: usize,
+    /// Sample rate of the audio stream in Hz.
+    pub sample_rate: f32,
+    /// Recent tap-tempo timestamps (seconds since epoch).
+    pub tap_times: Vec<f64>,
+    /// Timestamp of the most recent tap.
+    pub last_tap_time: f64,
+    /// Human-readable tap-tempo feedback message.
+    pub tap_tempo_info: String,
+}
+
+impl Default for AudioState {
+    fn default() -> Self {
+        Self {
+            fft: [0.0; 8],
+            spectrum: Vec::new(),
+            volume: 0.0,
+            beat: false,
+            bpm: 120.0,
+            beat_phase: 0.0,
+            beats: 0,
+            downbeats: 0,
+            beat_in_bar: 0,
+            tempo_confidence: 0.0,
+            tempo_locked: false,
+            source_levels: [0.0; 6],
+            source_onsets: [0; 6],
+            enabled: true,
+            amplitude: 1.0,
+            smoothing: 0.5,
+            selected_device: None,
+            available_devices: Vec::new(),
+            normalize: true,
+            pink_noise_shaping: false,
+            fft_size: 2048,
+            sample_rate: 48000.0,
+            tap_times: Vec::new(),
+            last_tap_time: 0.0,
+            tap_tempo_info: "Tap to set tempo".to_string(),
+        }
+    }
+}

@@ -1,15 +1,22 @@
-//! Audio device enumeration and stream construction.
+//! Audio device enumeration, the input stream, and the analysis thread.
+//!
+//! The cpal callback only downmixes and queues samples. Everything else — the
+//! beat tracker, the 8 bands, the spectrum — runs on the analysis thread, so
+//! nothing heavy happens on the OS audio thread.
 
-#![allow(clippy::too_many_arguments)]
-
+use crate::analysis::{Analysis, Command, Snapshot};
 use crate::fft::{AudioConfig, AudioOutput, process_audio_frame};
 
 use cpal::traits::{DeviceTrait, HostTrait};
+use cpal::{FromSample, SizedSample};
+use crossbeam::queue::ArrayQueue;
 use realfft::RealFftPlanner;
 use rustfft::num_complex::Complex;
-use std::collections::VecDeque;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 pub fn list_audio_devices() -> Vec<String> {
     let host = cpal::default_host();
@@ -21,69 +28,41 @@ pub fn list_audio_devices() -> Vec<String> {
     }
 }
 
-pub fn build_stream_f32(
+/// The analysis's latest snapshot, and when the audio of its last frame was
+/// captured, so a reader can project the beat phase to now.
+#[derive(Clone, Copy)]
+pub(crate) struct Published {
+    pub snapshot: Snapshot,
+    pub at: Instant,
+}
+
+/// The input stream: downmix to mono and queue. A full queue drops the
+/// sample and counts it rather than block or allocate on the audio thread.
+pub(crate) fn build_stream<T>(
     device: &cpal::Device,
-    config: &cpal::StreamConfig,
-    sample_rate: f32,
-    channels: usize,
-    fft_size: usize,
+    config: cpal::StreamConfig,
+    queue: Arc<ArrayQueue<f32>>,
+    dropped: Arc<AtomicU32>,
     running: Arc<AtomicBool>,
-    output: Arc<AudioOutput>,
-    audio_config: Arc<AudioConfig>,
     stream_error: Arc<AtomicBool>,
-) -> anyhow::Result<cpal::Stream> {
-    let mut planner = RealFftPlanner::<f32>::new();
-    let r2c = planner.plan_fft_forward(fft_size);
-    let mut input_buffer: Vec<f32> = Vec::with_capacity(fft_size * 4);
-    let mut scratch = r2c.make_scratch_vec();
-
-    // Pre-allocate all per-frame buffers to avoid heap allocs in the callback.
-    let mut windowed_buf: Vec<f32> = vec![0.0; fft_size];
-    let mut spectrum_buf: Vec<Complex<f32>> = vec![Complex::new(0.0, 0.0); fft_size / 2 + 1];
-    let mut magnitudes_buf: Vec<f32> = vec![0.0; fft_size / 2 + 1];
-    let mut frame_buf: Vec<f32> = vec![0.0; fft_size];
-    let mut mono_buf: Vec<f32> = Vec::with_capacity(fft_size * 2);
-
-    let mut beat_energy = 0.0f32;
-    let mut beat_history: VecDeque<f32> = VecDeque::with_capacity(44);
-    let mut beat_counter = 0u32;
-    let mut norm_peak = 0.01f32;
-
-    let hann_window: Vec<f32> = (0..fft_size)
-        .map(|i| 0.5 * (1.0 - (2.0 * std::f32::consts::PI * i as f32 / fft_size as f32).cos()))
-        .collect();
-
+) -> anyhow::Result<cpal::Stream>
+where
+    T: SizedSample,
+    f32: FromSample<T>,
+{
+    let channels = config.channels.max(1) as usize;
     let stream = device.build_input_stream(
-        *config,
-        move |data: &[f32], _: &cpal::InputCallbackInfo| {
+        config,
+        move |data: &[T], _: &cpal::InputCallbackInfo| {
             if !running.load(Ordering::Acquire) {
                 return;
             }
-            mono_buf.clear();
-            mono_buf.extend(
-                data.chunks(channels)
-                    .map(|chunk| chunk.iter().sum::<f32>() / channels as f32),
-            );
-            input_buffer.extend_from_slice(&mono_buf);
-            while input_buffer.len() >= fft_size {
-                frame_buf.clear();
-                frame_buf.extend(input_buffer.drain(..fft_size));
-                process_audio_frame(
-                    &frame_buf,
-                    sample_rate,
-                    &hann_window,
-                    &r2c,
-                    &mut scratch,
-                    &mut windowed_buf,
-                    &mut spectrum_buf,
-                    &mut magnitudes_buf,
-                    &mut beat_energy,
-                    &mut beat_history,
-                    &mut beat_counter,
-                    &mut norm_peak,
-                    &output,
-                    &audio_config,
-                );
+            for frame in data.chunks(channels) {
+                let mono =
+                    frame.iter().map(|&s| s.to_sample::<f32>()).sum::<f32>() / channels as f32;
+                if queue.push(mono).is_err() {
+                    dropped.fetch_add(1, Ordering::Relaxed);
+                }
             }
         },
         move |err| {
@@ -92,154 +71,97 @@ pub fn build_stream_f32(
         },
         None,
     )?;
-
     Ok(stream)
 }
 
-pub fn build_stream_i16(
-    device: &cpal::Device,
-    config: &cpal::StreamConfig,
-    sample_rate: f32,
-    channels: usize,
-    fft_size: usize,
-    running: Arc<AtomicBool>,
-    output: Arc<AudioOutput>,
-    audio_config: Arc<AudioConfig>,
-    stream_error: Arc<AtomicBool>,
-) -> anyhow::Result<cpal::Stream> {
-    let mut planner = RealFftPlanner::<f32>::new();
-    let r2c = planner.plan_fft_forward(fft_size);
-    let mut input_buffer: Vec<f32> = Vec::with_capacity(fft_size * 4);
-    let mut scratch = r2c.make_scratch_vec();
-
-    let mut windowed_buf: Vec<f32> = vec![0.0; fft_size];
-    let mut spectrum_buf: Vec<Complex<f32>> = vec![Complex::new(0.0, 0.0); fft_size / 2 + 1];
-    let mut magnitudes_buf: Vec<f32> = vec![0.0; fft_size / 2 + 1];
-    let mut frame_buf: Vec<f32> = vec![0.0; fft_size];
-    let mut mono_buf: Vec<f32> = Vec::with_capacity(fft_size * 2);
-
-    let mut beat_energy = 0.0f32;
-    let mut beat_history: VecDeque<f32> = VecDeque::with_capacity(44);
-    let mut beat_counter = 0u32;
-    let mut norm_peak = 0.01f32;
-
-    let hann_window: Vec<f32> = (0..fft_size)
-        .map(|i| 0.5 * (1.0 - (2.0 * std::f32::consts::PI * i as f32 / fft_size as f32).cos()))
-        .collect();
-
-    let stream = device.build_input_stream(
-        *config,
-        move |data: &[i16], _: &cpal::InputCallbackInfo| {
-            if !running.load(Ordering::Acquire) {
-                return;
-            }
-            mono_buf.clear();
-            mono_buf.extend(data.chunks(channels).map(|chunk| {
-                let sum: i32 = chunk.iter().map(|&s| s as i32).sum();
-                (sum as f32 / channels as f32) / 32768.0
-            }));
-            input_buffer.extend_from_slice(&mono_buf);
-            while input_buffer.len() >= fft_size {
-                frame_buf.clear();
-                frame_buf.extend(input_buffer.drain(..fft_size));
-                process_audio_frame(
-                    &frame_buf,
-                    sample_rate,
-                    &hann_window,
-                    &r2c,
-                    &mut scratch,
-                    &mut windowed_buf,
-                    &mut spectrum_buf,
-                    &mut magnitudes_buf,
-                    &mut beat_energy,
-                    &mut beat_history,
-                    &mut beat_counter,
-                    &mut norm_peak,
-                    &output,
-                    &audio_config,
-                );
-            }
-        },
-        move |err| {
-            log::error!("Audio stream error: {}", err);
-            stream_error.store(true, Ordering::Relaxed);
-        },
-        None,
-    )?;
-
-    Ok(stream)
+/// Everything the analysis thread owns, moved onto it.
+pub(crate) struct AnalysisThread {
+    pub sample_rate: f32,
+    pub fft_size: usize,
+    pub queue: Arc<ArrayQueue<f32>>,
+    pub running: Arc<AtomicBool>,
+    pub output: Arc<AudioOutput>,
+    pub config: Arc<AudioConfig>,
+    pub published: Arc<Mutex<Option<Published>>>,
+    pub commands: Receiver<Command>,
 }
 
-pub fn build_stream_u16(
-    device: &cpal::Device,
-    config: &cpal::StreamConfig,
-    sample_rate: f32,
-    channels: usize,
-    fft_size: usize,
-    running: Arc<AtomicBool>,
-    output: Arc<AudioOutput>,
-    audio_config: Arc<AudioConfig>,
-    stream_error: Arc<AtomicBool>,
-) -> anyhow::Result<cpal::Stream> {
-    let mut planner = RealFftPlanner::<f32>::new();
-    let r2c = planner.plan_fft_forward(fft_size);
-    let mut input_buffer: Vec<f32> = Vec::with_capacity(fft_size * 4);
-    let mut scratch = r2c.make_scratch_vec();
+impl AnalysisThread {
+    pub(crate) fn spawn(self) -> std::io::Result<JoinHandle<()>> {
+        std::thread::Builder::new()
+            .name("rustjay-audio".into())
+            .spawn(move || self.run())
+    }
 
-    let mut windowed_buf: Vec<f32> = vec![0.0; fft_size];
-    let mut spectrum_buf: Vec<Complex<f32>> = vec![Complex::new(0.0, 0.0); fft_size / 2 + 1];
-    let mut magnitudes_buf: Vec<f32> = vec![0.0; fft_size / 2 + 1];
-    let mut frame_buf: Vec<f32> = vec![0.0; fft_size];
-    let mut mono_buf: Vec<f32> = Vec::with_capacity(fft_size * 2);
+    fn run(self) {
+        let mut analysis = Analysis::new(self.sample_rate);
 
-    let mut beat_energy = 0.0f32;
-    let mut beat_history: VecDeque<f32> = VecDeque::with_capacity(44);
-    let mut beat_counter = 0u32;
-    let mut norm_peak = 0.01f32;
+        // The 8 bands and the spectrum, as before: back-to-back frames of
+        // `fft_size`, unchanged so what's on screen doesn't change.
+        let n = self.fft_size;
+        let r2c = RealFftPlanner::<f32>::new().plan_fft_forward(n);
+        let mut scratch = r2c.make_scratch_vec();
+        let mut windowed = vec![0.0; n];
+        let mut spectrum = vec![Complex::new(0.0, 0.0); n / 2 + 1];
+        let mut magnitudes = vec![0.0; n / 2 + 1];
+        let mut frame: Vec<f32> = Vec::with_capacity(n);
+        let mut norm_peak = 0.01f32;
+        let hann: Vec<f32> = (0..n)
+            .map(|i| 0.5 * (1.0 - (std::f32::consts::TAU * i as f32 / n as f32).cos()))
+            .collect();
 
-    let hann_window: Vec<f32> = (0..fft_size)
-        .map(|i| 0.5 * (1.0 - (2.0 * std::f32::consts::PI * i as f32 / fft_size as f32).cos()))
-        .collect();
-
-    let stream = device.build_input_stream(
-        *config,
-        move |data: &[u16], _: &cpal::InputCallbackInfo| {
-            if !running.load(Ordering::Acquire) {
-                return;
+        let mut block: Vec<f32> = Vec::with_capacity(4096);
+        while self.running.load(Ordering::Acquire) {
+            for cmd in self.commands.try_iter() {
+                analysis.command(cmd);
             }
-            mono_buf.clear();
-            mono_buf.extend(data.chunks(channels).map(|chunk| {
-                let sum: u32 = chunk.iter().map(|&s| s as u32).sum();
-                ((sum as f32 / channels as f32) / 32768.0) - 1.0
-            }));
-            input_buffer.extend_from_slice(&mono_buf);
-            while input_buffer.len() >= fft_size {
-                frame_buf.clear();
-                frame_buf.extend(input_buffer.drain(..fft_size));
-                process_audio_frame(
-                    &frame_buf,
-                    sample_rate,
-                    &hann_window,
-                    &r2c,
-                    &mut scratch,
-                    &mut windowed_buf,
-                    &mut spectrum_buf,
-                    &mut magnitudes_buf,
-                    &mut beat_energy,
-                    &mut beat_history,
-                    &mut beat_counter,
-                    &mut norm_peak,
-                    &output,
-                    &audio_config,
-                );
+            block.clear();
+            while block.len() < block.capacity() {
+                match self.queue.pop() {
+                    Some(s) => block.push(s),
+                    None => break,
+                }
             }
-        },
-        move |err| {
-            log::error!("Audio stream error: {}", err);
-            stream_error.store(true, Ordering::Relaxed);
-        },
-        None,
-    )?;
-
-    Ok(stream)
+            if block.is_empty() {
+                // ponytail: polls every 2 ms while the queue is empty (≤ 500
+                // idle wake-ups/s, ≤ 2 ms added latency); waking it from the
+                // callback would put a syscall on the audio thread.
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            }
+            let frames = analysis.push(&block);
+            for &s in &block {
+                frame.push(s);
+                if frame.len() == n {
+                    process_audio_frame(
+                        &frame,
+                        self.sample_rate,
+                        &hann,
+                        &r2c,
+                        &mut scratch,
+                        &mut windowed,
+                        &mut spectrum,
+                        &mut magnitudes,
+                        &mut norm_peak,
+                        &self.output,
+                        &self.config,
+                    );
+                    frame.clear();
+                }
+            }
+            if frames > 0 {
+                // ponytail: the queue's backlog is the delay; the part of a hop
+                // after the last frame (< 10 ms) is ignored.
+                let behind = Duration::from_secs_f32(self.queue.len() as f32 / self.sample_rate);
+                let now = Instant::now();
+                let published = Published {
+                    snapshot: *analysis.snapshot(),
+                    at: now.checked_sub(behind).unwrap_or(now),
+                };
+                if let Ok(mut p) = self.published.lock() {
+                    *p = Some(published);
+                }
+            }
+        }
+    }
 }

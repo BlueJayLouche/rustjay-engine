@@ -1,7 +1,8 @@
-//! rustjay-audio — real-time audio analysis (FFT, beat detection, tap tempo).
+//! rustjay-audio — real-time audio analysis: FFT bands, a beat tracker
+//! (tempo, beat phase, downbeat), per-source levels and onsets.
 //!
-//! The main type is [`AudioAnalyzer`], which runs a lock-free audio callback
-//! and exposes 8-band FFT magnitudes, volume, and beat detection.
+//! The main type is [`AudioAnalyzer`]: its audio callback only queues samples,
+//! and an analysis thread runs [`analysis::Analysis`] and the FFT bands.
 
 pub mod analysis;
 pub(crate) mod device;
@@ -12,14 +13,19 @@ mod tracker;
 pub use device::list_audio_devices;
 pub use fft::{DEFAULT_FFT_SIZE, FFT_SIZE_LABELS, FFT_SIZES};
 
-use crate::device::{build_stream_f32, build_stream_i16, build_stream_u16};
+use crate::analysis::Command;
+use crate::device::{AnalysisThread, Published, build_stream};
 use crate::fft::{AudioConfig, AudioOutput};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use crossbeam::queue::ArrayQueue;
+use rustjay_core::AudioState;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 
-/// Real-time audio analyser with FFT, beat detection, and tap tempo.
+/// Real-time audio analyser: FFT bands, a beat tracker, per-source signals.
 pub struct AudioAnalyzer {
     stream: Option<cpal::Stream>,
     running: Arc<AtomicBool>,
@@ -28,6 +34,12 @@ pub struct AudioAnalyzer {
     config: Arc<AudioConfig>,
     fft_size: usize,
     sample_rate: f32,
+    thread: Option<JoinHandle<()>>,
+    commands: Option<Sender<Command>>,
+    published: Arc<Mutex<Option<Published>>>,
+    dropped: Arc<AtomicU32>,
+    /// `AudioState::last_tap_time` last seen, as bits: a change is a new tap.
+    last_tap: AtomicU64,
 }
 
 impl AudioAnalyzer {
@@ -40,6 +52,11 @@ impl AudioAnalyzer {
             config: Arc::new(AudioConfig::new()),
             fft_size: DEFAULT_FFT_SIZE,
             sample_rate: 48000.0,
+            thread: None,
+            commands: None,
+            published: Arc::new(Mutex::new(None)),
+            dropped: Arc::new(AtomicU32::new(0)),
+            last_tap: AtomicU64::new(0.0f64.to_bits()),
         }
     }
 
@@ -68,13 +85,11 @@ impl AudioAnalyzer {
             device_name,
             self.fft_size
         );
-        if self.stream.is_some() {
-            self.running.store(false, Ordering::Release);
-            self.stream = None;
-        }
+        self.halt();
         self.running = Arc::new(AtomicBool::new(false));
         self.output = Arc::new(AudioOutput::new(self.fft_size));
         self.stream_error = Arc::new(AtomicBool::new(false));
+        self.published = Arc::new(Mutex::new(None));
 
         let host = cpal::default_host();
 
@@ -96,49 +111,47 @@ impl AudioAnalyzer {
         let config = device.default_input_config()?;
         let sample_rate = config.sample_rate() as f32;
         self.sample_rate = sample_rate;
-        let channels = config.channels() as usize;
         let fft_size = self.fft_size;
+        // ~1 s of mono: the analysis thread would have to stall that long to drop.
+        let queue = Arc::new(ArrayQueue::new((sample_rate as usize).max(4096)));
 
-        let stream = match config.sample_format() {
-            cpal::SampleFormat::F32 => build_stream_f32(
-                &device,
-                &config.into(),
-                sample_rate,
-                channels,
-                fft_size,
-                Arc::clone(&self.running),
-                Arc::clone(&self.output),
-                Arc::clone(&self.config),
-                Arc::clone(&self.stream_error),
-            )?,
-            cpal::SampleFormat::I16 => build_stream_i16(
-                &device,
-                &config.into(),
-                sample_rate,
-                channels,
-                fft_size,
-                Arc::clone(&self.running),
-                Arc::clone(&self.output),
-                Arc::clone(&self.config),
-                Arc::clone(&self.stream_error),
-            )?,
-            cpal::SampleFormat::U16 => build_stream_u16(
-                &device,
-                &config.into(),
-                sample_rate,
-                channels,
-                fft_size,
-                Arc::clone(&self.running),
-                Arc::clone(&self.output),
-                Arc::clone(&self.config),
-                Arc::clone(&self.stream_error),
-            )?,
+        let format = config.sample_format();
+        let (q, d, r, e) = (
+            Arc::clone(&queue),
+            Arc::clone(&self.dropped),
+            Arc::clone(&self.running),
+            Arc::clone(&self.stream_error),
+        );
+        let stream = match format {
+            cpal::SampleFormat::F32 => build_stream::<f32>(&device, config.into(), q, d, r, e)?,
+            cpal::SampleFormat::I16 => build_stream::<i16>(&device, config.into(), q, d, r, e)?,
+            cpal::SampleFormat::U16 => build_stream::<u16>(&device, config.into(), q, d, r, e)?,
             _ => return Err(anyhow::anyhow!("Unsupported sample format")),
         };
 
         stream.play()?;
-        self.stream = Some(stream);
         self.running.store(true, Ordering::Release);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let thread = AnalysisThread {
+            sample_rate,
+            fft_size,
+            queue,
+            running: Arc::clone(&self.running),
+            output: Arc::clone(&self.output),
+            config: Arc::clone(&self.config),
+            published: Arc::clone(&self.published),
+            commands: rx,
+        }
+        .spawn();
+        match thread {
+            Ok(t) => self.thread = Some(t),
+            Err(e) => {
+                self.running.store(false, Ordering::Release);
+                return Err(e.into());
+            }
+        }
+        self.commands = Some(tx);
+        self.stream = Some(stream);
         log::info!(
             "Audio analyzer started (device: {}, fft: {})",
             actual_name,
@@ -148,10 +161,74 @@ impl AudioAnalyzer {
     }
 
     pub fn stop(&mut self) {
-        self.running.store(false, Ordering::Release);
-        self.stream = None;
+        self.halt();
         self.output.reset();
         log::info!("Audio analyzer stopped");
+    }
+
+    /// Stop the stream, then the analysis thread, and wait for it.
+    fn halt(&mut self) {
+        self.running.store(false, Ordering::Release);
+        self.stream = None;
+        self.commands = None;
+        if let Some(t) = self.thread.take()
+            && t.join().is_err()
+        {
+            log::error!("[Audio] the analysis thread panicked");
+        }
+        if let Ok(mut p) = self.published.lock() {
+            *p = None;
+        }
+    }
+
+    /// A beat-tracker override (tap, resync, ×2, ÷2, lock, downbeat-now),
+    /// applied on the analysis thread. Ignored while the analyser is stopped.
+    pub fn command(&self, cmd: Command) {
+        if let Some(tx) = &self.commands {
+            let _ = tx.send(cmd);
+        }
+    }
+
+    /// Samples the audio callback had to drop because the analysis thread fell
+    /// a second behind. Should stay 0.
+    pub fn dropped_samples(&self) -> u32 {
+        self.dropped.load(Ordering::Relaxed)
+    }
+
+    /// Write the beat tracker's latest grid and per-source signals into
+    /// `audio`, with the beat phase projected to now, and hand it any tap made
+    /// since the last call (the shared `AudioState::tap` estimator sets the
+    /// tempo; the tracker takes the beat, and holds the tempo once there is
+    /// one).
+    ///
+    /// `audio.beat` is true when the beat counter moved since the last call.
+    /// When the grid stops, `audio.bpm` keeps the last tempo so tempo-synced
+    /// LFOs carry on, and `tempo_confidence` reads 0.
+    pub fn read_grid(&self, audio: &mut AudioState) {
+        let tap = audio.last_tap_time.to_bits();
+        if self.last_tap.swap(tap, Ordering::Relaxed) != tap {
+            let tempo = (audio.tap_times.len() >= rustjay_core::tap::MIN_TAPS).then_some(audio.bpm);
+            self.command(Command::Tap(tempo));
+        }
+        let Some(p) = self.published.lock().ok().and_then(|p| *p) else {
+            return;
+        };
+        let g = p.snapshot.grid;
+        audio.beat = g.beats != audio.beats;
+        audio.beats = g.beats;
+        audio.downbeats = g.downbeats;
+        audio.beat_in_bar = g.beat_in_bar;
+        audio.tempo_confidence = g.confidence;
+        audio.tempo_locked = g.locked;
+        if g.bpm > 0.0 {
+            audio.bpm = g.bpm;
+            let ahead = p.at.elapsed().as_secs_f32() * g.bpm / 60.0;
+            audio.beat_phase = (g.phase + ahead).fract();
+        }
+        for (i, src) in p.snapshot.sources.iter().enumerate() {
+            audio.source_levels[i] = src.level;
+            audio.source_onsets[i] = src.onsets;
+        }
     }
 
     /// Latest 8-band FFT magnitudes (0–1).
@@ -184,15 +261,6 @@ impl AudioAnalyzer {
     /// Current overall volume (0–1).
     pub fn get_volume(&self) -> f32 {
         f32::from_bits(self.output.volume.load(Ordering::Relaxed))
-    }
-
-    /// Beat detected this frame; atomically clears the flag when read.
-    pub fn is_beat(&self) -> bool {
-        self.output.beat.swap(false, Ordering::Relaxed)
-    }
-
-    pub fn get_beat_phase(&self) -> f32 {
-        f32::from_bits(self.output.beat_phase.load(Ordering::Relaxed))
     }
 
     pub fn set_amplitude(&self, v: f32) {
@@ -231,3 +299,73 @@ impl Drop for AudioAnalyzer {
 }
 
 pub use routing::AudioRoutingState;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analysis::{Grid, Snapshot};
+    use std::time::Instant;
+
+    fn publish(a: &AudioAnalyzer, grid: Grid) {
+        let snapshot = Snapshot {
+            grid,
+            ..Snapshot::default()
+        };
+        *a.published.lock().unwrap() = Some(Published {
+            snapshot,
+            at: Instant::now(),
+        });
+    }
+
+    #[test]
+    fn read_grid_forwards_taps_and_reports_the_grid() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut a = AudioAnalyzer::new();
+        a.commands = Some(tx);
+        let mut audio = AudioState::default();
+
+        // Taps go through the shared estimator, then to the tracker: the beat
+        // at once, the tempo once there are enough taps.
+        for (i, t) in [10.0, 10.5, 11.0, 11.5].into_iter().enumerate() {
+            audio.tap(t);
+            a.read_grid(&mut audio);
+            let want = if i + 1 >= rustjay_core::tap::MIN_TAPS {
+                Some(120.0)
+            } else {
+                None
+            };
+            assert_eq!(rx.try_recv(), Ok(Command::Tap(want)), "tap {i}");
+        }
+        a.read_grid(&mut audio);
+        assert!(rx.try_recv().is_err(), "no tap, no command");
+
+        let grid = Grid {
+            bpm: 128.0,
+            confidence: 0.9,
+            phase: 0.25,
+            beats: 7,
+            ..Grid::default()
+        };
+        publish(&a, grid);
+        a.read_grid(&mut audio);
+        assert!(audio.beat && audio.beats == 7 && audio.bpm == 128.0);
+        assert!(
+            audio.beat_phase >= 0.25 && audio.beat_phase < 0.5,
+            "{}",
+            audio.beat_phase
+        );
+        a.read_grid(&mut audio);
+        assert!(!audio.beat, "the same count isn't a new beat");
+
+        // The grid stops: the tempo stays for the LFOs, the confidence goes.
+        publish(
+            &a,
+            Grid {
+                beats: 7,
+                ..Grid::default()
+            },
+        );
+        a.read_grid(&mut audio);
+        assert_eq!((audio.bpm, audio.tempo_confidence), (128.0, 0.0));
+    }
+}

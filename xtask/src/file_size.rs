@@ -14,7 +14,7 @@ const OVER_BUDGET: &[(&str, usize)] = &[
     ("crates/rustjay-mixer/src/lib.rs", 2776),
     ("crates/rustjay-gui/src/egui_control_gui.rs", 2054),
     ("crates/rustjay-isf/src/effect.rs", 1813),
-    ("crates/rustjay-core/src/state.rs", 1775),
+    ("crates/rustjay-core/src/state.rs", 1712),
     ("crates/rustjay-isf/src/compile.rs", 1739),
     ("examples/waaaves/src/params/descriptors.rs", 1666),
     ("crates/rustjay-projection/src/warp.rs", 1644),
