@@ -36,10 +36,26 @@ impl DmxSender {
             // reschedules relative to delivery, which at 44 Hz dropped the real
             // rate to ~37 Hz; this holds the configured rate.
             let mut next = Instant::now() + interval;
+            let send_latest = |transport: &mut Box<dyn DmxTransport>| {
+                let frame = match latest_thread.lock() {
+                    Ok(g) => g.clone(),
+                    Err(p) => p.into_inner().clone(),
+                };
+                if !frame.is_empty() {
+                    transport.send(&frame);
+                }
+            };
             loop {
                 match sd_rx.recv_deadline(next) {
-                    // Shutdown signalled, or the sender was dropped.
-                    Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
+                    // Shutdown signalled, or the sender was dropped: the last
+                    // frame submitted goes out once more, so a blackout
+                    // submitted just before stopping reaches the fixtures
+                    // rather than leaving them holding the look before it
+                    // (kovvbojAV/kovvboj#39).
+                    Ok(()) | Err(RecvTimeoutError::Disconnected) => {
+                        send_latest(&mut transport);
+                        break;
+                    }
                     // Deadline reached — time to transmit.
                     Err(RecvTimeoutError::Timeout) => {
                         next += interval;
@@ -49,13 +65,7 @@ impl DmxSender {
                         if next <= now {
                             next = now + interval;
                         }
-                        let frame = match latest_thread.lock() {
-                            Ok(g) => g.clone(),
-                            Err(p) => p.into_inner().clone(),
-                        };
-                        if !frame.is_empty() {
-                            transport.send(&frame);
-                        }
+                        send_latest(&mut transport);
                     }
                 }
             }
@@ -119,6 +129,25 @@ mod tests {
                 self.sent.lock().unwrap().push(u[0]);
             }
         }
+    }
+
+    /// The bug (kovvbojAV/kovvboj#39, #63's review): a frame submitted just
+    /// before stopping, a blackout say, was dropped with the sender, because
+    /// the thread left on the shutdown signal without another send. Fixtures
+    /// held the look before it. It's sent on the way out now.
+    #[test]
+    fn the_last_frame_submitted_is_sent_before_it_stops() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let transport = Box::new(MockTransport {
+            sent: Arc::clone(&sent),
+        });
+        // 1 Hz: no tick falls between the submit and the stop.
+        let sender = DmxSender::spawn(transport, 1.0);
+        let mut frame = DmxFrame::new();
+        frame.set(1, [0; 512]);
+        sender.submit(frame);
+        sender.shutdown();
+        assert_eq!(*sent.lock().unwrap(), [0], "the blackout went out");
     }
 
     #[test]
