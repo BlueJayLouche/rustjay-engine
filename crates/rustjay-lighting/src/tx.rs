@@ -51,7 +51,8 @@ impl DmxSender {
                     // frame submitted goes out once more, so a blackout
                     // submitted just before stopping reaches the fixtures
                     // rather than leaving them holding the look before it
-                    // (kovvbojAV/kovvboj#39).
+                    // (kovvbojAV/kovvboj#39). One best-effort send, as every
+                    // tick is: a send the network refuses isn't retried.
                     Ok(()) | Err(RecvTimeoutError::Disconnected) => {
                         send_latest(&mut transport);
                         break;
@@ -123,11 +124,11 @@ mod tests {
         sent: Arc<Mutex<Vec<u8>>>,
     }
     impl DmxTransport for MockTransport {
+        /// Universe 1's first byte, or 255 for a frame without universe 1,
+        /// so a frame that shouldn't have been sent at all still shows.
         fn send(&mut self, frame: &DmxFrame) {
-            if let Some(u) = frame.get(1) {
-                let u: &Universe = u;
-                self.sent.lock().unwrap().push(u[0]);
-            }
+            let byte = frame.get(1).map_or(255, |u: &Universe| u[0]);
+            self.sent.lock().unwrap().push(byte);
         }
     }
 
@@ -141,13 +142,24 @@ mod tests {
         let transport = Box::new(MockTransport {
             sent: Arc::clone(&sent),
         });
-        // 1 Hz: no tick falls between the submit and the stop.
-        let sender = DmxSender::spawn(transport, 1.0);
-        let mut frame = DmxFrame::new();
-        frame.set(1, [0; 512]);
-        sender.submit(frame);
+        let frame = |byte| {
+            let mut frame = DmxFrame::new();
+            frame.set(1, [byte; 512]);
+            frame
+        };
+        // 20 Hz: a look goes out on a tick, then the blackout is submitted
+        // and the sender stopped at once, between ticks.
+        let sender = DmxSender::spawn(transport, 20.0);
+        sender.submit(frame(42));
+        let start = Instant::now();
+        while sent.lock().unwrap().is_empty() && start.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        sender.submit(frame(0));
         sender.shutdown();
-        assert_eq!(*sent.lock().unwrap(), [0], "the blackout went out");
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent.first(), Some(&42), "the look went out on a tick");
+        assert_eq!(sent.last(), Some(&0), "and the blackout after it: {sent:?}");
     }
 
     #[test]
