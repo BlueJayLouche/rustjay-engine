@@ -202,8 +202,8 @@ impl AudioAnalyzer {
     /// one).
     ///
     /// `audio.beat` is true when the beat counter moved since the last call.
-    /// When the grid stops, `audio.bpm` keeps the last tempo so tempo-synced
-    /// LFOs carry on, and `tempo_confidence` reads 0.
+    /// When the grid or the analyser stops, `audio.bpm` keeps the last tempo
+    /// so tempo-synced LFOs carry on, and `tempo_confidence` reads 0.
     pub fn read_grid(&self, audio: &mut AudioState) {
         let tap = audio.last_tap_time.to_bits();
         if self.last_tap.swap(tap, Ordering::Relaxed) != tap {
@@ -211,6 +211,10 @@ impl AudioAnalyzer {
             self.command(Command::Tap(tempo));
         }
         let Some(p) = self.published.lock().ok().and_then(|p| *p) else {
+            // Stopped, or not started yet: no beat, no grid; the tempo stays.
+            audio.beat = false;
+            audio.tempo_confidence = 0.0;
+            audio.tempo_locked = false;
             return;
         };
         let g = p.snapshot.grid;
@@ -367,5 +371,24 @@ mod tests {
         );
         a.read_grid(&mut audio);
         assert_eq!((audio.bpm, audio.tempo_confidence), (128.0, 0.0));
+
+        // Stopped, or the device lost, on a beat: nothing is published, and
+        // the beat mustn't stay lit.
+        publish(
+            &a,
+            Grid {
+                bpm: 128.0,
+                confidence: 0.9,
+                locked: true,
+                beats: 8,
+                ..Grid::default()
+            },
+        );
+        a.read_grid(&mut audio);
+        assert!(audio.beat);
+        a.halt();
+        a.read_grid(&mut audio);
+        assert!(!audio.beat && !audio.tempo_locked && audio.tempo_confidence == 0.0);
+        assert_eq!(audio.bpm, 128.0, "the tempo stays for the LFOs");
     }
 }
