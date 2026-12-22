@@ -1451,6 +1451,12 @@ impl WarpStage {
     /// on its way out, as KOVVBOJ's Master Dim does for a projector surface
     /// fed from a layer the mixer never dims. 1.0 leaves it as it is.
     pub fn set_gain(&mut self, queue: &wgpu::Queue, gain: f32) {
+        // A dim, as the mixer's: 0 to 1, and anything not a number is none.
+        let gain = if gain.is_nan() {
+            1.0
+        } else {
+            gain.clamp(0.0, 1.0)
+        };
         if gain == self.gain {
             return;
         }
@@ -1490,6 +1496,9 @@ impl WarpStage {
         self.blit = None;
         self.blit_vb = None;
         self.last_use_homography = 0.0;
+        // The shader reads `use_homography` from the uniform: write it, or it
+        // goes on applying a corner-pin's homography to the mesh.
+        self.write_params(queue);
 
         let vertices: Vec<WarpVertex> = mesh
             .points

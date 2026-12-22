@@ -192,8 +192,9 @@ fn warp_identity_snapshot() {
 }
 
 /// A gain scales the colour drawn, not its alpha: what KOVVBOJ's Master
-/// Dim needs for a surface fed from a layer (kovvbojAV/kovvboj#60). An
-/// identity warp, which blits, still scales.
+/// Dim needs for a surface fed from a layer (kovvbojAV/kovvboj#60). Through
+/// an identity warp (which blits until gained) and a corner-pin, by `render`
+/// and by `render_over`; a crop keeps it, and back at 1.0 it's as it was.
 #[test]
 fn gain_scales_the_colour_drawn_not_its_alpha() {
     let (device, queue) = pollster::block_on(crate::test_harness::init_wgpu());
@@ -201,29 +202,59 @@ fn gain_scales_the_colour_drawn_not_its_alpha() {
     let (src_tex, src) =
         crate::test_harness::create_solid_texture(&device, &queue, 4, 4, [200, 100, 50, 255]);
     let (out_tex, out) = crate::test_harness::create_output_texture(&device, 4, 4);
-    let mut stage = WarpStage::from_mode(&device, format, &WarpMode::identity());
-    for (gain, expected) in [
-        (1.0, [200, 100, 50, 255]),
-        (0.5, [100, 50, 25, 255]),
-        (0.0, [0, 0, 0, 255]),
-    ] {
-        stage.set_gain(&queue, gain);
-        crate::test_harness::run_stage(
-            &device,
-            &queue,
-            &mut stage,
-            &src,
-            Some(&src_tex),
-            &out,
-            [4, 4],
+    let corner_pin = WarpMode::corner_pin([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+    for mode in [WarpMode::identity(), corner_pin] {
+        let mut stage = WarpStage::from_mode(&device, format, &mode);
+        let draw = |stage: &mut WarpStage, over: bool| {
+            if over {
+                let mut encoder = device.create_command_encoder(&Default::default());
+                let vb = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: None,
+                    size: 64,
+                    usage: wgpu::BufferUsages::VERTEX,
+                    mapped_at_creation: false,
+                });
+                let mut ctx = RenderCtx {
+                    device: &device,
+                    queue: &queue,
+                    encoder: &mut encoder,
+                    vertex_buffer: &vb,
+                };
+                stage.render_over(&mut ctx, &src, &out);
+                queue.submit(std::iter::once(encoder.finish()));
+            } else {
+                crate::test_harness::run_stage(
+                    &device,
+                    &queue,
+                    stage,
+                    &src,
+                    Some(&src_tex),
+                    &out,
+                    [4, 4],
+                );
+            }
+            let px = crate::test_harness::readback_rgba8(&device, &queue, &out_tex, 4, 4);
+            [px[0], px[1], px[2], px[3]]
+        };
+        let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 1);
+        for (gain, expected) in [(0.5, [100, 50, 25, 255]), (0.0, [0, 0, 0, 255])] {
+            stage.set_gain(&queue, gain);
+            for over in [false, true] {
+                let got = draw(&mut stage, over);
+                assert!(near(got, expected), "gain {gain}, over {over}: {got:?}");
+            }
+        }
+        stage.set_gain(&queue, 0.5);
+        stage.set_uv_crop(&queue, &[0.0, 0.0, 1.0, 1.0]);
+        assert!(
+            near(draw(&mut stage, false), [100, 50, 25, 255]),
+            "a crop keeps it"
         );
-        let px = crate::test_harness::readback_rgba8(&device, &queue, &out_tex, 4, 4);
-        let off = px[..4]
-            .iter()
-            .zip(expected)
-            .map(|(a, b)| a.abs_diff(b))
-            .max();
-        assert!(off <= Some(1), "gain {gain}: {:?}", &px[..4]);
+        stage.set_gain(&queue, 1.0);
+        assert!(
+            near(draw(&mut stage, false), [200, 100, 50, 255]),
+            "1.0 is as it was"
+        );
     }
 }
 
