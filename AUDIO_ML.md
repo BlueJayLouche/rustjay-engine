@@ -286,6 +286,15 @@ Decisions that came out of building it, each forced by a failing test in
 - `AudioState` moved to `rustjay-core/src/audio_state.rs`, because `state.rs`
   passed its file-size row.
 
+## After M0
+
+- **A tap locks the beat and the phase, and lets go when the music drifts**
+  (#334, the user's call). The tapped grid runs one period on from the tap,
+  through silence too; while it does, the music's own beat (the score's peak
+  within half a beat) is checked against it, and off by an eighth of a beat on
+  six of the last eight beats ends the lock. A lock by hand (`Lock(true)`)
+  never lets go by itself.
+
 ## Open
 
 - Decision 8 is tentative.

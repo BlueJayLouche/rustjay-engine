@@ -40,7 +40,7 @@ All band values are normalised to `[0, 1]`.
 
 ### The beat grid
 
-A beat tracker finds the tempo, predicts where the next beat falls, and keeps a bar count. It works the same at any volume. Through a breakdown it keeps the grid running at the last tempo for up to 16 bars, so the drop lands on the beat. It stops at once on silence.
+A beat tracker finds the tempo, predicts where the next beat falls, and keeps a bar count. It works the same at any volume. Through a breakdown it keeps the grid running at the last tempo for up to 16 bars, so the drop lands on the beat. It stops at once on silence, unless a tapped tempo holds it (see Tap tempo below).
 
 `beat` is `true` on the frame after a beat. Use it to trigger instantaneous events:
 
@@ -88,5 +88,7 @@ For a more flexible setup — letting the user choose which FFT band drives whic
 ## Tap tempo
 
 The Audio tab has a tap-tempo button. The user can also tap `Shift+T` on the output window. Tap tempo overrides the audio BPM estimate but is itself overridden by Ableton Link or ProDJ Link if those sources are active.
+
+With audio as the sync source, a tapped tempo locks the beat grid to your taps: its tempo and its phase, the beat landing where you tapped. It holds through silence, so taps alone drive the LFOs. It lets go by itself when the music drifts from it, a beat landing an eighth of a beat or more off the tapped one on six of eight beats (a sloppy tap, or the wrong tempo), and the beat tracker takes over again.
 
 For tempo-reactive effects, always use `engine.effective_bpm()` rather than `engine.audio.bpm` — it accounts for whichever source is active. See [Tempo Sync](tempo-sync.md).

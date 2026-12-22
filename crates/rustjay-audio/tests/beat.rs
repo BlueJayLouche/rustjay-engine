@@ -786,20 +786,62 @@ fn the_accented_beat_is_the_one() {
     }
 }
 
+/// Tap at `at` seconds into `s` with `bpm`, then play the rest.
+fn tapped(s: &Song, at: f32, bpm: f32) -> Run {
+    let cut = ((at * SR) as usize / 480) * 480;
+    let mut r = run(&s.samples[..cut]);
+    r.analysis.command(Command::Tap(Some(bpm)));
+    feed(&mut r, &s.samples[cut..]);
+    r
+}
+
 #[test]
-fn tap_holds_a_tempo_and_unlock_follows_again() {
+fn a_tap_holds_the_beat_until_the_music_drifts_from_it() {
+    let s = song(&[(128.0, 24, FULL)], 0.5);
+    let beat = 60.0 / 128.0;
+    let kick = s.kicks[32]; // 15 s in
+    // On the beat: the tap's tempo and phase hold, sure.
+    let r = tapped(&s, kick, 128.0);
+    let g = grid_at(&r, 44.0);
+    assert!(g.bpm == 128.0 && g.confidence == 1.0, "on the beat: {g:?}");
+    // 30 ms late, under the drift line: the beats stay where the tap put
+    // them, not pulled back onto the kicks.
+    let r = tapped(&s, kick + 0.03, 128.0);
+    let e = errors(&r, &s.kicks, 20.0, 44.0);
+    assert!(
+        (median(&e) - 0.03).abs() < 0.008,
+        "a tap 30 ms late: beats {:.1} ms off the kicks",
+        median(&e) * 1e3
+    );
+    // On the off-beat: the music drifts from it at once; the tap lets go and
+    // the grid goes back to the kicks.
+    let r = tapped(&s, kick + beat / 2.0, 128.0);
+    let e: Vec<f32> = errors(&r, &s.kicks, 25.0, 44.0)
+        .iter()
+        .map(|x| x.abs())
+        .collect();
+    assert!(
+        median(&e) < 0.025 && grid_at(&r, 44.0).confidence < 1.0,
+        "a tap on the off-beat: beats {:.1} ms off the kicks",
+        median(&e) * 1e3
+    );
+    // The wrong tempo drifts too: back to the music without an unlock.
+    let r = tapped(&s, kick, 100.0);
+    let g = grid_at(&r, 30.0);
+    assert!((g.bpm - 128.0).abs() < 1.0, "a tap at 100 on 128: {g:?}");
+}
+
+#[test]
+fn a_lock_by_hand_holds_and_unlock_follows_again() {
     let s = song(&[(128.0, 12, FULL)], 0.5);
     let mut r = run(&s.samples);
     r.analysis.command(Command::Tap(Some(100.0)));
+    r.analysis.command(Command::Lock(true));
+    feed(&mut r, &song(&[(128.0, 8, FULL)], 0.5).samples);
     let g = r.analysis.snapshot().grid;
     assert!(
         (g.bpm - 100.0).abs() < 0.01 && g.locked && g.confidence == 1.0,
-        "{g:?}"
-    );
-    feed(&mut r, &song(&[(128.0, 4, FULL)], 0.5).samples);
-    assert!(
-        (r.analysis.snapshot().grid.bpm - 100.0).abs() < 0.01,
-        "a tapped tempo holds"
+        "a lock by hand holds against the music: {g:?}"
     );
     r.analysis.command(Command::Lock(false));
     feed(&mut r, &song(&[(128.0, 12, FULL)], 0.5).samples);
@@ -808,4 +850,13 @@ fn tap_holds_a_tempo_and_unlock_follows_again() {
         (g.bpm - 128.0).abs() < 1.0,
         "unlocked, back to the music: {g:?}"
     );
+}
+
+#[test]
+fn a_tap_keeps_running_through_silence() {
+    // No music to drift from: a tapped grid drives the LFOs without audio.
+    let s = song(&[(128.0, 8, FULL), (128.0, 8, SILENCE)], 0.5);
+    let r = tapped(&s, s.starts[1] + 1.0, 120.0);
+    let g = grid_at(&r, s.starts[1] + 10.0);
+    assert!(g.bpm == 120.0 && g.confidence == 1.0, "{g:?}");
 }
