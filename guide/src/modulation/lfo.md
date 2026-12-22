@@ -39,7 +39,7 @@ cycle_duration_seconds = (60 / bpm) * beats_per_cycle
 
 At 120 BPM, a `1/4` division (0.25 beats) runs at 8 Hz; a `1` beat division runs at 2 Hz; a `4` beat division runs at 0.5 Hz.
 
-The LFO phase advances freely based on wall-clock delta time — it does **not** directly track `beat_phase`. When using Ableton Link or ProDJ Link, the phase snaps to the quantum boundary on each beat crossing to stay musically in phase. With audio beat detection or tap tempo, the phase resets freely and may drift relative to the actual beat.
+The LFO phase advances freely based on wall-clock delta time — it does **not** directly track `beat_phase`. When using Ableton Link or ProDJ Link, the phase snaps to the quantum boundary on each beat crossing to stay musically in phase. With audio, the phase snaps the same way once the beat tracker is sure of its tempo (`tempo_confidence` ≥ 0.6). Until then it runs freely at the detected or tapped tempo.
 
 ## Tap tempo
 

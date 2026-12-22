@@ -764,8 +764,6 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
             let fft = analyzer.get_fft();
             analyzer.get_spectrum_into(&mut spectrum_scratch);
             let volume = analyzer.get_volume();
-            let beat = analyzer.is_beat();
-            let phase = analyzer.get_beat_phase();
             let mut state = shared_state.lock().unwrap_or_else(|e| e.into_inner());
             analyzer.set_amplitude(state.audio.amplitude);
             analyzer.set_smoothing(state.audio.smoothing);
@@ -773,8 +771,7 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
                 state.audio.fft = fft;
                 std::mem::swap(&mut state.audio.spectrum, &mut spectrum_scratch);
                 state.audio.volume = volume;
-                state.audio.beat = beat;
-                state.audio.beat_phase = phase;
+                analyzer.read_grid(&mut state.audio);
                 state.audio.sample_rate = analyzer.sample_rate();
                 state.reset_custom_params_to_base();
             }

@@ -1,5 +1,6 @@
 //! rustjay-core — shared types, traits, and state for the rustjay-engine ecosystem.
 
+mod audio_state;
 pub mod format;
 pub mod instance;
 pub mod lfo;

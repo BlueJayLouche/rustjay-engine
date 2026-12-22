@@ -16,3 +16,4 @@ anyhow       = { workspace = true }
 cpal         = { workspace = true }
 rustfft      = { workspace = true }
 realfft      = { workspace = true }
+crossbeam    = { workspace = true }

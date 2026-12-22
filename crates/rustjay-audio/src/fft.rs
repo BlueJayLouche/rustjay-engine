@@ -7,7 +7,6 @@
 // avoid RT-thread allocation, and threads many params for the same reason.
 #![allow(clippy::too_many_arguments, clippy::ptr_arg)]
 
-use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -20,9 +19,6 @@ pub(crate) struct AudioOutput {
     /// Full per-bin FFT spectrum (dB-mapped 0–1, length = fft_size/2+1).
     pub spectrum: Vec<AtomicU32>,
     pub volume: AtomicU32,
-    /// Set true by callback; atomically swapped false when read by main thread
-    pub beat: AtomicBool,
-    pub beat_phase: AtomicU32,
 }
 
 impl AudioOutput {
@@ -34,8 +30,6 @@ impl AudioOutput {
                 .map(|_| AtomicU32::new(0.0f32.to_bits()))
                 .collect(),
             volume: AtomicU32::new(0.0f32.to_bits()),
-            beat: AtomicBool::new(false),
-            beat_phase: AtomicU32::new(0.0f32.to_bits()),
         }
     }
 
@@ -47,8 +41,6 @@ impl AudioOutput {
             s.store(0.0f32.to_bits(), Ordering::Relaxed);
         }
         self.volume.store(0.0f32.to_bits(), Ordering::Relaxed);
-        self.beat.store(false, Ordering::Relaxed);
-        self.beat_phase.store(0.0f32.to_bits(), Ordering::Relaxed);
     }
 }
 
@@ -99,7 +91,8 @@ pub const FFT_SIZE_LABELS: &[&str] = &[
 // Real-time audio frame processing
 // ---------------------------------------------------------------------------
 
-/// Real-time callback frame processor — pre-allocated bufs avoid RT-thread allocation.
+/// The 8-band and full-spectrum frame processor, on the analysis thread; the
+/// buffers are pre-allocated so a frame allocates nothing.
 pub fn process_audio_frame(
     frame: &[f32],
     sample_rate: f32,
@@ -109,9 +102,6 @@ pub fn process_audio_frame(
     windowed_buf: &mut Vec<f32>,
     spectrum_buf: &mut Vec<rustfft::num_complex::Complex<f32>>,
     magnitudes_buf: &mut Vec<f32>,
-    beat_energy: &mut f32,
-    beat_history: &mut VecDeque<f32>,
-    beat_counter: &mut u32,
     norm_peak: &mut f32,
     output: &Arc<AudioOutput>,
     config: &Arc<AudioConfig>,
@@ -175,29 +165,6 @@ pub fn process_audio_frame(
     let volume: f32 = frame.iter().map(|&s| s * s).sum::<f32>() / hann_window.len() as f32;
     let rms_volume = volume.sqrt();
 
-    // Beat detection — O(1) front removal via VecDeque
-    let instant_energy: f32 = bands.iter().sum();
-    beat_history.push_back(instant_energy);
-    if beat_history.len() > 43 {
-        beat_history.pop_front();
-    }
-
-    let local_average = if beat_history.len() >= 10 {
-        beat_history.iter().sum::<f32>() / beat_history.len() as f32
-    } else {
-        instant_energy
-    };
-
-    let is_beat = instant_energy > local_average * 1.3 && instant_energy > 0.1;
-
-    if is_beat {
-        *beat_counter += 1;
-        *beat_energy = instant_energy;
-    }
-
-    let phase =
-        ((*beat_counter as f32 + (instant_energy / beat_energy.max(0.001)).min(1.0)) * 0.1) % 1.0;
-
     // Normalization: track a single slow-decaying global peak across all bands.
     // All bands are scaled by the same factor → no per-band transient inversion.
     let current_max = bands.iter().cloned().fold(0.0f32, f32::max);
@@ -259,12 +226,6 @@ pub fn process_audio_frame(
     output
         .volume
         .store(smoothed_volume.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
-
-    if is_beat {
-        output.beat.store(true, Ordering::Relaxed);
-    }
-
-    output.beat_phase.store(phase.to_bits(), Ordering::Relaxed);
 }
 
 /// Peak (max) per band — immune to bin-count dilution across octaves.

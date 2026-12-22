@@ -3,6 +3,7 @@
 //! [`EngineState`] is the central mutable state that the engine manages and
 //! that app plugins read from (via [`EffectPlugin::build_uniforms`](crate::EffectPlugin::build_uniforms)).
 
+pub use crate::audio_state::{AudioState, STABLE_CONFIDENCE};
 use crate::modulation::ModulationEngine;
 use crate::params::{ParamCategory, ParameterDescriptor};
 use crate::routing::AudioRoutingState;
@@ -570,72 +571,6 @@ pub struct ProDjState {
     pub current_track_artist: String,
     /// Title of the current master track.
     pub current_track_title: String,
-}
-
-/// Live state of the audio analysis subsystem.
-#[derive(Debug, Clone)]
-pub struct AudioState {
-    /// Per-band FFT magnitudes (8 bands, 0–1).
-    pub fft: [f32; 8],
-    /// Full per-bin FFT spectrum (0–1, length = fft_size/2+1).
-    pub spectrum: Vec<f32>,
-    /// Overall volume level (0–1).
-    pub volume: f32,
-    /// True if a beat was detected this frame.
-    pub beat: bool,
-    /// Estimated beats-per-minute.
-    pub bpm: f32,
-    /// Current position within a beat cycle (0–1).
-    pub beat_phase: f32,
-    /// Whether audio analysis is active.
-    pub enabled: bool,
-    /// Input gain applied before FFT.
-    pub amplitude: f32,
-    /// Smoothing factor for FFT output (0–1).
-    pub smoothing: f32,
-    /// Name of the selected audio device, if any.
-    pub selected_device: Option<String>,
-    /// Names of all discovered audio devices.
-    pub available_devices: Vec<String>,
-    /// Whether automatic peak normalisation is enabled.
-    pub normalize: bool,
-    /// Whether pink-noise compensation shaping is enabled.
-    pub pink_noise_shaping: bool,
-    /// FFT window size (1024, 2048, 4096, or 8192).
-    pub fft_size: usize,
-    /// Sample rate of the audio stream in Hz.
-    pub sample_rate: f32,
-    /// Recent tap-tempo timestamps (seconds since epoch).
-    pub tap_times: Vec<f64>,
-    /// Timestamp of the most recent tap.
-    pub last_tap_time: f64,
-    /// Human-readable tap-tempo feedback message.
-    pub tap_tempo_info: String,
-}
-
-impl Default for AudioState {
-    fn default() -> Self {
-        Self {
-            fft: [0.0; 8],
-            spectrum: Vec::new(),
-            volume: 0.0,
-            beat: false,
-            bpm: 120.0,
-            beat_phase: 0.0,
-            enabled: true,
-            amplitude: 1.0,
-            smoothing: 0.5,
-            selected_device: None,
-            available_devices: Vec::new(),
-            normalize: true,
-            pink_noise_shaping: false,
-            fft_size: 2048,
-            sample_rate: 48000.0,
-            tap_times: Vec::new(),
-            last_tap_time: 0.0,
-            tap_tempo_info: "Tap to set tempo".to_string(),
-        }
-    }
 }
 
 /// NDI output configuration (available when the `ndi` feature is enabled).
@@ -1400,16 +1335,18 @@ impl EngineState {
 
     /// Beat phase safe for LFO beat-snap.
     ///
-    /// Returns `0.0` when the active sync source is `Audio`. The audio beat
-    /// detector resets `beat_phase` to 0 on every detected beat, which fires
-    /// the LFO's snap-to-grid at irregular intervals and produces visibly
-    /// irregular output. Link and ProDJ supply a stable clock-derived ramp
-    /// that wraps predictably once per beat, so the snap is safe there.
+    /// The snap fires when the phase wraps, so it needs a ramp that wraps once
+    /// per beat on a steady grid: Link's and ProDJ's clocks, or the audio beat
+    /// tracker's once it is sure of its tempo. Otherwise `NaN`, which never
+    /// compares: 0.7 then "no clock" can't read as a wrap and jerk the LFOs.
     pub fn stable_beat_phase(&self) -> f32 {
         match self.sync_source {
             SyncSource::AbletonLink if self.link.bpm > 0.0 => self.link.beat_phase,
             SyncSource::ProDj if self.prodj.master_bpm > 0.0 => self.prodj.master_beat_phase,
-            _ => 0.0,
+            SyncSource::Audio if self.audio.tempo_confidence >= STABLE_CONFIDENCE => {
+                self.audio.beat_phase
+            }
+            _ => f32::NAN,
         }
     }
 

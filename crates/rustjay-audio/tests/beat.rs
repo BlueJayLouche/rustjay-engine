@@ -1,0 +1,811 @@
+//! The beat tracker on synthesised dance patterns with known beat times:
+//! tempo, beat timing, volume independence, a tempo change, a breakdown the
+//! grid rides through, the 16-bar flywheel, silence, the downbeat and the
+//! hand overrides.
+
+use rustjay_audio::analysis::{Analysis, Command, FPS, Grid, Source};
+
+const SR: f32 = 48_000.0;
+
+#[derive(Clone, Copy)]
+struct Parts {
+    kick: bool,
+    hats: bool,
+    /// A clap every this many beats, on the last of them (2: on 2 and 4).
+    clap: u32,
+    /// A bassline on random 16ths, never on the beat: the kick band is busy
+    /// and off the beat.
+    bassline: bool,
+    /// A long bass note on every 1, so the bar has an accent.
+    bass_on_one: bool,
+    /// Stationary noise: loud, but no onsets.
+    pad: bool,
+}
+
+const FULL: Parts = Parts {
+    kick: true,
+    hats: true,
+    clap: 2,
+    bassline: false,
+    bass_on_one: false,
+    pad: false,
+};
+const HATS_ONLY: Parts = Parts {
+    kick: false,
+    hats: true,
+    clap: 0,
+    bassline: false,
+    bass_on_one: false,
+    pad: false,
+};
+/// No kick: the claps carry the beat, over a syncopated bassline.
+const NO_KICK: Parts = Parts {
+    kick: false,
+    hats: false,
+    clap: 1,
+    bassline: true,
+    bass_on_one: false,
+    pad: false,
+};
+const KICK_ONLY: Parts = Parts {
+    hats: false,
+    clap: 0,
+    ..FULL
+};
+const KICK_HATS: Parts = Parts { clap: 0, ..FULL };
+const PAD: Parts = Parts {
+    kick: false,
+    hats: false,
+    clap: 0,
+    bassline: false,
+    bass_on_one: false,
+    pad: true,
+};
+const SILENCE: Parts = Parts {
+    kick: false,
+    hats: false,
+    clap: 0,
+    bassline: false,
+    bass_on_one: false,
+    pad: false,
+};
+
+struct Song {
+    samples: Vec<f32>,
+    /// Every kick, in seconds.
+    kicks: Vec<f32>,
+    /// Section start times, in seconds.
+    starts: Vec<f32>,
+}
+
+fn noise(seed: &mut u32) -> f32 {
+    *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+    (*seed >> 8) as f32 / (1 << 23) as f32 - 1.0
+}
+
+fn kick(out: &mut [f32], at: usize) {
+    let mut ph = 0.0f32;
+    for i in 0..(0.15 * SR) as usize {
+        let tt = i as f32 / SR;
+        ph += std::f32::consts::TAU * (45.0 + 75.0 * (-tt / 0.03).exp()) / SR;
+        out[at + i] += 0.8 * ph.sin() * (-tt / 0.08).exp();
+    }
+}
+
+fn clap(out: &mut [f32], at: usize, seed: &mut u32) {
+    for i in 0..(0.06 * SR) as usize {
+        out[at + i] += 0.3 * noise(seed) * (-(i as f32 / SR) / 0.02).exp();
+    }
+}
+
+/// High-passed by a first difference.
+fn hat(out: &mut [f32], at: usize, seed: &mut u32) {
+    let mut last = 0.0;
+    for i in 0..(0.03 * SR) as usize {
+        let n = noise(seed);
+        out[at + i] += 0.3 * (n - last) * (-(i as f32 / SR) / 0.01).exp();
+        last = n;
+    }
+}
+
+/// A step-sequenced groove: one string per drum, one character per step
+/// (`per_beat` to a beat: 4 for 16ths, 3 for triplets), `x` a hit. Returns
+/// the samples and every beat, in seconds.
+fn groove(
+    bpm: f32,
+    seconds: f32,
+    per_beat: usize,
+    kicks: &str,
+    claps: &str,
+    hats: &str,
+) -> (Vec<f32>, Vec<f32>) {
+    let step = 60.0 / bpm / per_beat as f32;
+    let steps = (seconds / step) as usize;
+    let mut out = vec![0.0f32; ((seconds + 1.0) * SR) as usize];
+    let mut seed = 1u32;
+    for i in 0..steps {
+        let at = (i as f32 * step * SR) as usize;
+        let hit = |p: &str| p.as_bytes()[i % p.len()] == b'x';
+        if hit(kicks) {
+            kick(&mut out, at);
+        }
+        if hit(claps) {
+            clap(&mut out, at, &mut seed);
+        }
+        if hit(hats) {
+            hat(&mut out, at, &mut seed);
+        }
+    }
+    out.truncate((steps as f32 * step * SR) as usize);
+    out.iter_mut().for_each(|s| *s *= 0.5);
+    let beats = (0..steps / per_beat)
+        .map(|k| (k * per_beat) as f32 * step)
+        .collect();
+    (out, beats)
+}
+
+/// Grid beats in `from..to` the LFOs would snap to (confidence at the snap
+/// line), and how many of them are 40 ms or more from any true beat.
+fn confident_off(r: &Run, truth: &[f32], from: f32, to: f32) -> (usize, usize) {
+    let sure: Vec<f32> = r
+        .beats
+        .iter()
+        .copied()
+        .filter(|b| (from..to).contains(b))
+        .filter(|b| grid_at(r, *b).confidence >= rustjay_core::STABLE_CONFIDENCE)
+        .collect();
+    let off = sure
+        .iter()
+        .filter(|b| !truth.iter().any(|t| (t - *b).abs() < 0.04))
+        .count();
+    (off, sure.len())
+}
+
+fn song(sections: &[(f32, u32, Parts)], gain: f32) -> Song {
+    let total: f32 = sections
+        .iter()
+        .map(|(bpm, bars, _)| *bars as f32 * 4.0 * 60.0 / bpm)
+        .sum();
+    let mut out = vec![0.0f32; ((total + 1.0) * SR) as usize];
+    let (mut kicks, mut starts, mut t0, mut seed) = (Vec::new(), Vec::new(), 0.0f32, 1u32);
+    for &(bpm, bars, parts) in sections {
+        starts.push(t0);
+        let beat = 60.0 / bpm;
+        let len = bars as f32 * 4.0 * beat;
+        if parts.pad {
+            for s in &mut out[(t0 * SR) as usize..((t0 + len) * SR) as usize] {
+                *s += 0.1 * noise(&mut seed);
+            }
+        }
+        for k in 0..bars * 4 {
+            let t = t0 + k as f32 * beat;
+            let at = (t * SR) as usize;
+            if parts.kick {
+                kicks.push(t);
+                kick(&mut out, at);
+            }
+            if parts.bass_on_one && k % 4 == 0 {
+                for i in 0..(0.3 * SR) as usize {
+                    let tt = i as f32 / SR;
+                    out[at + i] +=
+                        0.6 * (std::f32::consts::TAU * 55.0 * tt).sin() * (-tt / 0.2).exp();
+                }
+            }
+            if parts.bassline {
+                for j in 1..4 {
+                    if noise(&mut seed) < -0.3 {
+                        continue;
+                    }
+                    let at = ((t + j as f32 * beat / 4.0) * SR) as usize;
+                    let hz = [55.0, 65.4, 73.4, 82.4][(noise(&mut seed).abs() * 3.99) as usize];
+                    for i in 0..(0.12 * SR) as usize {
+                        let tt = i as f32 / SR;
+                        out[at + i] +=
+                            0.6 * (std::f32::consts::TAU * hz * tt).sin() * (-tt / 0.08).exp();
+                    }
+                }
+            }
+            if parts.clap > 0 && k % parts.clap == parts.clap - 1 {
+                clap(&mut out, at, &mut seed);
+            }
+            if parts.hats {
+                // Offbeats.
+                hat(&mut out, ((t + beat / 2.0) * SR) as usize, &mut seed);
+            }
+        }
+        t0 += len;
+    }
+    // The spare second only caught the last hits' tails; silence would stop the grid.
+    out.truncate((total * SR) as usize);
+    out.iter_mut().for_each(|s| *s *= gain);
+    Song {
+        samples: out,
+        kicks,
+        starts,
+    }
+}
+
+/// The grid at every frame, and when each beat fired (seconds).
+struct Run {
+    grids: Vec<Grid>,
+    beats: Vec<f32>,
+    downbeats: Vec<f32>,
+    analysis: Analysis,
+}
+
+fn run(samples: &[f32]) -> Run {
+    let mut r = Run {
+        grids: Vec::new(),
+        beats: Vec::new(),
+        downbeats: Vec::new(),
+        analysis: Analysis::new(SR),
+    };
+    feed(&mut r, samples);
+    r
+}
+
+/// Feed in 10 ms blocks, as an audio callback would.
+fn feed(r: &mut Run, samples: &[f32]) {
+    for block in samples.chunks(480) {
+        r.analysis.push(block);
+        let s = *r.analysis.snapshot();
+        let last = r.grids.last().copied().unwrap_or_default();
+        let t = s.frame as f32 / FPS;
+        if s.grid.beats != last.beats {
+            r.beats.push(t);
+        }
+        if s.grid.downbeats != last.downbeats {
+            r.downbeats.push(t);
+        }
+        r.grids.push(s.grid);
+    }
+}
+
+fn grid_at(r: &Run, t: f32) -> Grid {
+    r.grids[((t * FPS) as usize).min(r.grids.len() - 1)]
+}
+
+/// Signed error of each beat in `from..to` to its nearest kick, sorted.
+fn errors(r: &Run, kicks: &[f32], from: f32, to: f32) -> Vec<f32> {
+    let mut e: Vec<f32> = r
+        .beats
+        .iter()
+        .filter(|b| (from..to).contains(*b))
+        .map(|b| {
+            let k = kicks
+                .iter()
+                .min_by(|x, y| (*x - b).abs().total_cmp(&(*y - b).abs()))
+                .unwrap();
+            b - k
+        })
+        .collect();
+    e.sort_by(f32::total_cmp);
+    e
+}
+
+fn median(v: &[f32]) -> f32 {
+    v[v.len() / 2]
+}
+
+#[test]
+fn steady_tempo_and_beats_on_the_kick() {
+    let s = song(&[(128.0, 24, FULL)], 0.5);
+    let r = run(&s.samples);
+    let g = grid_at(&r, 40.0);
+    assert!((g.bpm - 128.0).abs() < 1.0, "bpm {}", g.bpm);
+    assert!(g.locked && g.confidence > 0.5, "{g:?}");
+    let e = errors(&r, &s.kicks, 10.0, 44.0);
+    let abs: Vec<f32> = {
+        let mut a: Vec<f32> = e.iter().map(|x| x.abs()).collect();
+        a.sort_by(f32::total_cmp);
+        a
+    };
+    assert!(e.len() > 65, "{} beats", e.len());
+    assert!(
+        median(&abs) < 0.025,
+        "median beat error {:.1} ms",
+        median(&e) * 1e3
+    );
+    assert!(
+        abs[abs.len() * 95 / 100] < 0.05,
+        "p95 beat error {:.1} ms",
+        abs[abs.len() * 95 / 100] * 1e3
+    );
+}
+
+#[test]
+fn a_steady_beat_stays_sure_enough_to_snap_lfos() {
+    // Claps on 2 and 4 repeat every two beats: periodic, not doubt.
+    for bpm in [124.0, 126.0, 128.0] {
+        let r = run(&song(&[(bpm, 32, FULL)], 0.5).samples);
+        let least = r.grids[(20.0 * FPS) as usize..]
+            .iter()
+            .map(|g| g.confidence)
+            .fold(1.0, f32::min);
+        assert!(
+            least >= rustjay_core::STABLE_CONFIDENCE,
+            "{bpm} BPM: confidence fell to {least:.2}"
+        );
+    }
+}
+
+#[test]
+fn fast_four_on_the_floor_keeps_its_tempo() {
+    // Kicks and off-beat hats make one eighth-note pulse in the mix, where a
+    // beat and a half lines up as well as a beat; the kick tells them apart.
+    for bpm in [150.0, 155.0, 160.0] {
+        let s = song(&[(bpm, 32, FULL)], 0.5);
+        let r = run(&s.samples);
+        let g = grid_at(&r, 40.0);
+        assert!((g.bpm - bpm).abs() < 1.0, "{bpm} BPM found as {}", g.bpm);
+        let mut abs: Vec<f32> = errors(&r, &s.kicks, 20.0, 45.0)
+            .iter()
+            .map(|x| x.abs())
+            .collect();
+        abs.sort_by(f32::total_cmp);
+        assert!(
+            median(&abs) < 0.025,
+            "{bpm} BPM: median beat error {:.1} ms",
+            median(&abs) * 1e3
+        );
+    }
+}
+
+/// Four-on-the-floor at the kick rate, sure of it, the grid's beats on the
+/// beats and not half of them, over a minute at each tempo; and no pattern
+/// sure of a grid off the beat, but for the known ones.
+#[test]
+fn every_tempo_from_60_to_200_on_every_pattern() {
+    let mut cases = Vec::new();
+    for i in 0..=56 {
+        let bpm = 60.0 + 2.5 * i as f32;
+        cases.push(("full", FULL, bpm, true));
+        cases.push(("kick + hats", KICK_HATS, bpm, true));
+        // Below 90 a lone kick leaves half a second of digital silence,
+        // which stops the grid by design.
+        if bpm >= 90.0 {
+            cases.push(("kick only", KICK_ONLY, bpm, true));
+        }
+        if bpm >= 105.0 {
+            cases.push(("no kick", NO_KICK, bpm, false));
+        }
+    }
+    // A ratchet: these fail today (#344: the busy bassline repeats as well
+    // at a wrong level as the claps at the beat), nothing else may, and one
+    // that passes comes off the list.
+    const KNOWN: [f32; 13] = [
+        120.0, 130.0, 137.5, 170.0, 175.0, 180.0, 182.5, 185.0, 190.0, 192.5, 195.0, 197.5, 200.0,
+    ];
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let runs: Vec<_> = cases
+            .iter()
+            .map(|&(name, parts, bpm, right)| {
+                scope.spawn(move || sweep_case(name, parts, bpm, right))
+            })
+            .collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    let wrong: Vec<String> = cases
+        .iter()
+        .zip(&results)
+        .filter_map(|(&(name, _, bpm, _), failed)| {
+            let known = name == "no kick" && KNOWN.contains(&bpm);
+            match failed {
+                Some(f) if !known => Some(f.clone()),
+                None if known => Some(format!("{name} at {bpm} passes: take it off KNOWN")),
+                _ => None,
+            }
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "{} of {} cases:\n{}",
+        wrong.len(),
+        cases.len(),
+        wrong.join("\n")
+    );
+}
+
+fn sweep_case(name: &str, parts: Parts, bpm: f32, must_be_right: bool) -> Option<String> {
+    let bars = (60.0 * bpm / 240.0).ceil() as u32;
+    let s = song(&[(bpm, bars, parts)], 0.5);
+    let r = run(&s.samples);
+    let truth: Vec<f32> = (0..bars * 4).map(|k| k as f32 * 60.0 / bpm).collect();
+    let (from, to) = (30.0, truth.last().unwrap() - 0.5);
+    let g = grid_at(&r, to);
+    let beats: Vec<f32> = r
+        .beats
+        .iter()
+        .copied()
+        .filter(|b| (from..to).contains(b))
+        .collect();
+    let on = beats
+        .iter()
+        .filter(|b| truth.iter().any(|t| (t - *b).abs() < 0.04))
+        .count();
+    let due = truth.iter().filter(|t| (from..to).contains(*t)).count();
+    let right = (g.bpm / bpm - 1.0).abs() < 0.015
+        && on * 10 >= beats.len() * 9
+        && on * 10 >= due * 9
+        && g.confidence >= rustjay_core::STABLE_CONFIDENCE;
+    let (off, sure) = confident_off(&r, &truth, from, to);
+    let ok = off * 20 <= sure && (right || !must_be_right);
+    (!ok).then(|| {
+        format!(
+            "{name} at {bpm}: {:.1} BPM, {on} of {} beats on a beat ({due} due), confidence {:.2}, {off} of {sure} sure beats off",
+            g.bpm,
+            beats.len(),
+            g.confidence
+        )
+    })
+}
+
+/// Grooves where the kick doesn't mark every beat: never sure of a grid off
+/// the beat, where LFOs would snap between the hits. A ratchet: the known
+/// ones are sure and wrong today (#345). A gate that rejected them rejected
+/// real house too (these synthetic drums are cleaner than any mix); M2's
+/// learned activation is the fix.
+#[test]
+fn grooves_dont_snap_off_the_beat() {
+    const KNOWN: [(&str, f32); 12] = [
+        ("DnB two-step", 140.0),
+        ("DnB two-step", 160.0),
+        ("DnB two-step", 174.0),
+        ("boom bap", 90.0),
+        ("breakbeat", 130.0),
+        ("breakbeat", 100.0),
+        ("gallop", 140.0),
+        ("12/8", 60.0),
+        ("waltz", 90.0),
+        ("waltz", 96.0),
+        ("waltz", 150.0),
+        ("waltz", 165.0),
+    ];
+    let h8 = "x.x.x.x.x.x.x.x.";
+    let dnb = ("x.........x.....", "....x.......x...", h8);
+    // 12/8: the kick on 1 and 3, the snare on 2 and 4, triplet hats.
+    let twelve = ("x.....x.....", "...x.....x..", "xxxxxxxxxxxx");
+    // 3/4: the kick on 1, claps on 2 and 3, off-beat hats.
+    let waltz = ("x...........", "....x...x...", "..x...x...x.");
+    let cases = [
+        ("DnB two-step", 140.0, 4, dnb),
+        ("DnB two-step", 160.0, 4, dnb),
+        ("DnB two-step", 170.0, 4, dnb),
+        ("DnB two-step", 174.0, 4, dnb),
+        (
+            "boom bap",
+            90.0,
+            4,
+            ("x.....x...x.....", "....x.......x...", h8),
+        ),
+        (
+            "breakbeat",
+            130.0,
+            4,
+            ("x.x.......xx....", "....x..x.x..x..x", h8),
+        ),
+        (
+            "breakbeat",
+            100.0,
+            4,
+            ("x..x......x.....", "....x.......x..x", h8),
+        ),
+        (
+            "gallop",
+            140.0,
+            4,
+            ("x..xx..xx..xx..x", "....x.......x...", h8),
+        ),
+        (
+            "half-time",
+            140.0,
+            4,
+            ("x...............", "........x.......", h8),
+        ),
+        (
+            "half-time",
+            150.0,
+            4,
+            ("x...............", "........x.......", h8),
+        ),
+        ("12/8", 60.0, 3, twelve),
+        ("12/8", 66.0, 3, twelve),
+        ("12/8", 80.0, 3, twelve),
+        ("waltz", 90.0, 4, waltz),
+        ("waltz", 96.0, 4, waltz),
+        ("waltz", 120.0, 4, waltz),
+        ("waltz", 150.0, 4, waltz),
+        ("waltz", 165.0, 4, waltz),
+    ];
+    let failures: Vec<String> = std::thread::scope(|scope| {
+        let runs: Vec<_> = cases
+            .iter()
+            .map(|&(name, bpm, per_beat, (k, c, h))| {
+                scope.spawn(move || {
+                    let (samples, truth) = groove(bpm, 60.0, per_beat, k, c, h);
+                    let r = run(&samples);
+                    let (off, sure) = confident_off(&r, &truth, 20.0, 59.0);
+                    let known = KNOWN.contains(&(name, bpm));
+                    match (off * 20 > sure, known) {
+                        (true, false) => Some(format!(
+                            "{name} at {bpm}: {off} of {sure} sure beats off the beat ({:.1} BPM)",
+                            grid_at(&r, 59.0).bpm
+                        )),
+                        (false, true) => Some(format!("{name} at {bpm} passes: take it off KNOWN")),
+                        _ => None,
+                    }
+                })
+            })
+            .collect();
+        runs.into_iter().filter_map(|r| r.join().unwrap()).collect()
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn after_a_pause_the_grid_starts_over() {
+    // A hats-only intro after a pause.
+    let s = song(
+        &[
+            (126.0, 16, FULL),
+            (126.0, 16, SILENCE),
+            (126.0, 16, HATS_ONLY),
+            (126.0, 8, FULL),
+        ],
+        0.5,
+    );
+    let r = run(&s.samples);
+    let truth: Vec<f32> = (0..56 * 4).map(|k| k as f32 * 60.0 / 126.0).collect();
+    // Known: with nothing but off-beat hats there's no telling they're off
+    // the beat, and the grid is sure of them. A ratchet: when this passes,
+    // make it the check.
+    let (off, sure) = confident_off(&r, &truth, s.starts[2], s.starts[3]);
+    assert!(
+        off * 20 > sure,
+        "the hats intro passes now ({off} of {sure} sure beats off): assert it"
+    );
+    // A new track after a pause: its own tempo, never the last one's.
+    let s = song(
+        &[(126.0, 16, FULL), (126.0, 8, SILENCE), (140.0, 24, FULL)],
+        0.5,
+    );
+    let r = run(&s.samples);
+    for i in 0..60 {
+        let t = s.starts[2] + 0.2 * i as f32;
+        let bpm = grid_at(&r, t).bpm;
+        assert!(
+            bpm == 0.0 || (bpm - 140.0).abs() < 2.0,
+            "{bpm} BPM {:.1} s into the new track",
+            t - s.starts[2]
+        );
+    }
+}
+
+#[test]
+fn the_same_at_minus_40_db() {
+    let loud = run(&song(&[(128.0, 16, FULL)], 0.5).samples);
+    let quiet = run(&song(&[(128.0, 16, FULL)], 0.005).samples);
+    let (a, b) = (grid_at(&loud, 29.0), grid_at(&quiet, 29.0));
+    assert!((a.bpm - b.bpm).abs() < 0.5, "{} vs {}", a.bpm, b.bpm);
+    let near = |t: f32, v: &[f32]| v.iter().any(|x| (x - t).abs() < 0.02);
+    let late: Vec<f32> = loud.beats.iter().copied().filter(|t| *t > 15.0).collect();
+    let matched = late.iter().filter(|t| near(**t, &quiet.beats)).count();
+    assert!(
+        matched * 10 >= late.len() * 9,
+        "{matched}/{} beats matched",
+        late.len()
+    );
+    // A trigger on the kick fires the same at any volume.
+    let kicks = |r: &Run| r.analysis.snapshot().sources[Source::Kick as usize].onsets;
+    assert!(kicks(&loud) >= 60, "{} kick onsets loud", kicks(&loud));
+    assert_eq!(kicks(&loud), kicks(&quiet), "kick onsets loud vs quiet");
+}
+
+#[test]
+fn the_beat_comes_from_the_mix_when_the_kick_band_is_off_it() {
+    let bpm = 112.0;
+    let s = song(&[(bpm, 24, NO_KICK)], 0.5);
+    let r = run(&s.samples);
+    let g = grid_at(&r, 45.0);
+    assert!((g.bpm - bpm).abs() < 1.0, "bpm {}", g.bpm);
+    let claps: Vec<f32> = (0..24 * 4).map(|k| k as f32 * 60.0 / bpm).collect();
+    let mut abs: Vec<f32> = errors(&r, &claps, 15.0, 50.0)
+        .iter()
+        .map(|x| x.abs())
+        .collect();
+    abs.sort_by(f32::total_cmp);
+    assert!(abs.len() > 55, "{} beats", abs.len());
+    assert!(
+        median(&abs) < 0.025,
+        "median beat error {:.1} ms",
+        median(&abs) * 1e3
+    );
+}
+
+#[test]
+fn follows_a_tempo_change() {
+    let s = song(&[(124.0, 16, FULL), (140.0, 24, FULL)], 0.5);
+    let r = run(&s.samples);
+    let before = grid_at(&r, s.starts[1] - 0.5);
+    assert!((before.bpm - 124.0).abs() < 1.0, "before {}", before.bpm);
+    let after = grid_at(&r, s.starts[1] + 20.0);
+    assert!(
+        (after.bpm - 140.0).abs() < 1.0,
+        "20 s after the change {}",
+        after.bpm
+    );
+}
+
+#[test]
+fn rides_a_breakdown_and_the_drop_lands_on_the_grid() {
+    let s = song(
+        &[(126.0, 16, FULL), (126.0, 8, HATS_ONLY), (126.0, 8, FULL)],
+        0.5,
+    );
+    let r = run(&s.samples);
+    let mid = grid_at(&r, s.starts[2] - 0.2);
+    assert!((mid.bpm - 126.0).abs() < 1.0, "end of breakdown {mid:?}");
+    // The first two bars after the drop, before the music could pull it back.
+    let drop = s.starts[2];
+    let e = errors(&r, &s.kicks, drop, drop + 4.0 * 60.0 / 126.0 * 2.0);
+    assert!(
+        !e.is_empty() && e.iter().all(|x| x.abs() < 0.04),
+        "drop errors {e:?}"
+    );
+    // Sure enough for the LFO snap again within two bars of the kick coming
+    // back (the ~5 s autocorrelation window is still half breakdown), not 16.
+    let after = grid_at(&r, drop + 2.0 * 4.0 * 60.0 / 126.0).confidence;
+    assert!(
+        after >= rustjay_core::STABLE_CONFIDENCE,
+        "confidence {after:.2} two bars after the drop"
+    );
+}
+
+#[test]
+fn stops_after_16_unsupported_bars() {
+    // The pad's entry is itself a hit on a bar line, so count from inside it.
+    let s = song(&[(126.0, 16, FULL), (126.0, 24, PAD)], 0.5);
+    let r = run(&s.samples);
+    let bar = 4.0 * 60.0 / 126.0;
+    let at_12 = grid_at(&r, s.starts[1] + 12.0 * bar);
+    assert!(at_12.bpm > 0.0, "stopped before 12 unsupported bars");
+    let at_20 = grid_at(&r, s.starts[1] + 20.0 * bar);
+    assert_eq!(
+        at_20.bpm, 0.0,
+        "still running after 20 unsupported bars: {at_20:?}"
+    );
+}
+
+#[test]
+fn silence_stops_the_grid_at_once() {
+    let s = song(&[(126.0, 16, FULL), (126.0, 4, SILENCE)], 0.5);
+    let r = run(&s.samples);
+    assert!(grid_at(&r, s.starts[1] - 0.1).bpm > 0.0);
+    assert_eq!(grid_at(&r, s.starts[1] + 1.0).bpm, 0.0);
+    // Onset counters don't move in silence either.
+    let a = r.analysis.snapshot().sources[Source::Mix as usize].onsets;
+    let mut r = r;
+    feed(&mut r, &vec![0.0; SR as usize]);
+    assert_eq!(
+        r.analysis.snapshot().sources[Source::Mix as usize].onsets,
+        a
+    );
+}
+
+#[test]
+fn a_grid_that_starts_again_after_a_pause_keeps_one_beat_a_period() {
+    // Silence stops the grid; a hats-only intro starts it again.
+    let s = song(
+        &[
+            (126.0, 16, FULL),
+            (126.0, 32, SILENCE),
+            (126.0, 16, HATS_ONLY),
+        ],
+        0.5,
+    );
+    let r = run(&s.samples);
+    let beats: Vec<f32> = r
+        .beats
+        .iter()
+        .copied()
+        .filter(|t| *t > s.starts[2])
+        .collect();
+    assert!(beats.len() >= 32, "{} beats in the intro", beats.len());
+    let closest = beats
+        .windows(2)
+        .map(|w| w[1] - w[0])
+        .fold(f32::MAX, f32::min);
+    assert!(
+        closest > 0.5 * 60.0 / 126.0,
+        "{} beats in 16 bars, two {:.0} ms apart",
+        beats.len(),
+        closest * 1e3
+    );
+}
+
+#[test]
+fn silence_leaves_the_tempo_as_it_was() {
+    // The tempo comes back after a two-second gap, not at half time first.
+    let s = song(
+        &[(126.0, 16, FULL), (126.0, 1, SILENCE), (126.0, 16, FULL)],
+        0.5,
+    );
+    let r = run(&s.samples);
+    for i in 1..25 {
+        let t = s.starts[2] + 0.2 * i as f32;
+        let bpm = grid_at(&r, t).bpm;
+        assert!(
+            bpm == 0.0 || (bpm - 126.0).abs() < 2.0,
+            "{bpm} BPM {:.1} s after the gap",
+            t - s.starts[2]
+        );
+    }
+    // That gap is a silence drop: the drop is where the beat matters most,
+    // so the grid is back with it, not seconds later.
+    let drop = s.starts[2];
+    let back = r
+        .beats
+        .iter()
+        .filter(|b| (drop..drop + 2.0).contains(*b))
+        .count();
+    assert!(back >= 3, "{back} beats in the drop's first two seconds");
+    // A stopped grid's tempo is still the music's, for a hand to lock.
+    let s = song(&[(126.0, 16, FULL), (126.0, 8, SILENCE)], 0.5);
+    let mut r = run(&s.samples);
+    r.analysis.command(Command::Lock(true));
+    let bpm = r.analysis.snapshot().grid.bpm;
+    assert!(
+        (bpm - 126.0).abs() < 2.0,
+        "locked {bpm} after the music stopped"
+    );
+}
+
+#[test]
+fn the_accented_beat_is_the_one() {
+    let accent = Parts {
+        bass_on_one: true,
+        ..FULL
+    };
+    let s = song(&[(126.0, 32, accent)], 0.5);
+    let r = run(&s.samples);
+    let ones: Vec<f32> = s.kicks.iter().step_by(4).copied().collect();
+    let end = s.kicks.last().unwrap();
+    let late: Vec<&f32> = r
+        .downbeats
+        .iter()
+        .filter(|t| **t > 45.0 && *t < end)
+        .collect();
+    assert!(!late.is_empty());
+    for d in late {
+        let off = ones.iter().map(|o| (o - d).abs()).fold(f32::MAX, f32::min);
+        assert!(
+            off < 0.04,
+            "downbeat at {d:.2} s isn't on a 1 (nearest {:.0} ms)",
+            off * 1e3
+        );
+    }
+}
+
+#[test]
+fn tap_holds_a_tempo_and_unlock_follows_again() {
+    let s = song(&[(128.0, 12, FULL)], 0.5);
+    let mut r = run(&s.samples);
+    r.analysis.command(Command::Tap(Some(100.0)));
+    let g = r.analysis.snapshot().grid;
+    assert!(
+        (g.bpm - 100.0).abs() < 0.01 && g.locked && g.confidence == 1.0,
+        "{g:?}"
+    );
+    feed(&mut r, &song(&[(128.0, 4, FULL)], 0.5).samples);
+    assert!(
+        (r.analysis.snapshot().grid.bpm - 100.0).abs() < 0.01,
+        "a tapped tempo holds"
+    );
+    r.analysis.command(Command::Lock(false));
+    feed(&mut r, &song(&[(128.0, 12, FULL)], 0.5).samples);
+    let g = r.analysis.snapshot().grid;
+    assert!(
+        (g.bpm - 128.0).abs() < 1.0,
+        "unlocked, back to the music: {g:?}"
+    );
+}

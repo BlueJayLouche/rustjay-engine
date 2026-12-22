@@ -1,0 +1,424 @@
+//! The analysis core: mono samples in, a [`Snapshot`] out. No threads, no
+//! audio device, no allocation after [`Analysis::new`], so tests, offline
+//! evaluation and the audio thread all drive the same code.
+//!
+//! Frames are 1024 samples (Hann) every `sample_rate / 100` samples, whatever
+//! the rate. Features are 80 log-mel bands, `ln(1 + mel(|X|))`, with the
+//! filterbank built for the actual rate. The beat activation is spectral flux
+//! (the rise in each band, summed): full-band plus the kick band, each over
+//! its own running mean, so it reads the same at any volume.
+
+use std::f32::consts::TAU;
+use std::sync::Arc;
+
+use realfft::{RealFftPlanner, RealToComplex};
+use rustfft::num_complex::Complex;
+
+use crate::tracker::Tracker;
+pub use crate::tracker::{Command, FPS, Grid};
+
+const WIN: usize = 1024;
+const MEL_BANDS: usize = 80;
+const MEL_LO: f32 = 30.0;
+const MEL_HI: f32 = 17_000.0;
+/// Frame RMS below this (−60 dBFS) is silence.
+const SILENCE_RMS: f32 = 1e-3;
+/// How much of the beat folds survives a frame: ~4 s.
+const FOLD_KEEP: f32 = 0.9975;
+
+/// The sources the analysis reports, in [`Snapshot::sources`] order.
+///
+/// From DSP these are frequency-band stand-ins: Kick ≤ 150 Hz, Snare 1–4 kHz,
+/// Hats ≥ 6 kHz, Bass ≤ 250 Hz, Other 250 Hz–6 kHz. Mix is the whole signal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Kick = 0,
+    Snare = 1,
+    Hats = 2,
+    Bass = 3,
+    Other = 4,
+    Mix = 5,
+}
+
+pub const SOURCES: usize = 6;
+
+/// One source at one analysis frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SourceSignal {
+    /// 0–1. For a source, its loudness relative to the mix (−30 dB → 0, the
+    /// whole mix → 1); for Mix, its loudness relative to its recent peak.
+    pub level: f32,
+    /// Every onset counts one; compare with the last value seen.
+    pub onsets: u32,
+}
+
+/// Everything the analysis knows after its latest frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Snapshot {
+    pub sources: [SourceSignal; SOURCES],
+    pub grid: Grid,
+    /// Analysis frames since start ([`FPS`] per second).
+    pub frame: u64,
+}
+
+/// Onsets in one activation: a local peak that clears its running mean.
+struct Peaks {
+    prev: f32,
+    prev2: f32,
+    mean: f32,
+    since: u32,
+    refractory: u32,
+    floor: f32,
+}
+
+impl Peaks {
+    fn new(refractory_s: f32, floor: f32) -> Self {
+        Self {
+            prev: 0.0,
+            prev2: 0.0,
+            mean: 0.0,
+            since: u32::MAX,
+            refractory: (refractory_s * FPS) as u32,
+            floor,
+        }
+    }
+
+    /// Feed one value; true when the previous one was an onset (one frame late,
+    /// because a peak is only a peak once the next value is lower).
+    fn step(&mut self, x: f32) -> bool {
+        let p = self.prev;
+        let fire = p > self.prev2
+            && p >= x
+            && p > self.mean * 2.0
+            && p > self.floor
+            && self.since >= self.refractory;
+        self.mean += (p - self.mean) * 0.02;
+        self.prev2 = p;
+        self.prev = x;
+        self.since = if fire {
+            0
+        } else {
+            self.since.saturating_add(1)
+        };
+        fire
+    }
+}
+
+/// A group of mel bands.
+#[derive(Clone, Copy)]
+struct Group {
+    lo: f32,
+    hi: f32,
+}
+
+const KICK: Group = Group { lo: 0.0, hi: 150.0 };
+const SNARE: Group = Group {
+    lo: 1_000.0,
+    hi: 4_000.0,
+};
+const HATS: Group = Group {
+    lo: 6_000.0,
+    hi: f32::MAX,
+};
+const BASS: Group = Group { lo: 0.0, hi: 250.0 };
+const OTHER: Group = Group {
+    lo: 250.0,
+    hi: 6_000.0,
+};
+
+pub struct Analysis {
+    hop: usize,
+    ring: Vec<f32>,
+    pos: usize,
+    since_hop: usize,
+    window: Vec<f32>,
+    fft: Arc<dyn RealToComplex<f32>>,
+    frame_buf: Vec<f32>,
+    spectrum: Vec<Complex<f32>>,
+    scratch: Vec<Complex<f32>>,
+    /// Per mel band: first FFT bin and its triangle weights.
+    mel: Vec<(usize, Vec<f32>)>,
+    centers: Vec<f32>,
+    mel_lin: Vec<f32>,
+    log_mel: Vec<f32>,
+    prev_log_mel: Vec<f32>,
+    /// Kick, snare, hats, mix: flux onsets.
+    peaks: [Peaks; 4],
+    mix_flux_mean: f32,
+    kick_flux_mean: f32,
+    /// Kick and mix onsets folded onto the beat period: each leaky sum of
+    /// above-average activation, turned by the beat's phase, and not.
+    folds: [(Complex<f32>, f32); 2],
+    beat_angle: f32,
+    /// A leaky mean of the kick activation: ~1 while the kick band plays.
+    kick_level: f32,
+    /// How far the kick band carries the beat (1) rather than the mix (0).
+    kick_trust: f32,
+    low_mean: f32,
+    mix_peak: f32,
+    tracker: Tracker,
+    snapshot: Snapshot,
+}
+
+impl Analysis {
+    pub fn new(sample_rate: f32) -> Self {
+        let mut planner = RealFftPlanner::<f32>::new();
+        let fft = planner.plan_fft_forward(WIN);
+        let scratch = fft.make_scratch_vec();
+        let (mel, centers) = mel_bank(sample_rate);
+        let floor = |g: Group| {
+            0.05 * centers
+                .iter()
+                .filter(|c| (g.lo..g.hi).contains(*c))
+                .count()
+                .max(1) as f32
+        };
+        let peaks = [
+            Peaks::new(0.10, floor(KICK)),
+            Peaks::new(0.08, floor(SNARE)),
+            Peaks::new(0.05, floor(HATS)),
+            Peaks::new(
+                0.05,
+                floor(Group {
+                    lo: 0.0,
+                    hi: f32::MAX,
+                }),
+            ),
+        ];
+        Self {
+            hop: ((sample_rate / FPS).round() as usize).max(1),
+            ring: vec![0.0; WIN],
+            pos: 0,
+            since_hop: 0,
+            window: (0..WIN)
+                .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / WIN as f32).cos())
+                .collect(),
+            fft,
+            frame_buf: vec![0.0; WIN],
+            spectrum: vec![Complex::new(0.0, 0.0); WIN / 2 + 1],
+            scratch,
+            mel,
+            centers,
+            mel_lin: vec![0.0; MEL_BANDS],
+            log_mel: vec![0.0; MEL_BANDS],
+            prev_log_mel: vec![0.0; MEL_BANDS],
+            peaks,
+            mix_flux_mean: 0.0,
+            kick_flux_mean: 0.0,
+            folds: [(Complex::new(0.0, 0.0), 0.0); 2],
+            beat_angle: 0.0,
+            kick_level: 0.0,
+            kick_trust: 1.0,
+            low_mean: 0.0,
+            mix_peak: 0.0,
+            tracker: Tracker::new(),
+            snapshot: Snapshot::default(),
+        }
+    }
+
+    /// Feed mono samples. Analyses a frame every hop; returns how many.
+    pub fn push(&mut self, samples: &[f32]) -> usize {
+        let mut frames = 0;
+        for &s in samples {
+            self.ring[self.pos] = s;
+            self.pos = (self.pos + 1) % WIN;
+            self.since_hop += 1;
+            if self.since_hop == self.hop {
+                self.since_hop = 0;
+                self.analyse();
+                frames += 1;
+            }
+        }
+        frames
+    }
+
+    pub fn command(&mut self, cmd: Command) {
+        self.tracker.command(cmd);
+        self.snapshot.grid = self.tracker.grid();
+    }
+
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.snapshot
+    }
+
+    fn analyse(&mut self) {
+        // `pos` is the oldest sample.
+        let mut energy = 0.0;
+        for i in 0..WIN {
+            let s = self.ring[(self.pos + i) % WIN];
+            energy += s * s;
+            self.frame_buf[i] = s * self.window[i];
+        }
+        let rms = (energy / WIN as f32).sqrt();
+        let silent = rms < SILENCE_RMS;
+        if self
+            .fft
+            .process_with_scratch(&mut self.frame_buf, &mut self.spectrum, &mut self.scratch)
+            .is_err()
+        {
+            return;
+        }
+        for (b, (start, w)) in self.mel.iter().enumerate() {
+            let e: f32 = w
+                .iter()
+                .zip(&self.spectrum[*start..])
+                .map(|(w, c)| w * c.norm())
+                .sum();
+            self.mel_lin[b] = e;
+            self.log_mel[b] = e.ln_1p();
+        }
+
+        let flux = |g: Group, a: &Self| -> f32 {
+            a.centers
+                .iter()
+                .zip(a.log_mel.iter().zip(&a.prev_log_mel))
+                .filter(|(c, _)| (g.lo..g.hi).contains(*c))
+                .map(|(_, (now, before))| (now - before).max(0.0))
+                .sum()
+        };
+        let all = Group {
+            lo: 0.0,
+            hi: f32::MAX,
+        };
+        let fluxes = [
+            flux(KICK, self),
+            flux(SNARE, self),
+            flux(HATS, self),
+            flux(all, self),
+        ];
+        std::mem::swap(&mut self.log_mel, &mut self.prev_log_mel);
+
+        let n = &mut self.snapshot;
+        let mut fired = [false; 4];
+        for (i, (p, f)) in self.peaks.iter_mut().zip(fluxes).enumerate() {
+            let source = [Source::Kick, Source::Snare, Source::Hats, Source::Mix][i] as usize;
+            fired[i] = p.step(f);
+            if fired[i] {
+                n.sources[source].onsets = n.sources[source].onsets.wrapping_add(1);
+            }
+        }
+
+        // Each activation over its own running mean: volume-independent.
+        let (kick, mix) = (fluxes[0], fluxes[3]);
+        self.kick_flux_mean += (kick - self.kick_flux_mean) * 0.005;
+        self.mix_flux_mean += (mix - self.mix_flux_mean) * 0.005;
+        let kick_n = kick / self.kick_flux_mean.max(self.peaks[0].floor);
+        let mix_n = mix / self.mix_flux_mean.max(self.peaks[3].floor);
+        // Only above-average activity places beats: a breakdown's residue
+        // mustn't creep into the phase while the score decays.
+        let (kick_on, mix_on) = ((kick_n - 1.0).max(0.0), (mix_n - 1.0).max(0.0));
+        // Which band carries the beat: the one whose onsets fall at one phase
+        // of the beat (four-on-the-floor kicks), not spread over it (a
+        // syncopated bassline). Weighed only while the kick band plays (its
+        // activation averages ~1, ~0 in a breakdown), so a breakdown keeps
+        // the weight it had. ponytail: a two-band vote that assumes the kick
+        // band unless the mix wins (music with no low end never weighs it); a
+        // learned beat activation (AUDIO_ML M2) replaces it.
+        self.kick_level += (kick_n - self.kick_level) * 0.01;
+        let bpm = self.tracker.grid().bpm;
+        if bpm > 0.0 && self.kick_level > 0.5 {
+            self.beat_angle = (self.beat_angle + TAU * bpm / 60.0 / FPS) % TAU;
+            let turn = Complex::from_polar(1.0, -self.beat_angle);
+            for (f, on) in self.folds.iter_mut().zip([kick_on, mix_on]) {
+                f.0 = f.0 * FOLD_KEEP + turn * on;
+                f.1 = f.1 * FOLD_KEEP + on;
+            }
+            let [kick, mix] = self.folds.map(|(z, s)| z.norm() / s.max(1e-6));
+            let target = if kick >= mix { 1.0 } else { 0.0 };
+            self.kick_trust += (target - self.kick_trust) * 0.01;
+        }
+        let w = self.kick_trust;
+
+        let mut low = 0.0;
+        let total: f32 = self.mel_lin.iter().sum();
+        for (source, g) in [
+            (Source::Kick, KICK),
+            (Source::Snare, SNARE),
+            (Source::Hats, HATS),
+            (Source::Bass, BASS),
+            (Source::Other, OTHER),
+        ] {
+            let e: f32 = self
+                .centers
+                .iter()
+                .zip(&self.mel_lin)
+                .filter(|(c, _)| (g.lo..g.hi).contains(*c))
+                .map(|(_, e)| e)
+                .sum();
+            if source == Source::Bass {
+                low = e;
+            }
+            n.sources[source as usize].level = if silent || total <= 0.0 || e <= 0.0 {
+                0.0
+            } else {
+                (1.0 + 20.0 * (e / total).log10() / 30.0).clamp(0.0, 1.0)
+            };
+        }
+        // ponytail: a peak that halves in ~7 s — a slow AGC, not loudness.
+        self.mix_peak = rms.max(self.mix_peak * 0.999);
+        n.sources[Source::Mix as usize].level = if silent { 0.0 } else { rms / self.mix_peak };
+
+        // The bar's accent: low-end energy over its running mean. A bass note
+        // on the 1 outlasts the kick; flux barely sees it under the kick.
+        self.low_mean += (low - self.low_mean) * 0.005;
+        // The tempo from the whole mix, plus half the kick: in the mix a kick
+        // and an off-beat hat are one eighth-note pulse, where a beat and a
+        // half lines up as well as a beat (150 BPM read as 100). Not all of
+        // it, or a busy syncopated bassline sets the tempo. Centred, and only
+        // while the kick band plays, so a breakdown can't step the input.
+        // ponytail: a fixed half, tuned on synthetic patterns; M1's renders
+        // can tune it, M2's learned activation replaces it.
+        let kick_tempo = if self.kick_level > 0.5 {
+            0.5 * w * (kick_n - 1.0)
+        } else {
+            0.0
+        };
+        self.tracker.step(
+            mix_n + kick_tempo,
+            w * kick_on + (1.0 - w) * mix_on,
+            if self.kick_level > 0.5 { kick_on } else { 0.0 },
+            low / self.low_mean.max(1e-6),
+            fired[0] || fired[3],
+            silent,
+        );
+
+        n.grid = self.tracker.grid();
+        n.frame += 1;
+    }
+}
+
+/// Triangular mel filters over the FFT bins for this sample rate, and their
+/// centre frequencies. A band narrower than a bin takes its nearest bin.
+fn mel_bank(sample_rate: f32) -> (Vec<(usize, Vec<f32>)>, Vec<f32>) {
+    let to_mel = |f: f32| 2595.0 * (1.0 + f / 700.0).log10();
+    let to_hz = |m: f32| 700.0 * (10f32.powf(m / 2595.0) - 1.0);
+    let (lo, hi) = (to_mel(MEL_LO), to_mel(MEL_HI.min(sample_rate / 2.0)));
+    let edges: Vec<f32> = (0..MEL_BANDS + 2)
+        .map(|i| to_hz(lo + (hi - lo) * i as f32 / (MEL_BANDS + 1) as f32))
+        .collect();
+    let bin_hz = sample_rate / WIN as f32;
+    let filters = (0..MEL_BANDS)
+        .map(|b| {
+            let (l, c, r) = (edges[b], edges[b + 1], edges[b + 2]);
+            let first = (l / bin_hz).ceil() as usize;
+            let last = ((r / bin_hz).floor() as usize).min(WIN / 2);
+            let w: Vec<f32> = (first..=last)
+                .map(|k| {
+                    let f = k as f32 * bin_hz;
+                    let t = if f <= c {
+                        (f - l) / (c - l)
+                    } else {
+                        (r - f) / (r - c)
+                    };
+                    t.max(0.0)
+                })
+                .collect();
+            if w.iter().any(|&x| x > 0.0) {
+                (first, w)
+            } else {
+                (((c / bin_hz).round() as usize).min(WIN / 2), vec![1.0])
+            }
+        })
+        .collect();
+    (filters, edges[1..=MEL_BANDS].to_vec())
+}
