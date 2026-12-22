@@ -167,18 +167,22 @@ impl DecodeContext {
 
         let format = src.format();
         if self.scaler.as_ref().is_none_or(|(f, _)| *f != format) {
-            self.scaler = Some((
+            let mut scaler = Context::get(
                 format,
-                Context::get(
-                    format,
-                    src.width(),
-                    src.height(),
-                    Pixel::RGBA,
-                    src.width(),
-                    src.height(),
-                    Flags::BILINEAR,
-                )?,
-            ));
+                src.width(),
+                src.height(),
+                Pixel::RGBA,
+                src.width(),
+                src.height(),
+                Flags::BILINEAR,
+            )?;
+            set_colourspace(
+                &mut scaler,
+                src.color_space(),
+                src.color_range(),
+                src.height(),
+            );
+            self.scaler = Some((format, scaler));
         }
         let (_, scaler) = self.scaler.as_mut().expect("just built");
         scaler.run(src, scratch)?;
@@ -189,6 +193,43 @@ impl DecodeContext {
             #[cfg(target_os = "macos")]
             hardware: None,
         })
+    }
+}
+
+/// Tell swscale a stream's YUV matrix and range. Left alone it converts every
+/// stream as BT.601 limited, whatever its tags, so a BT.709 video (any HD
+/// clip, the engine's own recordings among them: kovvbojAV/kovvboj#67)
+/// decoded with its colours shifted. Untagged is BT.709 at HD and BT.601
+/// below, as players and the zero-copy path take it.
+fn set_colourspace(scaler: &mut Context, space: Space, range: ffmpeg::color::Range, height: u32) {
+    use ffmpeg::sys::{
+        SWS_CS_BT2020, SWS_CS_FCC, SWS_CS_ITU601, SWS_CS_ITU709, SWS_CS_SMPTE240M,
+        sws_getCoefficients, sws_setColorspaceDetails,
+    };
+    let matrix = match space {
+        Space::BT709 => SWS_CS_ITU709,
+        Space::FCC => SWS_CS_FCC,
+        Space::SMPTE240M => SWS_CS_SMPTE240M,
+        Space::BT2020NCL | Space::BT2020CL => SWS_CS_BT2020,
+        Space::Unspecified if height >= 720 => SWS_CS_ITU709,
+        _ => SWS_CS_ITU601,
+    };
+    let full = i32::from(range == ffmpeg::color::Range::JPEG);
+    // SAFETY: the context is live and ours; the coefficient table is static
+    // in libswscale. RGB output is full range. A source swscale can't apply
+    // details to (RGB in) returns an error, and keeps its defaults.
+    unsafe {
+        let table = sws_getCoefficients(matrix);
+        sws_setColorspaceDetails(
+            scaler.as_mut_ptr(),
+            table,
+            full,
+            table,
+            1,
+            0,
+            1 << 16,
+            1 << 16,
+        );
     }
 }
 
@@ -1067,6 +1108,49 @@ impl Drop for StreamDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The bug (kovvbojAV/kovvboj#67): swscale decoded every stream as BT.601,
+    /// so a BT.709 take, the engine's own recordings included, came back with
+    /// its colours shifted wherever frames go through it (every platform but
+    /// macOS's hardware path). A take made by the recorder decodes to what it
+    /// was sent. Needs ffmpeg to record; skipped where there's none.
+    #[test]
+    fn a_take_decodes_to_the_colour_it_was_recorded_in() {
+        use crate::output::recorder::{Recorder, RecorderCodec};
+        let ffmpeg = crate::ffmpeg_tool("ffmpeg");
+        if std::process::Command::new(&ffmpeg)
+            .arg("-version")
+            .output()
+            .is_err()
+        {
+            eprintln!("no ffmpeg, skipping the decode colour test");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("rj-decode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("take.mp4");
+        let (width, height) = (1920u32, 1080u32);
+        let mut take = Recorder::start(&path, width, height, 30.0, RecorderCodec::H264, None)
+            .expect("ffmpeg starts");
+        for _ in 0..10 {
+            take.encode_frame([200u8, 40, 220, 255].repeat((width * height) as usize));
+            std::thread::sleep(std::time::Duration::from_millis(33));
+        }
+        take.finish().expect("the take finishes");
+        // Off the zero-copy path, as every platform but macOS's hardware one.
+        let mut ctx = open_decode_context(&path, false).expect("opens");
+        let frame = ctx.decode_at_position(0.0, &mut -1).expect("a frame");
+        let _ = std::fs::remove_dir_all(&dir);
+        let centre = ((height / 2 * width + width / 2) * 4) as usize;
+        let rgb = &frame.data[centre..centre + 3];
+        let off = rgb
+            .iter()
+            .zip([220u8, 40, 200])
+            .map(|(a, b)| a.abs_diff(b))
+            .max();
+        assert!(off <= Some(4), "sent (220, 40, 200), decoded as {rgb:?}");
+    }
 
     #[test]
     fn identity_gbr_is_claimed_only_for_layouts_we_can_pack() {
