@@ -54,8 +54,8 @@ template. Don't weaken or remove a gate to make a change pass.
   (`cargo xtask file-size`).
 - Run a gate, read its pass line, then commit. Never chain a commit after a
   gate piped into `tail` or `echo`, which drops its exit status. Check that the
-  `gates: root` line names this checkout: give each worktree its own
-  `CARGO_TARGET_DIR`, because xtask bakes its root in at build time.
+  `gates: root` line names this checkout, and give each worktree its own
+  `CARGO_TARGET_DIR`: a shared one can run another checkout's version of xtask.
 - `RUSTJAY_GPU_TESTS=1` tests don't run in CI. If a change touches what they
   cover, run them and paste their output in the pull request.
 - A failing test is never rerun to make it pass: report its output verbatim and
