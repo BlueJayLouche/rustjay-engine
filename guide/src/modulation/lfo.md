@@ -43,7 +43,7 @@ The LFO phase advances freely based on wall-clock delta time — it does **not**
 
 ## Tap tempo
 
-On headless Pi setups without Ableton Link, use **Tap Tempo** in the Modulation web panel to set the BPM manually. Tap twice for an immediate estimate; subsequent taps refine the average over up to 8 intervals. The BPM display updates after each tap.
+On headless Pi setups without Ableton Link, use **Tap Tempo** in the Modulation web panel to set the BPM manually. Tap four times for a tempo (the display reads "Tap N more…" until then); later taps refine it, averaging the last 8 taps. With audio as the sync source, the tapped tempo also locks the beat grid's tempo and phase until the music drifts from it (see [Modulation](README.md#tap-tempo)).
 
 Tap tempo writes to `audio.bpm`, which `effective_bpm()` returns when the active sync source is *Audio*.
 

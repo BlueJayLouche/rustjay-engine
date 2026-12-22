@@ -72,7 +72,8 @@ const ALIGN_BARS: u32 = 4;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
     /// A tap marks a beat now; with a tempo (once there are enough taps) it also
-    /// holds that tempo until unlocked.
+    /// locks the grid's tempo and phase to the taps, through silence too, until
+    /// the music drifts from it (a sloppy tap, the wrong tempo) or `Lock(false)`.
     Tap(Option<f32>),
     /// The beat is now.
     Resync,
@@ -165,6 +166,11 @@ pub(crate) struct Tracker {
     conf: f32,
     held: Option<f32>,
     manual: bool,
+    /// The lock came from a tap: it lets go when the music drifts from it.
+    tapped: bool,
+    /// The last eight beats of a tapped lock, newest in bit 0: 1 where the
+    /// music's beat was off the tapped one.
+    drift: u8,
     lock_since: Option<u64>,
     relock_since: Option<u64>,
     /// Beat period in frames; 0 = no grid.
@@ -209,6 +215,8 @@ impl Tracker {
             conf: 0.0,
             held: None,
             manual: false,
+            tapped: false,
+            drift: 0,
             lock_since: None,
             relock_since: None,
             tau: 0.0,
@@ -328,6 +336,8 @@ impl Tracker {
             Command::Tap(tempo) => {
                 if let Some(t) = tempo.filter(|t| t.is_finite() && *t > 0.0) {
                     self.manual = true;
+                    self.tapped = true;
+                    self.drift = 0;
                     self.held = Some(t);
                     self.set_tau(t);
                 }
@@ -347,11 +357,13 @@ impl Tracker {
             }
             Command::Lock(true) if bpm > 0.0 => {
                 self.manual = true;
+                self.tapped = false;
                 self.held = Some(bpm);
                 self.set_tau(bpm);
             }
             Command::Lock(false) => {
                 self.manual = false;
+                self.tapped = false;
                 self.held = None;
                 self.lock_since = None;
                 self.relock_since = None;
@@ -571,9 +583,14 @@ impl Tracker {
     /// strongest frame near where a beat is expected. With no beat activity
     /// for two periods there's nothing to project, so the beat lands exactly
     /// one period on.
+    /// A held tempo by hand or tap keeps its phase too: the beat lands one
+    /// period on. A tap lets go once the music's own beat, where the score
+    /// peaks, is off it by an eighth of a beat on six of the last eight
+    /// beats (a sloppy tap, or the wrong tempo); a lock by hand never does.
     fn predict(&mut self) {
+        let flywheel = self.last_beat + self.tau as f64;
         if self.frame.saturating_sub(self.last_beat_act) as f32 > 2.0 * self.tau {
-            self.next_beat = Some(self.last_beat + self.tau as f64);
+            self.next_beat = Some(flywheel);
             return;
         }
         let (lo, hi) = self.window();
@@ -614,7 +631,27 @@ impl Tracker {
         } else {
             0.0
         };
-        self.next_beat = Some(self.frame as f64 + best as f64 + 1.0 + offset as f64);
+        let music = self.frame as f64 + best as f64 + 1.0 + offset as f64;
+        if self.manual && self.tapped {
+            // The music's beat within half a beat of the tapped one, unweighted.
+            let ahead = flywheel - self.frame as f64;
+            let half = self.tau as f64 / 2.0;
+            let peak = (0..span)
+                .filter(|i| ((*i as f64 + 1.0) - ahead).abs() <= half)
+                .max_by(|a, b| self.future[*a].total_cmp(&self.future[*b]));
+            if let Some(peak) = peak {
+                let off = ((peak as f64 + 1.0) - ahead).abs() > self.tau as f64 / 8.0;
+                self.drift = self.drift << 1 | off as u8;
+                if self.drift.count_ones() >= 6 {
+                    self.manual = false;
+                    self.tapped = false;
+                    self.held = None;
+                    self.lock_since = None;
+                    self.relock_since = None;
+                }
+            }
+        }
+        self.next_beat = Some(if self.manual { flywheel } else { music });
     }
 
     /// The beat predicted for `at` (fractional frames) has arrived.
