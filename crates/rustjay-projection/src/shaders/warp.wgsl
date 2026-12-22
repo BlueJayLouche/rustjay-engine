@@ -15,7 +15,8 @@ struct WarpParams {
     h_row2: vec4<f32>,
     // 1.0 = use homography (corner-pin), 0.0 = passthrough (mesh)
     use_homography: f32,
-    _pad0: f32,
+    // Scales colour, not alpha: 1.0 leaves it as it is.
+    gain: f32,
     _pad1: f32,
     _pad2: f32,
     // UV crop rect: [min_u, min_v, max_u, max_v]
@@ -54,5 +55,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let crop_max = params.uv_crop.zw;
     let size = crop_max - crop_min;
     let uv = in.uv * size + crop_min;
-    return textureSample(source_tex, source_sampler, uv);
+    let c = textureSample(source_tex, source_sampler, uv);
+    return vec4<f32>(c.rgb * params.gain, c.a);
 }
