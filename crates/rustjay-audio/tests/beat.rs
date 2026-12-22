@@ -47,6 +47,12 @@ const NO_KICK: Parts = Parts {
     bass_on_one: false,
     pad: false,
 };
+const KICK_ONLY: Parts = Parts {
+    hats: false,
+    clap: 0,
+    ..FULL
+};
+const KICK_HATS: Parts = Parts { clap: 0, ..FULL };
 const PAD: Parts = Parts {
     kick: false,
     hats: false,
@@ -280,6 +286,85 @@ fn fast_four_on_the_floor_keeps_its_tempo() {
     }
 }
 
+/// The tempo at the kick rate (or the claps', with no kick), with the grid's
+/// beats on the beats and not half of them, over a minute at each tempo.
+#[test]
+fn every_tempo_from_60_to_200_on_every_pattern() {
+    let mut cases = Vec::new();
+    for i in 0..=56 {
+        let bpm = 60.0 + 2.5 * i as f32;
+        cases.push(("full", FULL, bpm));
+        cases.push(("kick + hats", KICK_HATS, bpm));
+        // Below 90 a lone kick leaves half a second of digital silence,
+        // which stops the grid by design.
+        if bpm >= 90.0 {
+            cases.push(("kick only", KICK_ONLY, bpm));
+        }
+        if bpm >= 105.0 {
+            cases.push(("no kick", NO_KICK, bpm));
+        }
+    }
+    // A ratchet: these fail today, nothing else may, and one that passes
+    // comes off the list. The busy bassline repeats as well at 2:3 as the
+    // claps do at the beat (112.5 reads 75), and loosens the phase at 180.
+    const KNOWN: [(&str, f32); 2] = [("no kick", 112.5), ("no kick", 180.0)];
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let runs: Vec<_> = cases
+            .iter()
+            .map(|&(name, parts, bpm)| scope.spawn(move || sweep_case(name, parts, bpm)))
+            .collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    let wrong: Vec<String> = cases
+        .iter()
+        .zip(&results)
+        .filter_map(|(&(name, _, bpm), failed)| {
+            let known = KNOWN.contains(&(name, bpm));
+            match failed {
+                Some(f) if !known => Some(f.clone()),
+                None if known => Some(format!("{name} at {bpm} passes: take it off KNOWN")),
+                _ => None,
+            }
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "{} of {} cases:\n{}",
+        wrong.len(),
+        cases.len(),
+        wrong.join("\n")
+    );
+}
+
+fn sweep_case(name: &str, parts: Parts, bpm: f32) -> Option<String> {
+    let bars = (60.0 * bpm / 240.0).ceil() as u32;
+    let s = song(&[(bpm, bars, parts)], 0.5);
+    let r = run(&s.samples);
+    let truth: Vec<f32> = (0..bars * 4).map(|k| k as f32 * 60.0 / bpm).collect();
+    let (from, to) = (30.0, truth.last().unwrap() - 0.5);
+    let g = grid_at(&r, to);
+    let beats: Vec<f32> = r
+        .beats
+        .iter()
+        .copied()
+        .filter(|b| (from..to).contains(b))
+        .collect();
+    let on = beats
+        .iter()
+        .filter(|b| truth.iter().any(|t| (t - *b).abs() < 0.04))
+        .count();
+    let due = truth.iter().filter(|t| (from..to).contains(*t)).count();
+    let ok = (g.bpm / bpm - 1.0).abs() < 0.015 && on * 10 >= beats.len() * 9 && on * 10 >= due * 9;
+    (!ok).then(|| {
+        format!(
+            "{name} at {bpm}: {:.1} BPM, {on} of {} beats on a beat ({due} due), confidence {:.2}",
+            g.bpm,
+            beats.len(),
+            g.confidence
+        )
+    })
+}
+
 #[test]
 fn the_same_at_minus_40_db() {
     let loud = run(&song(&[(128.0, 16, FULL)], 0.5).samples);
@@ -419,6 +504,34 @@ fn a_grid_that_starts_again_after_a_pause_keeps_one_beat_a_period() {
         "{} beats in 16 bars, two {:.0} ms apart",
         beats.len(),
         closest * 1e3
+    );
+}
+
+#[test]
+fn silence_leaves_the_tempo_as_it_was() {
+    // The tempo comes back after a two-second gap, not at half time first.
+    let s = song(
+        &[(126.0, 16, FULL), (126.0, 1, SILENCE), (126.0, 16, FULL)],
+        0.5,
+    );
+    let r = run(&s.samples);
+    for i in 1..25 {
+        let t = s.starts[2] + 0.2 * i as f32;
+        let bpm = grid_at(&r, t).bpm;
+        assert!(
+            bpm == 0.0 || (bpm - 126.0).abs() < 2.0,
+            "{bpm} BPM {:.1} s after the gap",
+            t - s.starts[2]
+        );
+    }
+    // A stopped grid's tempo is still the music's, for a hand to lock.
+    let s = song(&[(126.0, 16, FULL), (126.0, 8, SILENCE)], 0.5);
+    let mut r = run(&s.samples);
+    r.analysis.command(Command::Lock(true));
+    let bpm = r.analysis.snapshot().grid.bpm;
+    assert!(
+        (bpm - 126.0).abs() < 2.0,
+        "locked {bpm} after the music stopped"
     );
 }
 

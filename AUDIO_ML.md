@@ -234,6 +234,21 @@ Decisions that came out of building it, each forced by a failing test in
   the gap between two tracks no longer locks a wrong tempo. Below 0.6,
   `stable_beat_phase()` is `NaN`, not 0.0: 0.7 then 0.0 read as a wrap and
   reset LFOs mid-beat at every dip (the second adversarial review).
+- **The metrical level is the beat band's, at the kick rate (60–200 BPM,
+  the user's call).** The comb with a prior at 120 confuses a tempo with ×½,
+  ×⅔, ×1.5 and ×2 of it: 2:3 locks at 150–197 BPM, double time at 60–77,
+  half time at 165–200 (rounds 3 and 4 of the review, each fix moving the
+  error to another pattern). So after the comb picks, the related tempos are
+  weighed by the band that carries the beat (the kick in four-on-the-floor:
+  fully periodic at its rate, half at a beat and a half or half a beat), and
+  the fastest that band repeats at nearly as well as any (0.9) is the tempo.
+  If that band isn't regular (comb < 0.5, a busy bassline) the tempo input
+  decides instead. `every_tempo_from_60_to_200_on_every_pattern` sweeps 198
+  cases as a ratchet: two no-kick cases fail today and are listed.
+- **Silence past 0.5 s stays out of the tempo history.** As zeros it stepped
+  the history (200 BPM kept after the music stopped, half time for 1.4 s
+  after a 2 s gap). Shorter silence, between the hits, stays in: skipping
+  every silent frame squeezed the synthetic patterns' gaps out of time.
 - **A stopped grid starts from now.** Restarting from its last beat before
   the stop fired every missed beat at once (192 beats in 16 bars after a
   minute's pause; the adversarial review found it).

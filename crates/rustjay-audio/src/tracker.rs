@@ -24,6 +24,12 @@ const MAX_LAG: usize = 400;
 /// History needed before the first tempo estimate.
 const MIN_FRAMES: usize = 300;
 const ESTIMATE_EVERY: u32 = 10;
+/// Tempos the comb mistakes for each other, as ratios to the estimate.
+const RELATED: [f32; 5] = [0.5, 2.0 / 3.0, 1.0, 1.5, 2.0];
+/// A faster level is the beat if the beat band repeats this well there.
+const LEVEL_MARGIN: f32 = 0.9;
+/// The beat band picks the level only if it repeats at least this well.
+const REGULAR: f32 = 0.5;
 /// How much of the tempo histogram survives each estimate.
 const HIST_KEEP: f32 = 0.85;
 
@@ -126,6 +132,8 @@ impl Ring {
 
 pub(crate) struct Tracker {
     act: Ring,
+    /// `beat_act`'s history: the band that carries the beat sets the level.
+    beat: Ring,
     accent: Ring,
     score: Ring,
     frame: u64,
@@ -137,6 +145,7 @@ pub(crate) struct Tracker {
     // Scratch, sized once.
     work: Vec<f32>,
     acf: Vec<f32>,
+    beat_acf: Vec<f32>,
     obs: Vec<f32>,
     hist: Vec<f32>,
     future: Vec<f32>,
@@ -171,6 +180,7 @@ impl Tracker {
     pub(crate) fn new() -> Self {
         Self {
             act: Ring::new(),
+            beat: Ring::new(),
             accent: Ring::new(),
             score: Ring::new(),
             frame: 0,
@@ -180,6 +190,7 @@ impl Tracker {
             quiet_frames: 0,
             work: vec![0.0; HIST],
             acf: vec![0.0; MAX_LAG + 1],
+            beat_acf: vec![0.0; MAX_LAG + 1],
             obs: vec![0.0; BINS],
             hist: vec![0.0; BINS],
             future: vec![0.0; HIST],
@@ -211,7 +222,15 @@ impl Tracker {
     /// anything hit; `silent` whether the input is.
     pub(crate) fn step(&mut self, act: f32, beat_act: f32, accent: f32, onset: bool, silent: bool) {
         self.frame += 1;
-        self.act.push(act);
+        self.quiet_frames = if silent { self.quiet_frames + 1 } else { 0 };
+        // Silence long enough to stop the grid isn't part of the tempo: as
+        // zeros it steps the history, which the autocorrelation reads as a
+        // period (200 BPM after the music stopped, half time after a gap).
+        // Shorter gaps, between the hits, are.
+        if self.quiet_frames <= SILENCE_FRAMES {
+            self.act.push(act);
+            self.beat.push(beat_act);
+        }
         self.accent.push(accent);
         if onset {
             self.last_onset = self.frame;
@@ -219,7 +238,6 @@ impl Tracker {
         if beat_act > 1.0 {
             self.last_beat_act = self.frame;
         }
-        self.quiet_frames = if silent { self.quiet_frames + 1 } else { 0 };
         if self.quiet_frames > SILENCE_FRAMES && !self.manual {
             self.stop();
         }
@@ -348,29 +366,12 @@ impl Tracker {
         if n < MIN_FRAMES {
             return;
         }
-        // Oldest first, lightly smoothed so a peak one frame off still lines up.
-        let mut mean = 0.0;
-        for i in 0..n {
-            let ago = n - 1 - i;
-            let x = 0.25 * self.act.ago(ago + 1)
-                + 0.5 * self.act.ago(ago)
-                + 0.25 * self.act.ago(ago.saturating_sub(1));
-            self.work[i] = x;
-            mean += x;
-        }
-        mean /= n as f32;
-        let w = &mut self.work[..n];
-        w.iter_mut().for_each(|x| *x -= mean);
-        let e0: f32 = w.iter().map(|x| x * x).sum();
-        if e0 <= 1e-9 {
+        if !autocorrelate(&self.act, &mut self.work, &mut self.acf) {
             self.conf *= 0.7;
             return;
         }
+        let beat_ok = autocorrelate(&self.beat, &mut self.work, &mut self.beat_acf);
         let max_lag = MAX_LAG.min(n - 1);
-        for l in 0..=max_lag {
-            let s: f32 = w[..n - l].iter().zip(&w[l..]).map(|(a, b)| a * b).sum();
-            self.acf[l] = s / e0 * n as f32 / (n - l) as f32;
-        }
         // How periodic at this lag: the autocorrelation over its first four
         // multiples, so a clap on 2 and 4 counts for the beat, not against it.
         let comb = |acf: &[f32], lag: f32| {
@@ -404,6 +405,36 @@ impl Tracker {
             0.0
         };
         self.est_bpm = BPM_MIN + (bi as f32 + offset) * BPM_STEP;
+        // The metrical level, by the band that carries the beat (the kick, in
+        // four-on-the-floor): of the tempos the comb mistakes for this one,
+        // the fastest at which that band repeats nearly as well as at any. A
+        // kick every beat repeats at its own rate, but only half as well a
+        // beat and a half on (2:3) or half a beat on (double time), and the
+        // prior alone halves 174.
+        let in_range = |b: f32| (BPM_MIN * 0.99..=BPM_MAX * 1.01).contains(&b);
+        let related = RELATED.map(|r| self.est_bpm * r);
+        let top = |acf: &[f32]| {
+            related
+                .iter()
+                .filter(|b| in_range(**b))
+                .map(|b| comb(acf, 60.0 * FPS / b))
+                .fold(0.0, f32::max)
+        };
+        // The beat band only if it's regular (a busy bassline isn't), else
+        // the tempo input itself.
+        let acf = if beat_ok && top(&self.beat_acf) >= REGULAR {
+            &self.beat_acf
+        } else {
+            &self.acf
+        };
+        let best = top(acf);
+        let level = related
+            .iter()
+            .filter(|b| in_range(**b) && comb(acf, 60.0 * FPS / **b) >= LEVEL_MARGIN * best)
+            .fold(0.0f32, |a, b| a.max(*b));
+        if level > 0.0 {
+            self.est_bpm = level.min(BPM_MAX);
+        }
         let raw = comb(&self.acf, 60.0 * FPS / self.est_bpm).min(1.0);
         self.conf = self.conf * 0.7 + raw * 0.3;
     }
@@ -627,6 +658,30 @@ fn fold(est: f32, held: f32) -> (f32, f32) {
         .map(|&r| (est / r, r))
         .min_by(|a, b| (a.0 - held).abs().total_cmp(&(b.0 - held).abs()))
         .unwrap_or((est, 1.0))
+}
+
+/// The normalised autocorrelation of `ring`, oldest first and lightly
+/// smoothed so a peak one frame off still lines up, into `acf`. False if the
+/// history is flat.
+fn autocorrelate(ring: &Ring, work: &mut [f32], acf: &mut [f32]) -> bool {
+    let n = ring.len;
+    let w = &mut work[..n];
+    for (i, x) in w.iter_mut().enumerate() {
+        let ago = n - 1 - i;
+        *x =
+            0.25 * ring.ago(ago + 1) + 0.5 * ring.ago(ago) + 0.25 * ring.ago(ago.saturating_sub(1));
+    }
+    let mean = w.iter().sum::<f32>() / n.max(1) as f32;
+    w.iter_mut().for_each(|x| *x -= mean);
+    let e0: f32 = w.iter().map(|x| x * x).sum();
+    if e0 <= 1e-9 {
+        return false;
+    }
+    for (l, a) in acf.iter_mut().enumerate().take(n) {
+        let s: f32 = w[..n - l].iter().zip(&w[l..]).map(|(a, b)| a * b).sum();
+        *a = s / e0 * n as f32 / (n - l) as f32;
+    }
+    true
 }
 
 fn lerp(v: &[f32], x: f32) -> f32 {
