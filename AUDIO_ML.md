@@ -254,14 +254,17 @@ Decisions that came out of building it, each forced by a failing test in
   grid's beats, while the synthetic breaks read ~0.5 and 3.3–5 (no bassline,
   no reverb). The user chose to ship without it: the breakbeat grooves, the
   busy no-kick bassline and a hats-only intro after a pause are ratchets in
-  `tests/beat.rs` (#344, #345). The tracker keeps the `pulse` input (the kick
+  `tests/beat.rs` (#344, #345); round 6 widened the class to 12/8 and 3/4
+  grooves whose kick doesn't mark every beat. The tracker keeps the `pulse` input (the kick
   while it plays) for the level correction. Real recordings: house 97% of
   beats at ≥ 0.6, a 142 BPM track 86% (but its beats-on-onsets is 0.89, an
   open question), the rest as before.
-- **A stop clears the tempo history, and silence holds the estimate.**
-  Frozen across a pause it brought the last track's tempo back and started
-  the grid on an intro's first (off-beat) hat; the estimate needs 4.5 s
-  (four periods at 60 BPM) so a cold start doesn't flip to half tempo.
+- **Five seconds of silence clears the tempo history; shorter silence holds
+  it, and the estimate.** Kept across a pause, the last track's tempo came
+  back and an intro's first (off-beat) hat started the grid; cleared at every
+  stop (0.5 s), a one-bar silence drop had no grid for 4.5 s after the drop.
+  The estimate needs 4.5 s (four periods at 60 BPM), so a cold start doesn't
+  flip to half tempo.
 - **A stopped grid starts from now.** Restarting from its last beat before
   the stop fired every missed beat at once (192 beats in 16 bars after a
   minute's pause; the adversarial review found it).

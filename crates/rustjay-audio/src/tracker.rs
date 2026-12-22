@@ -59,6 +59,9 @@ const FLYWHEEL_BEATS: u32 = 64;
 const SUPPORT_WINDOW: u32 = 72;
 /// Silent frames that stop the grid at once: 0.5 s.
 const SILENCE_FRAMES: u32 = 50;
+/// Silent frames that end a track: its tempo history goes. 5 s, longer than
+/// a silence drop of a bar or two.
+const PAUSE_FRAMES: u32 = 500;
 
 const BEATS_PER_BAR: u8 = 4;
 const ACCENT_KEEP: f32 = 0.85;
@@ -248,6 +251,14 @@ impl Tracker {
             self.act.push(act);
             self.pulse.push(pulse);
         }
+        // A pause, not a silence drop: the next music starts over. Kept across
+        // a pause, the last track's history brought its tempo back and started
+        // the grid on an intro's first (off-beat) hit; cleared at every stop,
+        // a one-bar silence drop had no grid for 4.5 s after it.
+        if self.quiet_frames == PAUSE_FRAMES {
+            self.act.clear();
+            self.pulse.clear();
+        }
         self.accent.push(accent);
         if onset {
             self.last_onset = self.frame;
@@ -367,11 +378,6 @@ impl Tracker {
         self.lock_since = None;
         self.relock_since = None;
         self.hist.fill(0.0);
-        // The next music starts over: kept across a pause, the last track's
-        // history brought its tempo back and restarted the grid on the
-        // intro's first (off-beat) hit.
-        self.act.clear();
-        self.pulse.clear();
     }
 
     /// The beat is now: the score's history is replaced by a grid through now,

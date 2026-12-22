@@ -108,11 +108,18 @@ fn hat(out: &mut [f32], at: usize, seed: &mut u32) {
     }
 }
 
-/// A step-sequenced groove: one string per drum, one character per 16th,
-/// `x` a hit; a bar is as many 16ths as the strings are long. Returns the
-/// samples and every beat (quarter note), in seconds.
-fn groove(bpm: f32, seconds: f32, kicks: &str, claps: &str, hats: &str) -> (Vec<f32>, Vec<f32>) {
-    let step = 60.0 / bpm / 4.0;
+/// A step-sequenced groove: one string per drum, one character per step
+/// (`per_beat` to a beat: 4 for 16ths, 3 for triplets), `x` a hit. Returns
+/// the samples and every beat, in seconds.
+fn groove(
+    bpm: f32,
+    seconds: f32,
+    per_beat: usize,
+    kicks: &str,
+    claps: &str,
+    hats: &str,
+) -> (Vec<f32>, Vec<f32>) {
+    let step = 60.0 / bpm / per_beat as f32;
     let steps = (seconds / step) as usize;
     let mut out = vec![0.0f32; ((seconds + 1.0) * SR) as usize];
     let mut seed = 1u32;
@@ -131,7 +138,9 @@ fn groove(bpm: f32, seconds: f32, kicks: &str, claps: &str, hats: &str) -> (Vec<
     }
     out.truncate((steps as f32 * step * SR) as usize);
     out.iter_mut().for_each(|s| *s *= 0.5);
-    let beats = (0..steps / 4).map(|k| k as f32 * 4.0 * step).collect();
+    let beats = (0..steps / per_beat)
+        .map(|k| (k * per_beat) as f32 * step)
+        .collect();
     (out, beats)
 }
 
@@ -431,59 +440,89 @@ fn sweep_case(name: &str, parts: Parts, bpm: f32, must_be_right: bool) -> Option
     })
 }
 
-/// Grooves beyond four-on-the-floor: never sure of a grid off the beat,
-/// where LFOs would snap between the hits. A ratchet: the known ones are sure
-/// and wrong today. A gate that rejected them rejected real house too (these
-/// synthetic drums are cleaner than any mix); M2's learned activation is the
-/// fix.
+/// Grooves where the kick doesn't mark every beat: never sure of a grid off
+/// the beat, where LFOs would snap between the hits. A ratchet: the known
+/// ones are sure and wrong today (#345). A gate that rejected them rejected
+/// real house too (these synthetic drums are cleaner than any mix); M2's
+/// learned activation is the fix.
 #[test]
 fn grooves_dont_snap_off_the_beat() {
-    const KNOWN: [(&str, f32); 5] = [
+    const KNOWN: [(&str, f32); 12] = [
         ("DnB two-step", 140.0),
         ("DnB two-step", 160.0),
         ("DnB two-step", 174.0),
         ("boom bap", 90.0),
         ("breakbeat", 130.0),
+        ("breakbeat", 100.0),
+        ("gallop", 140.0),
+        ("12/8", 60.0),
+        ("waltz", 90.0),
+        ("waltz", 96.0),
+        ("waltz", 150.0),
+        ("waltz", 165.0),
     ];
     let h8 = "x.x.x.x.x.x.x.x.";
     let dnb = ("x.........x.....", "....x.......x...", h8);
+    // 12/8: the kick on 1 and 3, the snare on 2 and 4, triplet hats.
+    let twelve = ("x.....x.....", "...x.....x..", "xxxxxxxxxxxx");
+    // 3/4: the kick on 1, claps on 2 and 3, off-beat hats.
+    let waltz = ("x...........", "....x...x...", "..x...x...x.");
     let cases = [
-        ("DnB two-step", 140.0, dnb),
-        ("DnB two-step", 160.0, dnb),
-        ("DnB two-step", 170.0, dnb),
-        ("DnB two-step", 174.0, dnb),
+        ("DnB two-step", 140.0, 4, dnb),
+        ("DnB two-step", 160.0, 4, dnb),
+        ("DnB two-step", 170.0, 4, dnb),
+        ("DnB two-step", 174.0, 4, dnb),
         (
             "boom bap",
             90.0,
+            4,
             ("x.....x...x.....", "....x.......x...", h8),
         ),
         (
             "breakbeat",
             130.0,
+            4,
             ("x.x.......xx....", "....x..x.x..x..x", h8),
+        ),
+        (
+            "breakbeat",
+            100.0,
+            4,
+            ("x..x......x.....", "....x.......x..x", h8),
+        ),
+        (
+            "gallop",
+            140.0,
+            4,
+            ("x..xx..xx..xx..x", "....x.......x...", h8),
         ),
         (
             "half-time",
             140.0,
+            4,
             ("x...............", "........x.......", h8),
         ),
         (
             "half-time",
             150.0,
+            4,
             ("x...............", "........x.......", h8),
         ),
-        (
-            "waltz",
-            90.0,
-            ("x...........", "....x...x...", "............"),
-        ),
+        ("12/8", 60.0, 3, twelve),
+        ("12/8", 66.0, 3, twelve),
+        ("12/8", 80.0, 3, twelve),
+        ("waltz", 90.0, 4, waltz),
+        ("waltz", 96.0, 4, waltz),
+        ("waltz", 120.0, 4, waltz),
+        ("waltz", 150.0, 4, waltz),
+        ("waltz", 165.0, 4, waltz),
     ];
     let failures: Vec<String> = std::thread::scope(|scope| {
         let runs: Vec<_> = cases
             .iter()
-            .map(|&(name, bpm, (k, c, h))| {
+            .map(|&(name, bpm, per_beat, (k, c, h))| {
                 scope.spawn(move || {
-                    let (samples, truth) = groove(bpm, 60.0, k, c, h);
+                    let (samples, truth) = groove(bpm, 60.0, per_beat, k, c, h);
                     let r = run(&samples);
                     let (off, sure) = confident_off(&r, &truth, 20.0, 59.0);
                     let known = KNOWN.contains(&(name, bpm));
@@ -701,6 +740,15 @@ fn silence_leaves_the_tempo_as_it_was() {
             t - s.starts[2]
         );
     }
+    // That gap is a silence drop: the drop is where the beat matters most,
+    // so the grid is back with it, not seconds later.
+    let drop = s.starts[2];
+    let back = r
+        .beats
+        .iter()
+        .filter(|b| (drop..drop + 2.0).contains(*b))
+        .count();
+    assert!(back >= 3, "{back} beats in the drop's first two seconds");
     // A stopped grid's tempo is still the music's, for a hand to lock.
     let s = song(&[(126.0, 16, FULL), (126.0, 8, SILENCE)], 0.5);
     let mut r = run(&s.samples);
