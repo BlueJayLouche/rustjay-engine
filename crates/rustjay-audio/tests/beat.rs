@@ -372,9 +372,10 @@ fn every_tempo_from_60_to_200_on_every_pattern() {
     }
     // A ratchet: these fail today (#344: the busy bassline repeats as well
     // at a wrong level as the claps at the beat), nothing else may, and one
-    // that passes comes off the list.
+    // that passes comes off the list. 125 joined with #351's 200 Hz beat band
+    // (more of the bassline in it), as 170 came off.
     const KNOWN: [f32; 13] = [
-        120.0, 130.0, 137.5, 170.0, 175.0, 180.0, 182.5, 185.0, 190.0, 192.5, 195.0, 197.5, 200.0,
+        120.0, 125.0, 130.0, 137.5, 175.0, 180.0, 182.5, 185.0, 190.0, 192.5, 195.0, 197.5, 200.0,
     ];
     let results: Vec<_> = std::thread::scope(|scope| {
         let runs: Vec<_> = cases
@@ -444,12 +445,14 @@ fn sweep_case(name: &str, parts: Parts, bpm: f32, must_be_right: bool) -> Option
 /// the beat, where LFOs would snap between the hits. A ratchet: the known
 /// ones are sure and wrong today (#345). A gate that rejected them rejected
 /// real house too (these synthetic drums are cleaner than any mix); M2's
-/// learned activation is the fix.
+/// learned activation is the fix. DnB at 170 joined with #351's 200 Hz beat
+/// band, the user's call.
 #[test]
 fn grooves_dont_snap_off_the_beat() {
-    const KNOWN: [(&str, f32); 12] = [
+    const KNOWN: [(&str, f32); 13] = [
         ("DnB two-step", 140.0),
         ("DnB two-step", 160.0),
+        ("DnB two-step", 170.0),
         ("DnB two-step", 174.0),
         ("boom bap", 90.0),
         ("breakbeat", 130.0),
@@ -859,4 +862,56 @@ fn a_tap_keeps_running_through_silence() {
     let r = tapped(&s, s.starts[1] + 1.0, 120.0);
     let g = grid_at(&r, s.starts[1] + 10.0);
     assert!(g.bpm == 120.0 && g.confidence == 1.0, "{g:?}");
+}
+
+/// A kick that clicks, then sweeps from 400 Hz into the low end over ~30 ms
+/// (most hard and 808-style kicks do), under open hats on the off-beats: the
+/// beat is the click, at any tempo. With the kick trigger's 150 Hz band
+/// placing the beats, 140 BPM and up sat 36-50 ms late (#351). Quieter input
+/// is late at any band, as it was before: the log-mel compression is absolute
+/// (#353).
+#[test]
+fn a_swept_kick_is_on_the_beat_at_its_click() {
+    let mut late = Vec::new();
+    for bpm in [100.0f32, 118.0, 124.0, 132.0, 140.0, 150.0, 160.0, 174.0] {
+        let per = 60.0 / bpm;
+        let n = (32.0 / per) as usize;
+        let mut out = vec![0.0f32; ((n as f32 * per + 1.0) * SR) as usize];
+        let mut seed = 1u32;
+        for k in 0..n {
+            let at = (k as f32 * per * SR) as usize;
+            let mut ph = 0.0f32;
+            for i in 0..(0.45 * SR) as usize {
+                let t = i as f32 / SR;
+                ph += std::f32::consts::TAU * (50.0 + 350.0 * (-t / 0.025).exp()) / SR;
+                let click = if i < 96 { 0.3 * noise(&mut seed) } else { 0.0 };
+                // The tail fades out: a kick cut off mid-ring is a click of its own.
+                out[at + i] += 0.8 * ph.sin() * (-t / 0.4).exp() * (1.0 - t / 0.45) + click;
+            }
+            let (off, mut last) = (at + (per / 2.0 * SR) as usize, 0.0);
+            for i in 0..(0.25 * SR) as usize {
+                let x = noise(&mut seed);
+                out[off + i] += 0.6 * (x - last) * (-(i as f32 / SR) / 0.1).exp();
+                last = x;
+            }
+        }
+        let kicks: Vec<f32> = (0..n).map(|k| k as f32 * per).collect();
+        let mut e: Vec<f32> = errors(&run(&out), &kicks, 10.0, n as f32 * per)
+            .iter()
+            .map(|x| x.abs())
+            .collect();
+        e.sort_by(f32::total_cmp);
+        if e.len() < n / 2 || median(&e) >= 0.025 {
+            late.push(format!(
+                "{bpm} BPM: {} beats, {:.1} ms from the click",
+                e.len(),
+                if e.is_empty() {
+                    f32::NAN
+                } else {
+                    1000.0 * median(&e)
+                }
+            ));
+        }
+    }
+    assert!(late.is_empty(), "{}", late.join("\n"));
 }

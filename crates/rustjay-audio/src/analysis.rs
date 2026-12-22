@@ -5,8 +5,8 @@
 //! Frames are 1024 samples (Hann) every `sample_rate / 100` samples, whatever
 //! the rate. Features are 80 log-mel bands, `ln(1 + mel(|X|))`, with the
 //! filterbank built for the actual rate. The beat activation is spectral flux
-//! (the rise in each band, summed): full-band plus the kick band, each over
-//! its own running mean, so it reads the same at any volume.
+//! (the rise in each band, summed): full-band plus the low band to 200 Hz,
+//! each over its own running mean.
 
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -112,6 +112,11 @@ struct Group {
 }
 
 const KICK: Group = Group { lo: 0.0, hi: 150.0 };
+/// The low band that places beats. A swept kick (most hard and 808-style
+/// ones) starts high, and its body reaches 150 Hz 30-50 ms after its click.
+/// Up to 250 Hz took in a bassline's harmonics (an off-beat bass locked a
+/// render off the beat); up to 180 Hz still missed the sweep.
+const BEAT_LOW: Group = Group { lo: 0.0, hi: 200.0 };
 const SNARE: Group = Group {
     lo: 1_000.0,
     hi: 4_000.0,
@@ -144,6 +149,8 @@ pub struct Analysis {
     prev_log_mel: Vec<f32>,
     /// Kick, snare, hats, mix: flux onsets.
     peaks: [Peaks; 4],
+    /// The floor under the beats' low-band flux, as `peaks` has.
+    low_floor: f32,
     mix_flux_mean: f32,
     kick_flux_mean: f32,
     /// Kick and mix onsets folded onto the beat period: each leaky sum of
@@ -173,6 +180,7 @@ impl Analysis {
                 .count()
                 .max(1) as f32
         };
+        let low_floor = floor(BEAT_LOW);
         let peaks = [
             Peaks::new(0.10, floor(KICK)),
             Peaks::new(0.08, floor(SNARE)),
@@ -203,6 +211,7 @@ impl Analysis {
             log_mel: vec![0.0; MEL_BANDS],
             prev_log_mel: vec![0.0; MEL_BANDS],
             peaks,
+            low_floor,
             mix_flux_mean: 0.0,
             kick_flux_mean: 0.0,
             folds: [(Complex::new(0.0, 0.0), 0.0); 2],
@@ -286,6 +295,9 @@ impl Analysis {
             flux(HATS, self),
             flux(all, self),
         ];
+        // The beats' low band, past the kick trigger's: with the trigger's
+        // band the grid sat ~50 ms late whenever it placed the beats (#351).
+        let low_flux = flux(BEAT_LOW, self);
         std::mem::swap(&mut self.log_mel, &mut self.prev_log_mel);
 
         let n = &mut self.snapshot;
@@ -299,10 +311,10 @@ impl Analysis {
         }
 
         // Each activation over its own running mean: volume-independent.
-        let (kick, mix) = (fluxes[0], fluxes[3]);
+        let (kick, mix) = (low_flux, fluxes[3]);
         self.kick_flux_mean += (kick - self.kick_flux_mean) * 0.005;
         self.mix_flux_mean += (mix - self.mix_flux_mean) * 0.005;
-        let kick_n = kick / self.kick_flux_mean.max(self.peaks[0].floor);
+        let kick_n = kick / self.kick_flux_mean.max(self.low_floor);
         let mix_n = mix / self.mix_flux_mean.max(self.peaks[3].floor);
         // Only above-average activity places beats: a breakdown's residue
         // mustn't creep into the phase while the score decays.

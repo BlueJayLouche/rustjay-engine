@@ -276,7 +276,23 @@ Decisions that came out of building it, each forced by a failing test in
 - **Volume independence comes from two places:** the per-activation running
   mean and the log-mel compression. Either alone kept beat timing identical at
   −40 dB, so the volume test also compares kick-onset counts, which an
-  absolute onset threshold breaks.
+  absolute onset threshold breaks. **Not on real material (#353):** the
+  compression is absolute, `ln(1 + e)`, and it's near-linear on quiet input,
+  where a swept kick's flux follows its sub. A render's beats moved with
+  ±10 dB. Two level-relative compressions were tried in #351 and dropped:
+  one made bright loud mixes late; the other cost the held-out eval set.
+- **The beats' low band reaches 200 Hz; the Kick trigger's stays at 150**
+  (#351, found on the first M1 renders). A swept kick (most hard and
+  808-style ones) starts high, and its body reaches 150 Hz 30–50 ms after its
+  click. Wherever the low band placed the beats, the grid sat ~50 ms late.
+  Up to 250 Hz takes in a bassline's harmonics, and an off-beat bass locked a
+  render off the beat; up to 180 Hz still misses the sweep.
+  - Results:
+    - Dev renders: beat F 0.74 → 0.83 (proggy-s1 0.67 → 0.97).
+    - Held-out eval set: level, 0.77 → 0.76.
+    - Real recordings: beats-on-onsets up on 3 of 5, the other 2 level.
+  - Synthetic: DnB at 170 and no-kick at 125 joined the known lists; no-kick
+    at 170 came off.
 - **`AudioState.bpm` keeps the last tempo when the grid stops**, so
   tempo-synced LFOs carry on; `tempo_confidence` reading 0 is the "stopped"
   signal. `stable_beat_phase()` uses the audio phase at confidence ≥ 0.6.
