@@ -270,6 +270,11 @@ fn hand_over(
     frames.try_send(frame)
 }
 
+/// The frame colour a take is tagged with: BT.709 primaries and matrix,
+/// limited range, sRGB transfer.
+const BT709_SRGB: &str =
+    "setparams=color_primaries=bt709:color_trc=iec61966-2-1:colorspace=bt709:range=tv";
+
 impl Recorder {
     /// Start recording to `path`.
     ///
@@ -361,6 +366,18 @@ impl Recorder {
                 cmd.args(codec.ffmpeg_args());
             }
         }
+        // BT.709, converted to and tagged, for every codec: ffmpeg's default is
+        // BT.601 left untagged, and players decode untagged HD as BT.709, so a
+        // take played back with magentas paler and darks greyer than live
+        // (kovvbojAV/kovvboj#67). The frames are sRGB, so that's the transfer.
+        // Tagged on the frames too: ffmpeg 7 on takes a stream's colour from
+        // its frames over these options.
+        cmd.args([
+            "-vf",
+            &format!("scale=out_color_matrix=bt709:out_range=tv,{BT709_SRGB}"),
+        ])
+        .args(["-colorspace", "bt709", "-color_primaries", "bt709"])
+        .args(["-color_trc", "iec61966-2-1", "-color_range", "tv"]);
         cmd.args(["-fps_mode", "cfr", "-r"])
             .arg(format!("{}", fps))
             .arg("-an");
@@ -909,6 +926,71 @@ impl Recorder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The bug (kovvbojAV/kovvboj#67): frames went to YUV through ffmpeg's
+    /// default BT.601 matrix into an untagged file, and players decode
+    /// untagged HD as BT.709, so a take played back with magentas paler and
+    /// darks greyer than live. A take now decodes, as a player decodes it (by
+    /// its tags, or BT.709 without), to the colour it was sent. Needs ffmpeg;
+    /// skipped where there's none.
+    #[test]
+    fn a_take_plays_back_in_the_colour_it_was_sent() {
+        let ffmpeg = crate::ffmpeg_tool("ffmpeg");
+        if Command::new(&ffmpeg).arg("-version").output().is_err() {
+            eprintln!("no ffmpeg, skipping the recording colour test");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("rj-colour-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("colour.mp4");
+        let (width, height) = (1920, 1080);
+        let mut take = Recorder::start(&path, width, height, 30.0, RecorderCodec::H264, None)
+            .expect("ffmpeg starts");
+        // Magenta, which BT.601 read as BT.709 turns to (233, 66, 204).
+        let magenta = [200u8, 40, 220, 255]; // BGRA of (220, 40, 200)
+        for _ in 0..10 {
+            take.encode_frame(magenta.repeat((width * height) as usize));
+            std::thread::sleep(std::time::Duration::from_millis(33));
+        }
+        take.finish().expect("the take finishes");
+        let tag = |entry: &str| {
+            let out = Command::new(crate::ffmpeg_tool("ffprobe"))
+                .args(["-v", "error", "-select_streams", "v:0", "-show_entries"])
+                .arg(format!("stream={entry}"))
+                .args(["-of", "csv=p=0"])
+                .arg(&path)
+                .output()
+                .expect("ffprobe");
+            let tag = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            (!tag.is_empty() && tag != "unknown").then_some(tag)
+        };
+        assert_eq!(
+            tag("color_transfer").as_deref(),
+            Some("iec61966-2-1"),
+            "tagged as the sRGB frames it holds"
+        );
+        let matrix = tag("color_space").unwrap_or("bt709".into());
+        let range = tag("color_range").unwrap_or("tv".into());
+        let decoded = Command::new(&ffmpeg)
+            .args(["-v", "error", "-i"])
+            .arg(&path)
+            .arg("-vf")
+            .arg(format!(
+                "scale=in_color_matrix={matrix}:in_range={range},format=rgb24,crop=2:2:960:540"
+            ))
+            .args(["-frames:v", "1", "-f", "rawvideo", "-"])
+            .output()
+            .expect("ffmpeg decodes");
+        let _ = std::fs::remove_dir_all(&dir);
+        let rgb = &decoded.stdout[..3];
+        let off = rgb
+            .iter()
+            .zip([220u8, 40, 200])
+            .map(|(a, b)| a.abs_diff(b))
+            .max();
+        assert!(off <= Some(4), "sent (220, 40, 200), plays back as {rgb:?}");
+    }
 
     /// A take never gets a name a file on disk, or a live recording, already
     /// has: a restart in the same second used to open the same files with
