@@ -69,9 +69,14 @@ impl AudioAnalyzer {
         self.fft_size
     }
 
-    /// Takes effect the next time the stream is started.
+    /// Takes effect the next time the stream is started. A size not in
+    /// [`FFT_SIZES`] is ignored: the REST API passes one through unchecked.
     pub fn set_fft_size(&mut self, size: usize) {
-        self.fft_size = size;
+        if FFT_SIZES.contains(&size) {
+            self.fft_size = size;
+        } else {
+            log::warn!("[Audio] ignoring FFT size {size} (valid: {FFT_SIZES:?})");
+        }
     }
 
     pub fn start(&mut self) -> anyhow::Result<String> {
@@ -319,6 +324,18 @@ mod tests {
             snapshot,
             at: Instant::now(),
         });
+    }
+
+    #[test]
+    fn only_a_listed_fft_size_is_taken() {
+        // The REST API passes the size through unchecked; 0 never fills a frame.
+        let mut a = AudioAnalyzer::new();
+        for bad in [0, 1000, usize::MAX] {
+            a.set_fft_size(bad);
+            assert_eq!(a.fft_size(), DEFAULT_FFT_SIZE, "{bad}");
+        }
+        a.set_fft_size(2048);
+        assert_eq!(a.fft_size(), 2048);
     }
 
     #[test]
