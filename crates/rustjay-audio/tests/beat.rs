@@ -20,6 +20,8 @@ struct Parts {
     bass_on_one: bool,
     /// Stationary noise: loud, but no onsets.
     pad: bool,
+    /// A 55 Hz saw note on every off-beat: house's bass, in the kick band.
+    offbeat_bass: bool,
 }
 
 const FULL: Parts = Parts {
@@ -29,6 +31,7 @@ const FULL: Parts = Parts {
     bassline: false,
     bass_on_one: false,
     pad: false,
+    offbeat_bass: false,
 };
 const HATS_ONLY: Parts = Parts {
     kick: false,
@@ -37,6 +40,7 @@ const HATS_ONLY: Parts = Parts {
     bassline: false,
     bass_on_one: false,
     pad: false,
+    offbeat_bass: false,
 };
 /// No kick: the claps carry the beat, over a syncopated bassline.
 const NO_KICK: Parts = Parts {
@@ -46,6 +50,7 @@ const NO_KICK: Parts = Parts {
     bassline: true,
     bass_on_one: false,
     pad: false,
+    offbeat_bass: false,
 };
 const KICK_ONLY: Parts = Parts {
     hats: false,
@@ -53,6 +58,10 @@ const KICK_ONLY: Parts = Parts {
     ..FULL
 };
 const KICK_HATS: Parts = Parts { clap: 0, ..FULL };
+const OFFBEAT_BASS: Parts = Parts {
+    offbeat_bass: true,
+    ..FULL
+};
 const PAD: Parts = Parts {
     kick: false,
     hats: false,
@@ -60,6 +69,7 @@ const PAD: Parts = Parts {
     bassline: false,
     bass_on_one: false,
     pad: true,
+    offbeat_bass: false,
 };
 const SILENCE: Parts = Parts {
     kick: false,
@@ -68,6 +78,7 @@ const SILENCE: Parts = Parts {
     bassline: false,
     bass_on_one: false,
     pad: false,
+    offbeat_bass: false,
 };
 
 struct Song {
@@ -211,6 +222,15 @@ fn song(sections: &[(f32, u32, Parts)], gain: f32) -> Song {
             if parts.hats {
                 // Offbeats.
                 hat(&mut out, ((t + beat / 2.0) * SR) as usize, &mut seed);
+            }
+            if parts.offbeat_bass {
+                let at = ((t + beat / 2.0) * SR) as usize;
+                for i in 0..(0.45 * beat * SR) as usize {
+                    let tt = i as f32 / SR;
+                    let w = std::f32::consts::TAU * 55.0 * tt;
+                    let saw: f32 = (1..=6).map(|h| (w * h as f32).sin() / h as f32).sum();
+                    out[at + i] += 0.2 * saw * (tt / 0.003).min(1.0) * (-tt / 0.12).exp();
+                }
             }
         }
         t0 += len;
@@ -369,12 +389,19 @@ fn every_tempo_from_60_to_200_on_every_pattern() {
         if bpm >= 105.0 {
             cases.push(("no kick", NO_KICK, bpm, false));
         }
+        cases.push(("off-beat bass", OFFBEAT_BASS, bpm, true));
     }
     // A ratchet: these fail today (#344: the busy bassline repeats as well
     // at a wrong level as the claps at the beat), nothing else may, and one
     // that passes comes off the list.
     const KNOWN: [f32; 13] = [
         120.0, 130.0, 137.5, 170.0, 175.0, 180.0, 182.5, 185.0, 190.0, 192.5, 195.0, 197.5, 200.0,
+    ];
+    // And these lock on the off-beat (#356): the bass's sustained notes ripple
+    // in the kick band, so the beat activation itself leans off the beat.
+    const KNOWN_OFFBEAT: [f32; 19] = [
+        60.0, 67.5, 70.0, 72.5, 82.5, 85.0, 87.5, 92.5, 95.0, 112.5, 125.0, 127.5, 137.5, 140.0,
+        152.5, 165.0, 167.5, 177.5, 180.0,
     ];
     let results: Vec<_> = std::thread::scope(|scope| {
         let runs: Vec<_> = cases
@@ -389,7 +416,8 @@ fn every_tempo_from_60_to_200_on_every_pattern() {
         .iter()
         .zip(&results)
         .filter_map(|(&(name, _, bpm, _), failed)| {
-            let known = name == "no kick" && KNOWN.contains(&bpm);
+            let known = (name == "no kick" && KNOWN.contains(&bpm))
+                || (name == "off-beat bass" && KNOWN_OFFBEAT.contains(&bpm));
             match failed {
                 Some(f) if !known => Some(f.clone()),
                 None if known => Some(format!("{name} at {bpm} passes: take it off KNOWN")),
