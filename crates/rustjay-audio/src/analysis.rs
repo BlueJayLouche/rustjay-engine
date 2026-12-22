@@ -254,6 +254,14 @@ impl Analysis {
         &self.snapshot
     }
 
+    /// The latest frame's 80 log-mel bands, `ln(1 + mel(|X|))`: what a learned
+    /// activation reads (AUDIO_ML M2), and what rustjay-audio-model's
+    /// `features.py` has to match.
+    pub fn log_mel_frame(&self) -> &[f32] {
+        // Swapped into `prev_log_mel` at the end of each frame.
+        &self.prev_log_mel
+    }
+
     fn analyse(&mut self) {
         // `pos` is the oldest sample.
         let mut energy = 0.0;

@@ -3,12 +3,13 @@
 //! ```text
 //! cargo run -p rustjay-audio --release --example listen -- "BlackHole 2ch" [seconds]
 //! cargo run -p rustjay-audio --release --example listen -- --file take.f32 [sample_rate]
+//! cargo run -p rustjay-audio --release --example listen -- --mel take.f32 sample_rate mel.f32
 //! ```
 //!
 //! Live, it reads the grid at 60 Hz as the engine does, and prints each beat
 //! as it's seen. A file is raw mono f32le (`ffmpeg -i x -f f32le -ac 1 -ar
 //! 48000 take.f32`); it prints CSV: each beat, and each Kick, Snare and Hats
-//! onset, by time.
+//! onset, by time. `--mel` writes each frame's 80 log-mel bands as f32le.
 
 use rustjay_audio::AudioAnalyzer;
 use rustjay_audio::analysis::{Analysis, FPS, Source};
@@ -19,8 +20,11 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--file") => file(&args[1], args.get(2).map_or(Ok(48_000.0), |s| s.parse())?),
+        Some("--mel") if args.len() == 4 => mel(&args[1], args[2].parse()?, &args[3]),
         Some(device) => live(device, args.get(1).map_or(Ok(60), |s| s.parse())?),
-        None => anyhow::bail!("usage: listen <device> [seconds] | --file <take.f32> [rate]"),
+        None => anyhow::bail!(
+            "usage: listen <device> [seconds] | --file <take.f32> [rate] | --mel <take.f32> <rate> <out.f32>"
+        ),
     }
 }
 
@@ -80,4 +84,23 @@ fn file(path: &str, sample_rate: f32) -> anyhow::Result<()> {
         last = s;
     }
     Ok(())
+}
+
+fn mel(path: &str, sample_rate: f32, out: &str) -> anyhow::Result<()> {
+    let bytes = std::fs::read(path)?;
+    let (chunks, _) = bytes.as_chunks::<4>();
+    let samples: Vec<f32> = chunks.iter().map(|b| f32::from_le_bytes(*b)).collect();
+    let mut analysis = Analysis::new(sample_rate);
+    let mut mel = Vec::new();
+    for block in samples.chunks((sample_rate / FPS).round() as usize) {
+        if analysis.push(block) > 0 {
+            mel.extend(
+                analysis
+                    .log_mel_frame()
+                    .iter()
+                    .flat_map(|x| x.to_le_bytes()),
+            );
+        }
+    }
+    Ok(std::fs::write(out, mel)?)
 }
