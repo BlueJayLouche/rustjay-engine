@@ -676,9 +676,8 @@ fn stops_after_16_unsupported_bars() {
     );
 }
 
-/// Room tone and hiss: white noise, and brown (low-heavy) noise, at `db` dBFS RMS.
-fn steady_noise(seconds: f32, brown: bool, db: f32) -> Vec<f32> {
-    let mut seed = 3u32;
+/// Room tone and hiss: white noise, or brown (low-heavy), at `db` dBFS RMS.
+fn steady_noise(seconds: f32, brown: bool, db: f32, mut seed: u32) -> Vec<f32> {
     let mut acc = 0.0f32;
     let mut out: Vec<f32> = (0..(seconds * SR) as usize)
         .map(|_| {
@@ -702,44 +701,30 @@ fn tone(seconds: f32, hz: f64, db: f32) -> Vec<f32> {
 }
 
 #[test]
-fn steady_noise_fires_no_onsets() {
-    for brown in [false, true] {
-        for db in [-50.0, -40.0, -20.0] {
-            let s = steady_noise(31.0, brown, db);
-            // From the second second: the noise starting is an onset.
-            let mut r = run(&s[..SR as usize]);
-            let before = r.analysis.snapshot().sources.map(|x| x.onsets);
-            feed(&mut r, &s[SR as usize..]);
-            let o = r.analysis.snapshot().sources.map(|x| x.onsets);
-            let n = |src: Source| o[src as usize] - before[src as usize];
-            let what = if brown { "brown" } else { "white" };
-            // Up to 5 Kick onsets here; main fired 17 at -50 dBFS, ~200 louder.
-            assert!(
-                n(Source::Kick) <= 8,
-                "{what} noise at {db} dBFS: {} Kick onsets in 30 s",
-                n(Source::Kick)
-            );
-            let rest = [Source::Snare, Source::Hats, Source::Mix].map(n);
-            assert_eq!(
-                rest, [0; 3],
-                "{what} noise at {db} dBFS: Snare, Hats, Mix onsets in 30 s"
-            );
-        }
-    }
-}
-
-#[test]
 fn steady_noise_starts_no_grid() {
     // Its beats would fire through a pause between tracks, at any confidence.
-    for brown in [false, true] {
-        for db in [-50.0, -40.0, -20.0] {
-            let r = run(&steady_noise(60.0, brown, db));
-            let ran = r.grids.iter().filter(|g| g.bpm > 0.0).count();
-            let what = if brown { "brown" } else { "white" };
-            assert_eq!(
-                ran, 0,
-                "{what} noise at {db} dBFS ran a grid for {ran} frames"
-            );
+    // From the analyser's start, and after a set and a 6 s pause.
+    let mut set = song(&[(126.0, 16, FULL)], 0.5).samples;
+    set.extend(vec![0.0; (6.0 * SR) as usize]);
+    let from = set.len() / 480;
+    for seed in 1..=8 {
+        for brown in [false, true] {
+            for db in [-50.0, -40.0, -20.0] {
+                let what = if brown { "brown" } else { "white" };
+                let quiet = steady_noise(60.0, brown, db, seed);
+                let r = run(&quiet);
+                let ran = r.grids.iter().filter(|g| g.bpm > 0.0).count();
+                assert_eq!(
+                    ran, 0,
+                    "{what} noise (seed {seed}) at {db} dBFS ran a grid for {ran} frames"
+                );
+                let r = run(&[set.as_slice(), &quiet].concat());
+                let ran = r.grids[from..].iter().filter(|g| g.bpm > 0.0).count();
+                assert_eq!(
+                    ran, 0,
+                    "after a set, {what} noise (seed {seed}) at {db} dBFS ran a grid for {ran} frames"
+                );
+            }
         }
     }
 }

@@ -37,9 +37,9 @@ const HIST_KEEP: f32 = 0.85;
 
 /// Confidence below which the tempo isn't followed (a breakdown keeps what it had).
 const FOLLOW_CONF: f32 = 0.2;
-/// A stopped grid starts again only after this many onsets in the last ~5 s:
-/// noise and steady tones (hum, a sub-bass drone) make the tempo comb score,
-/// but no onsets.
+/// A stopped grid starts again only after this many clear hits in the last
+/// ~5 s: steady noise, hum and pure tones make the tempo comb score, but no
+/// clear hits. (A buzzing drone makes them: #358.)
 const START_HITS: f32 = 4.0;
 /// How much of the onset count survives a frame: ~5 s.
 const HITS_KEEP: f32 = 1.0 - 1.0 / 500.0;
@@ -162,7 +162,7 @@ pub(crate) struct Tracker {
     /// The last frame with beat activity to follow.
     last_beat_act: u64,
     quiet_frames: u32,
-    /// A leaky count of onsets (`hit`s): ~how many in the last 5 s.
+    /// A leaky count of clear hits: ~how many in the last 5 s.
     hits: f32,
     // Scratch, sized once.
     work: Vec<f32>,
@@ -252,8 +252,8 @@ impl Tracker {
     /// every beat (the kick while it plays, else 0): regular, it sets the
     /// metrical level, and it's the only thing the grid is sure of.
     /// `accent` marks a downbeat; `onset` says whether anything hit, `hit`
-    /// whether it was an onset to report (one that noise doesn't make);
-    /// `silent` whether the input is.
+    /// whether it hit clearly (as steady noise rarely does); `silent` whether
+    /// the input is.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn step(
         &mut self,
@@ -283,6 +283,7 @@ impl Tracker {
         if self.quiet_frames == PAUSE_FRAMES {
             self.act.clear();
             self.pulse.clear();
+            self.hits = 0.0;
         }
         self.accent.push(accent);
         if onset {

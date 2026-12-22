@@ -62,9 +62,10 @@ pub struct Snapshot {
 }
 
 /// Onsets in one activation: a local peak that clears its running mean,
-/// at two heights. Twice the mean is enough to tell the tracker a beat landed
-/// on something. An onset to report clears `strict` times it: steady noise
-/// fluctuates, and its peaks clear twice its mean several times a second.
+/// at two heights. Twice the mean is an onset. `strict` times it is a hit the
+/// tracker may start a grid on: steady noise's peaks clear twice its mean
+/// several times a second, but rarely `strict` times. (A stricter onset to
+/// report cost real hits in dense music, whose hits raise the mean.)
 struct Peaks {
     prev: f32,
     prev2: f32,
@@ -176,14 +177,14 @@ impl Analysis {
                 .count()
                 .max(1) as f32
         };
-        // The kick band's mel bands are one or two FFT bins wide, so its flux
-        // swings furthest on noise: on white or brown noise its peaks clear
-        // 4x its mean ~100 times a minute, 6x a few times. The wider bands'
-        // peaks don't clear 3x.
+        // Hits come from the kick band and the mix. The kick band's mel bands
+        // are one or two FFT bins wide, so its flux swings furthest on noise:
+        // on white or brown noise its peaks clear 4x its mean ~100 times a
+        // minute, 6x a few times. The mix's don't clear 3x.
         let peaks = [
             Peaks::new(0.10, floor(KICK), 6.0),
-            Peaks::new(0.08, floor(SNARE), 3.0),
-            Peaks::new(0.05, floor(HATS), 3.0),
+            Peaks::new(0.08, floor(SNARE), f32::INFINITY),
+            Peaks::new(0.05, floor(HATS), f32::INFINITY),
             Peaks::new(
                 0.05,
                 floor(Group {
@@ -301,7 +302,7 @@ impl Analysis {
         for (i, (p, f)) in self.peaks.iter_mut().zip(fluxes).enumerate() {
             let source = [Source::Kick, Source::Snare, Source::Hats, Source::Mix][i] as usize;
             fired[i] = p.step(f);
-            if fired[i][1] {
+            if fired[i][0] {
                 n.sources[source].onsets = n.sources[source].onsets.wrapping_add(1);
             }
         }
@@ -387,7 +388,9 @@ impl Analysis {
             if self.kick_level > 0.5 { kick_on } else { 0.0 },
             low / self.low_mean.max(1e-6),
             fired[0][0] || fired[3][0],
-            fired[0][1] || fired[3][1],
+            // Not in the first second: the onset means start from nothing, so
+            // the first second of noise is all hits.
+            (fired[0][1] || fired[3][1]) && n.frame >= FPS as u64,
             silent,
         );
 

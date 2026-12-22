@@ -210,8 +210,8 @@ impl AudioAnalyzer {
     /// one).
     ///
     /// `audio.beat` is true when the beat counter moved since the last call,
-    /// at any confidence: the grid runs on for up to 16 bars with no beat in
-    /// the music. When the grid or the analyser stops, `audio.bpm` keeps the last tempo
+    /// at any confidence (see `AudioState::beat`). When the grid or the
+    /// analyser stops, `audio.bpm` keeps the last tempo
     /// so tempo-synced LFOs carry on, and `tempo_confidence` reads 0.
     pub fn read_grid(&self, audio: &mut AudioState) {
         let tap = audio.last_tap_time.to_bits();

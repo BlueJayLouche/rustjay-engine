@@ -15,9 +15,9 @@ pub struct AudioState {
     /// Overall volume level (0–1).
     pub volume: f32,
     /// True if a beat fell since the last frame. Fires on every beat of a
-    /// running grid, including the up-to-16 bars it runs on with no beat in
-    /// the music (a breakdown, a pause on a noisy input) while
-    /// `tempo_confidence` falls: check that too for beats you need sure.
+    /// running grid at any confidence, including bars with no beat in the
+    /// music: up to 16 through a breakdown or a pause on a noisy input, while
+    /// `tempo_confidence` falls. Check that too for beats you need sure.
     pub beat: bool,
     /// Estimated beats-per-minute. Keeps the last tempo when the beat
     /// tracker's grid stops, so tempo-synced LFOs carry on.
