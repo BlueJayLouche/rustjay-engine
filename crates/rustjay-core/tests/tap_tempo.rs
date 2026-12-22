@@ -1,4 +1,5 @@
-//! Tap tempo: the tempo a user taps is the tempo LFOs run at.
+//! Tap tempo and the audio beat grid: the tempo a user taps, or the beat
+//! tracker is sure of, is the tempo and phase LFOs run at.
 
 use rustjay_core::AudioState;
 use rustjay_core::modulation::{AudioValues, LFOWaveform, ModulationEngine, ModulationSource};
@@ -113,4 +114,16 @@ fn every_tap_puts_lfos_on_its_beat() {
     );
     engine.align_to_tap(5);
     assert_eq!(phases(&engine)[0], 0.25);
+}
+
+#[test]
+fn a_confident_audio_grid_reaches_the_lfo_snap_and_an_unsure_one_doesnt() {
+    let mut state = rustjay_core::EngineState::new();
+    state.sync_source = rustjay_core::SyncSource::Audio;
+    state.audio.beat_phase = 0.4;
+    state.audio.tempo_confidence = rustjay_core::STABLE_CONFIDENCE;
+    assert_eq!(state.stable_beat_phase(), 0.4);
+    // Unsure: a ramp that never wraps, so a wandering grid can't jerk the LFOs.
+    state.audio.tempo_confidence = rustjay_core::STABLE_CONFIDENCE - 0.01;
+    assert_eq!(state.stable_beat_phase(), 0.0);
 }

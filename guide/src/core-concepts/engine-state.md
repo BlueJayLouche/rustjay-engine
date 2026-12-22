@@ -7,10 +7,12 @@
 ```rust
 let volume     = engine.audio.volume;       // f32 — RMS loudness [0, 1]
 let bass       = engine.audio.fft[0];       // f32 — lowest FFT band [0, 1]
-let kick       = engine.audio.fft[1];       // f32 — next band up
-let beat_pulse = engine.audio.beat_pulse;   // bool — true on beat onset
-let bpm        = engine.audio.bpm;          // f32 — estimated BPM (audio only)
+let low_mid    = engine.audio.fft[1];       // f32 — next band up
+let beat       = engine.audio.beat;         // bool — a beat fell since the last frame
+let bpm        = engine.audio.bpm;          // f32 — the beat tracker's tempo (audio only)
 let beat_phase = engine.audio.beat_phase;   // f32 — [0, 1) position within the current beat
+let one        = engine.audio.beat_in_bar == 0; // on the 1
+let kick       = engine.audio.source_levels[0]; // f32 — kick relative to the mix [0, 1]
 ```
 
 `fft` is an array of 8 bands covering the audible spectrum from bass to treble. Band 0 is the lowest frequencies; band 7 is the highest.

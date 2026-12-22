@@ -6,11 +6,19 @@ rustjay-engine captures audio from the system default input and analyses it ever
 
 ```rust
 pub struct AudioState {
-    pub volume:      f32,       // RMS loudness, normalised [0, 1]
-    pub fft:         [f32; 8],  // 8-band spectrum, [0, 1] each
-    pub beat_pulse:  bool,      // true on beat onset this frame
-    pub bpm:         f32,       // estimated BPM
-    pub beat_phase:  f32,       // position within current beat [0, 1)
+    pub volume:           f32,       // RMS loudness, normalised [0, 1]
+    pub fft:              [f32; 8],  // 8-band spectrum, [0, 1] each
+    pub beat:             bool,      // a beat fell since the last frame
+    pub bpm:              f32,       // the beat tracker's tempo (or the tapped one)
+    pub beat_phase:       f32,       // position within the current beat [0, 1)
+    pub beats:            u32,       // beats so far: compare with the last value
+    pub downbeats:        u32,       // downbeats so far
+    pub beat_in_bar:      u8,        // 0 on the 1
+    pub tempo_confidence: f32,       // 0–1; 0 when the grid has stopped
+    pub tempo_locked:     bool,      // tempo held, not following the music
+    pub source_levels:    [f32; 6],  // Kick, Snare, Hats, Bass, Other, Mix
+    pub source_onsets:    [u32; 6],  // onsets so far, same order
+    // ...
 }
 ```
 
@@ -30,25 +38,31 @@ let treble = engine.audio.fft[7]; // hi-hat, brightness
 
 All band values are normalised to `[0, 1]`.
 
-### Beat detection
+### The beat grid
 
-`beat_pulse` is `true` for exactly one frame when a beat onset is detected. Use it to trigger instantaneous events:
+A beat tracker finds the tempo, predicts where the next beat falls, and keeps a bar count. It works the same at any volume. Through a breakdown it keeps the grid running at the last tempo for up to 16 bars, so the drop lands on the beat. It stops at once on silence.
+
+`beat` is `true` on the frame after a beat. Use it to trigger instantaneous events:
 
 ```rust
 fn build_uniforms(&self, s: &MyState, engine: &EngineState) -> MyUniforms {
-    let flash = if engine.audio.beat_pulse { 1.0_f32 } else { 0.0_f32 };
+    let flash = if engine.audio.beat { 1.0_f32 } else { 0.0_f32 };
     // fade flash out in the shader using a time uniform
     MyUniforms { flash, .. }
 }
 ```
 
-### Beat phase
+To catch every beat, even if you don't read the state every frame, keep the last `beats` you saw and compare. The same goes for `downbeats` and `source_onsets`.
 
-`beat_phase` is a sawtooth `[0, 1)` that resets to 0 on each detected beat. It's useful for smooth beat-locked animations.
+`beat_phase` ramps from 0 to 1 across each beat, projected to the moment you read it, so it's smooth at any frame rate. `beat_in_bar` is 0 on the 1. `tempo_confidence` falls while the grid runs on without the music and reads 0 once the grid has stopped. `bpm` keeps the last tempo when the grid stops, so tempo-synced LFOs carry on.
 
 ```rust
 let phase = engine.audio.beat_phase; // ramps 0→1 between beats
 ```
+
+### Sources
+
+`source_levels` and `source_onsets` cover Kick, Snare, Hats, Bass, Other and Mix, in that order. A source's level is its loudness relative to the whole mix (−30 dB reads 0, the whole mix reads 1), so it doesn't depend on volume. Mix's level is relative to its recent peak. For now the sources are frequency bands: Kick is below 150 Hz, Snare 1–4 kHz, Hats above 6 kHz, Bass below 250 Hz, and Other 250 Hz–6 kHz.
 
 ## Using audio in your effect
 

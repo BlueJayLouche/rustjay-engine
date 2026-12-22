@@ -1,0 +1,230 @@
+# Audio ML — tempo, beat, downbeat and per-instrument activations
+
+Status: **planned 2026-12-22** (grilled). **M0 in progress** on `feat/audio-tracker`:
+the DSP core, tracker, analysis thread and `AudioState` wiring are built and
+tested; `eval.rs` waits for M1's renders. Inspired by VJ Lab's
+[BeatSage](https://vjlab.ai/docs/beatsage/) (tempo/beat/downbeat → Link/OSC) and
+[AudioSlice](https://vjlab.ai/docs/audioslice/what-is-audioslice) (per-instrument
+signals from a small CPU network), and by krotala (`../krotala`, a friend's C++
+tool: flux → autocorrelation tempo → CBSS phase → bar tracking).
+
+**krotala is GPL-3 and this repo is MIT: take its ideas, never its code.** Every
+algorithm here is reimplemented from the published papers.
+
+## Why
+
+`rustjay-audio` today:
+
+- one FFT per 4096 samples, no overlap: ~11 analyses/s, too coarse to time a transient;
+- the beat is the sum of the 8 *smoothed* dB bands over 1.3× its average: a level
+  test, volume-dependent, not an onset;
+- `beat_phase` is `(beat_counter + energy_ratio) * 0.1 % 1`, i.e. meaningless, which
+  is why `stable_beat_phase()` returns 0 for audio;
+- audio never estimates a tempo: `audio.bpm` is tap only (`rustjay-core/src/tap.rs`);
+- all analysis runs inside the cpal callback.
+
+## Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| 1 | Library first: rebuild `rustjay-audio`; a standalone BeatSage-style app (Link publish, OSC/MIDI send) comes later as a thin shell | Every app gets it; the crate is already on crates.io |
+| 2 | ML, not bands, for instrument signals | User call |
+| 3 | An **activation** model (per-frame probabilities), not source separation | Causal, a few ms per frame; separation is seconds of latency for stems nobody hears |
+| 4 | Train our own on Slakh2100 (CC BY 4.0) + our own renders; BeatNet (CC-BY-4.0) as a baseline only | madmom and ADTOF weights are CC BY-NC-SA: unusable in an MIT crate |
+| 5 | Hand-written Rust forward pass, no runtime crate | ~150k params; zero deps, zero alloc, explicit streaming state; `ort` brings a native lib, `tract` allocates per run |
+| 6 | A classic tracker that doesn't care where its activation comes from; DSP flux is the fallback activation | Same tracker for ML and DSP (Pi 2, A/B); tap/×2/resync act on one state |
+| 7 | cpal callback only pushes to a `crossbeam::ArrayQueue`; an analysis thread does the rest; a `Mutex<Snapshot>` publishes; events are counters | No compute on the OS audio thread; 94 Hz events seen by a 60 Hz reader without loss |
+| 8 | New signals reach shows through `AudioTrigger.source`, a new `AudioStem`, and `stable_beat_phase()` (**tentative**: revisit once outputs are real) | Smallest change to the existing modulation surface |
+| 9 | Eval on renders with exact labels + a few real tracks by eye | A beatgrid is approximate; notes are exact |
+| 10 | Renders train **and** eval, with a strict hold-out | Targets the Slakh dance-music gap without grading our own homework |
+| 11 | 1024 window, 100 fps at any rate, mel bank built per rate, no resampler; `visual_latency_ms` shifts predictions only | ~15 ms onset latency instead of ~30 ms |
+| 12 | Heads and layers as in [Model](#model) | Fixes the Rust layer vocabulary before training |
+| 13 | New repo `rustjay-audio-model`; the engine gets two artefacts | Keeps Python and 150 GB out of engine CI |
+| 14 | M0 (DSP core) ships alone, before ML | Fixes today's detector and sets the baseline |
+| 15 | Through a breakdown the grid flywheels ≤ 16 bars; onsets fire only on real hits | Drops land on the grid; a silent kick is the honest signal |
+| 16 | Full UI in egui only; actions are engine commands | KOVVBOJ is egui; commands are MIDI-learnable |
+| 17 | Drums: Bitwig factory kits train, 2 CC0 kits eval; transit built-in synths only | Reproducible headless renders; eval set publishable |
+| 18 | Port kovvboj's gates v2 process rules first, as their own PR | M0 is the first PR held to them |
+| 19 | An eval ratchet gate, from M2 on | Once there are scores, they may only rise |
+
+## Architecture
+
+```
+cpal callback ── downmix → ArrayQueue<f32> (~1 s; full = drop + count) ──▶ analysis thread
+  core (pure, &[f32] in, no threads, no cpal):
+    frames: 1024 Hann, hop = sr/100
+    → features: 80 log-mel (bank built for the device rate) + positive diff
+    → activation: Model (default once it wins) | Flux (DSP)
+    → tracker: ACF tempo + harmonic histogram → CBSS phase → bar/downbeat → lock/flywheel
+  ── Mutex<Snapshot> (held for a copy) ──▶ render thread → EngineState.audio, ModulationEngine
+fft[8] / spectrum: their own larger window, unchanged (shaders, GUI, AudioBand)
+```
+
+Snapshot, per analysis frame:
+
+- per source (Kick, Snare, Hats, Bass, Other, Mix): `level` 0–1, `onsets: u32`;
+- grid: `bpm`, `confidence` 0–1, `locked`, `phase` + the `Instant` it was true at
+  (readers project to now), `beat_in_bar`, `beats: u32`, `downbeats: u32`;
+- `dropped_samples: u32`.
+
+Mix onset and level are DSP (flux, RMS). "Is music" is tracker confidence plus a
+silence gate. Neither is a model head.
+
+## Tracker
+
+- **Tempo:** autocorrelation of the beat activation over ~6 s, voted into a
+  histogram that folds ×2, ÷2, ×1.5, ×⅔, ×¾, ×4⁄3 onto the held tempo. 60–200 BPM.
+- **Phase:** cumulative beat-strength score (Davies & Plumbley 2007; Stark's online
+  form), projected one period ahead to predict the next beat.
+- **Bar:** downbeat activation picks which grid beat is the 1, with hysteresis.
+  4/4 only in v1 (`beats_per_bar` stays configurable).
+- **Lock:** auto-lock after sustained confidence; re-lock only on a sustained,
+  clearly different tempo (a new song).
+- **Breakdown:** the grid flywheels at the held tempo with decaying confidence for
+  ≤ 16 bars, then stops (BPM 0, counters freeze). True silence stops it at once.
+  Tap or a manual lock keeps it running indefinitely.
+- **Overrides:** Tap (through the shared `AudioState::tap`), Tap-1, ×2, ÷2,
+  Resync, Lock, each an engine command.
+- **Latency:** `visual_latency_ms` (default 0) shifts beat/downbeat/phase earlier.
+  Onsets react and can't be shifted; the UI says so.
+
+## Model
+
+- **Input:** 80 log-mel bands + their positive frame-to-frame difference.
+- **Layers:** 3 causal conv2d blocks (3×3, causal in time; 16 → 32 → 32 ch;
+  BatchNorm folded at export; ELU; max-pool over frequency only) → GRU(96,
+  unidirectional) → linear + sigmoid heads. ~150k params, ~2 M MAC/frame, f32,
+  no quantisation.
+- **Heads:**
+
+| Head | Slakh target | Render target |
+|---|---|---|
+| Onset: kick / snare+clap / hats / bass | MIDI note-ons (GM 35-36 / 37-40 / 42-46 / bass track) | `.dawproject` notes |
+| Level: kick / snare / hats / bass / other | stem loudness − mix loudness (dB → 0–1) | same, from `bounce_stems` |
+| Beat / downbeat | MIDI tempo map | bar and beat starts |
+
+Levels relative to the mix are volume-independent by construction.
+
+- **Weights:** `crates/rustjay-audio/model/beat.bin` (~600 KB: a small header with
+  layer sizes + little-endian f32), embedded with `include_bytes!`. Changing sizes
+  needs no Rust change; changing the layer set does.
+- **Parity:** `golden.bin` holds PyTorch input/output vectors; a `cargo test`
+  asserts the Rust forward pass matches.
+- **Credits:** Slakh2100 (CC BY 4.0) in the crate README and NOTICE.
+
+## Data and eval
+
+Repo `rustjay-audio-model` (Python training, render glue, labels, export). Data
+lives on an external drive, never in git. Log-mel features are cached once so
+training doesn't stream FLAC.
+
+**Renders:** `outline.py` (`~/Documents/Bitwig Studio/outline`) song `.toml` →
+`.dawproject` (notes, tempo, markers, no instruments) → `transit-cli`
+(`../transit`, headless): a Sampler kit on the drum tracks (`mix.sampler_load_kit`),
+built-in synths (`macro_oscillator`, `texture_synth`, `modal_voice`) on the rest,
+a randomised `compressor` / `multiband_dynamics` master, sidechain where transit
+can route it → mix + stems. Labels come straight from the notes.
+
+| Set | Kits | Arrangements | Use |
+|---|---|---|---|
+| Train | Bitwig factory (48 full kit folders under `installed-packages`) | `outline.py --random` seeds, 110–175 BPM | training, with Slakh |
+| Eval | 2 CC0 kits (freesound), never in training | dolla-, knife-, proggy-, crawdady-inspired, bass-grooves; fixed seeds | regression numbers; **published** with labels |
+| Real | — | a few released tracks you play out | tempo vs published BPM, beat by eye |
+
+`crates/rustjay-audio/examples/eval.rs` drives the pure core over WAV + label JSON.
+
+| Measure | Metric | Target |
+|---|---|---|
+| Tempo | Acc1 (±4 %), Acc2 (octave errors allowed), seconds to lock | Acc2 ≥ 95 %, lock < 4 s |
+| Beat | predicted-beat error, median and p95 (ms); continuity | median < ±15 ms |
+| Downbeat | F-measure | ≥ 80 % on 4/4 |
+| Kick/snare/hat onsets | F1 per class, Slakh test split | beat the DSP band-flux baseline |
+| Baselines | DSP flux tracker, BeatNet, same files | ML must beat both to become default |
+
+## Engine integration
+
+- `AudioState` grows the snapshot fields; existing fields keep their meaning
+  (`beat` = "the beat counter moved since last frame"). API/WS fields are additive.
+- `SyncSource::Audio` follows the tracker; the Show Clock vocabulary in
+  `CONTEXT.md` applies (the tracker is one tempo source for it).
+- `stable_beat_phase()` returns the audio phase once confidence ≥ 0.6.
+- `AudioTrigger` gains `#[serde(default)] source: Option<…>`: `Onset(Kick|Snare|Hats|Bass|Mix)`,
+  `Beat`, `Downbeat`. When set, a counter step opens the gate for `hold`. Old presets
+  load unchanged. **This is a saved-file change: it needs adversarial review.**
+- New `ModulationSource::AudioStem { stem, gain, attack, smoothing }`.
+- egui Audio tab: BPM with confidence colour, beat wheel with bar dots, Lock / Tap /
+  Tap-1 / ×2 / ÷2 / Resync, ML/DSP switch, stem meters with onset lamps,
+  `visual_latency_ms`. The trigger editor (`egui_tabs/modulation.rs`) gets a source
+  picker. imgui only reads the tracker.
+
+## Milestones
+
+| | Where | Scope | Done when |
+|---|---|---|---|
+| G | engine | gates v2: kovvboj's process rules (bug-fix evidence, review brief, agent conduct, PR template) plus [kovvboj's amendments](#gates-v2-amendments) | merged |
+| M0 | engine | pure core, DSP flux, tracker, analysis thread, snapshot, counters, `eval.rs`, wired into `EngineState` | tracker self-checks pass on in-Rust synthesised kick patterns (known BPM, tempo change, dropout); adversarial review of the callback/queue/thread; DSP baseline numbers once M1's first renders exist |
+| M1 | model repo | spike: build `transit-cli`, render one template, check K117 → render pipeline, eval set, Slakh labels and features, training, export | eval set published; a model beats DSP on the renders |
+| M2 | engine | forward pass, golden parity test, ML/DSP switch, `cargo xtask beat-eval` (published eval set fetched by pinned hash; scores may only rise, like the file-size ratchet) | eval table in the PR; ML is default only if it beats DSP and BeatNet and survives the real-music check |
+| M3 | engine | modulation surface, egui UI, engine commands, guide pages | review of the `AudioTrigger` serde change; guide updated |
+| later | — | standalone strip app: Link publish, OSC/MIDI send | — |
+
+## Gates v2 amendments
+
+From the kovvboj session (2026-12-22), after using the v2 rules on kovvboj
+#58/#59/#61/#65 and engine #324/#325. kovvboj `main`'s AGENTS.md, CONTRIBUTING.md
+and PR template are the current text. Port them with these changes:
+
+- **Pre-existing findings:** a defect the change doesn't touch or claim becomes an
+  issue, even if it meets the blocking bar.
+- **New APIs:** when the fix adds an API, "seen failing first" can't compile. A
+  negative control that restores the old behaviour behind the new signature
+  counts. A control that still passes is reported as such.
+- **Opt-in GPU tests:** `RUSTJAY_GPU_TESTS=1` tests never run in CI. The PR says
+  they were run locally and pastes the output. (Running them on lavapipe in CI is
+  a good separate PR.)
+- **Engine APIs built for a host:** the reviewer gets the host's use as authority
+  (e.g. kovvboj's `prepare` for #325).
+- **Non-required jobs that never start** (macOS runner starved): merge on the
+  required checks plus a local run of that OS's gates, noted on the PR.
+- **Review triggers:** add real-time audio paths (the cpal callback and anything it
+  calls, lock-free queues), and sizes from an external sender (network/IPC frame or
+  buffer sizes) that become GPU resources.
+- **Worktrees:** one `CARGO_TARGET_DIR` per worktree, and check the
+  `gates: root` line, because xtask bakes in `CARGO_MANIFEST_DIR` (a shared target
+  dir once gave a false "8 gates passed" for the other checkout).
+- Skip `ui-literals`, `reachability` and `maintainer`; `rust-gates.yml` doesn't change.
+
+## M0 as built (2026-12-22)
+
+Decisions that came out of building it, each forced by a failing test in
+`crates/rustjay-audio/tests/beat.rs`:
+
+- **Tempo and phase listen to different things.** Tempo autocorrelates mix
+  flux plus kick flux. Beats are placed by the kick band alone, and only by
+  its above-average activity (`max(0, kick/mean − 1)`). With mix flux in the
+  phase, a breakdown's off-beat hats dragged the grid half a beat in 8 bars.
+- **The flywheel is fractional.** The phase score works in whole frames, so
+  with no beat activity it rounded 47.6 frames to 48 every beat: +4 ms per
+  beat, +136 ms by the drop. With no kick activity for two periods, the next
+  beat lands exactly one (fractional) period on.
+- **"Supported" means an onset on the beat while the music is periodic**
+  (confidence ≥ 0.2). Stationary noise fires random onsets; periodicity is
+  what it lacks.
+- **Volume independence comes from two places:** the per-activation running
+  mean and the log-mel compression. Either alone kept beat timing identical at
+  −40 dB, so the volume test also compares kick-onset counts, which an
+  absolute onset threshold breaks.
+- **`AudioState.bpm` keeps the last tempo when the grid stops**, so
+  tempo-synced LFOs carry on; `tempo_confidence` reading 0 is the "stopped"
+  signal. `stable_beat_phase()` uses the audio phase at confidence ≥ 0.6.
+- Beat events land ~10–20 ms after the kick on the synthetic patterns (the
+  causal window). Calibrate that against M1's renders; `visual_latency_ms`
+  (M3) covers the rest.
+- `AudioState` moved to `rustjay-core/src/audio_state.rs`, because `state.rs`
+  passed its file-size row.
+
+## Open
+
+- Decision 8 is tentative.
+- Needs the external drive, 2 CC0 kits, and the transit K117 spike.
+- Vocals, pan and pitch per source are out of v1 (no usable dataset with vocals).
