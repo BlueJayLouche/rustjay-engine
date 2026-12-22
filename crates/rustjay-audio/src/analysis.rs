@@ -8,6 +8,7 @@
 //! (the rise in each band, summed): full-band plus the kick band, each over
 //! its own running mean, so it reads the same at any volume.
 
+use std::f32::consts::TAU;
 use std::sync::Arc;
 
 use realfft::{RealFftPlanner, RealToComplex};
@@ -22,6 +23,8 @@ const MEL_LO: f32 = 30.0;
 const MEL_HI: f32 = 17_000.0;
 /// Frame RMS below this (−60 dBFS) is silence.
 const SILENCE_RMS: f32 = 1e-3;
+/// How much of the beat folds survives a frame: ~4 s.
+const FOLD_KEEP: f32 = 0.9975;
 
 /// The sources the analysis reports, in [`Snapshot::sources`] order.
 ///
@@ -143,6 +146,15 @@ pub struct Analysis {
     peaks: [Peaks; 4],
     mix_flux_mean: f32,
     kick_flux_mean: f32,
+    /// Kick and mix onsets folded onto the beat period: each leaky sum of
+    /// above-average activation, turned by the beat's phase, and not.
+    folds: [(Complex<f32>, f32); 2],
+    beat_angle: f32,
+    /// A leaky mean of the kick activation: ~1 while the kick band plays.
+    kick_level: f32,
+    /// How far the kick band carries the beat (1) rather than the mix (0).
+    kick_trust: f32,
+    low_mean: f32,
     mix_peak: f32,
     tracker: Tracker,
     snapshot: Snapshot,
@@ -193,6 +205,11 @@ impl Analysis {
             peaks,
             mix_flux_mean: 0.0,
             kick_flux_mean: 0.0,
+            folds: [(Complex::new(0.0, 0.0), 0.0); 2],
+            beat_angle: 0.0,
+            kick_level: 0.0,
+            kick_trust: 1.0,
+            low_mean: 0.0,
             mix_peak: 0.0,
             tracker: Tracker::new(),
             snapshot: Snapshot::default(),
@@ -287,17 +304,32 @@ impl Analysis {
         self.mix_flux_mean += (mix - self.mix_flux_mean) * 0.005;
         let kick_n = kick / self.kick_flux_mean.max(self.peaks[0].floor);
         let mix_n = mix / self.mix_flux_mean.max(self.peaks[3].floor);
-        // Only above-average kick activity places beats: a breakdown's residue
+        // Only above-average activity places beats: a breakdown's residue
         // mustn't creep into the phase while the score decays.
-        let beat_act = (kick_n - 1.0).max(0.0);
-        self.tracker.step(
-            mix_n + kick_n,
-            beat_act,
-            kick_n,
-            fired[0] || fired[3],
-            silent,
-        );
+        let (kick_on, mix_on) = ((kick_n - 1.0).max(0.0), (mix_n - 1.0).max(0.0));
+        // Which band carries the beat: the one whose onsets fall at one phase
+        // of the beat (four-on-the-floor kicks), not spread over it (a
+        // syncopated bassline). Weighed only while the kick band plays (its
+        // activation averages ~1, ~0 in a breakdown), so a breakdown keeps
+        // the weight it had. ponytail: a two-band vote that assumes the kick
+        // band unless the mix wins (music with no low end never weighs it); a
+        // learned beat activation (AUDIO_ML M2) replaces it.
+        self.kick_level += (kick_n - self.kick_level) * 0.01;
+        let bpm = self.tracker.grid().bpm;
+        if bpm > 0.0 && self.kick_level > 0.5 {
+            self.beat_angle = (self.beat_angle + TAU * bpm / 60.0 / FPS) % TAU;
+            let turn = Complex::from_polar(1.0, -self.beat_angle);
+            for (f, on) in self.folds.iter_mut().zip([kick_on, mix_on]) {
+                f.0 = f.0 * FOLD_KEEP + turn * on;
+                f.1 = f.1 * FOLD_KEEP + on;
+            }
+            let [kick, mix] = self.folds.map(|(z, s)| z.norm() / s.max(1e-6));
+            let target = if kick >= mix { 1.0 } else { 0.0 };
+            self.kick_trust += (target - self.kick_trust) * 0.01;
+        }
+        let w = self.kick_trust;
 
+        let mut low = 0.0;
         let total: f32 = self.mel_lin.iter().sum();
         for (source, g) in [
             (Source::Kick, KICK),
@@ -313,6 +345,9 @@ impl Analysis {
                 .filter(|(c, _)| (g.lo..g.hi).contains(*c))
                 .map(|(_, e)| e)
                 .sum();
+            if source == Source::Bass {
+                low = e;
+            }
             n.sources[source as usize].level = if silent || total <= 0.0 || e <= 0.0 {
                 0.0
             } else {
@@ -322,6 +357,19 @@ impl Analysis {
         // ponytail: a peak that halves in ~7 s — a slow AGC, not loudness.
         self.mix_peak = rms.max(self.mix_peak * 0.999);
         n.sources[Source::Mix as usize].level = if silent { 0.0 } else { rms / self.mix_peak };
+
+        // The bar's accent: low-end energy over its running mean. A bass note
+        // on the 1 outlasts the kick; flux barely sees it under the kick.
+        self.low_mean += (low - self.low_mean) * 0.005;
+        // The tempo from the whole mix (the kick band is in it); the beat
+        // from the band that carries it.
+        self.tracker.step(
+            mix_n,
+            w * kick_on + (1.0 - w) * mix_on,
+            low / self.low_mean.max(1e-6),
+            fired[0] || fired[3],
+            silent,
+        );
 
         n.grid = self.tracker.grid();
         n.frame += 1;

@@ -1,0 +1,76 @@
+//! Hear the beat tracker on a live input, or on a recording.
+//!
+//! ```text
+//! cargo run -p rustjay-audio --release --example listen -- "BlackHole 2ch" [seconds]
+//! cargo run -p rustjay-audio --release --example listen -- --file take.f32 [sample_rate]
+//! ```
+//!
+//! Live, it reads the grid at 60 Hz as the engine does, and prints each beat
+//! as it's seen. A file is raw mono f32le (`ffmpeg -i x -f f32le -ac 1 -ar
+//! 48000 take.f32`); it prints CSV: each beat and each kick onset, by time.
+
+use rustjay_audio::AudioAnalyzer;
+use rustjay_audio::analysis::{Analysis, FPS, Source};
+use rustjay_core::AudioState;
+use std::time::{Duration, Instant};
+
+fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("--file") => file(&args[1], args.get(2).map_or(Ok(48_000.0), |s| s.parse())?),
+        Some(device) => live(device, args.get(1).map_or(Ok(60), |s| s.parse())?),
+        None => anyhow::bail!("usage: listen <device> [seconds] | --file <take.f32> [rate]"),
+    }
+}
+
+fn live(device: &str, seconds: u64) -> anyhow::Result<()> {
+    let mut analyzer = AudioAnalyzer::new();
+    println!("listening to {}", analyzer.start_with_device(Some(device))?);
+    let mut audio = AudioState::default();
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(seconds) {
+        std::thread::sleep(Duration::from_millis(16));
+        analyzer.read_grid(&mut audio);
+        if audio.beat {
+            let levels = audio.source_levels.map(|l| (l * 9.0).round() as u8);
+            println!(
+                "{:7.3}s beat {:4} {}/4 {:6.2} bpm conf {:.2}{} levels {levels:?} dropped {}",
+                start.elapsed().as_secs_f32(),
+                audio.beats,
+                audio.beat_in_bar + 1,
+                audio.bpm,
+                audio.tempo_confidence,
+                if audio.tempo_locked { " locked" } else { "" },
+                analyzer.dropped_samples(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn file(path: &str, sample_rate: f32) -> anyhow::Result<()> {
+    let bytes = std::fs::read(path)?;
+    let (chunks, _) = bytes.as_chunks::<4>();
+    let samples: Vec<f32> = chunks.iter().map(|b| f32::from_le_bytes(*b)).collect();
+    let mut analysis = Analysis::new(sample_rate);
+    let mut last = *analysis.snapshot();
+    println!("kind,t,beats,beat_in_bar,bpm,confidence,locked");
+    for block in samples.chunks((sample_rate / FPS) as usize) {
+        analysis.push(block);
+        let s = *analysis.snapshot();
+        let t = s.frame as f32 / FPS;
+        let kick = Source::Kick as usize;
+        if s.sources[kick].onsets != last.sources[kick].onsets {
+            println!("kick,{t:.3},,,,,");
+        }
+        let g = s.grid;
+        if g.beats != last.grid.beats {
+            println!(
+                "beat,{t:.3},{},{},{:.2},{:.2},{}",
+                g.beats, g.beat_in_bar, g.bpm, g.confidence, g.locked
+            );
+        }
+        last = s;
+    }
+    Ok(())
+}

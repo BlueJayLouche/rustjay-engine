@@ -199,17 +199,37 @@ and PR template are the current text. Port them with these changes:
 Decisions that came out of building it, each forced by a failing test in
 `crates/rustjay-audio/tests/beat.rs`:
 
-- **Tempo and phase listen to different things.** Tempo autocorrelates mix
-  flux plus kick flux. Beats are placed by the kick band alone, and only by
-  its above-average activity (`max(0, kick/mean − 1)`). With mix flux in the
-  phase, a breakdown's off-beat hats dragged the grid half a beat in 8 bars.
+- **Tempo and phase listen to different things.** Tempo autocorrelates the
+  whole mix's flux. Beats are placed by the band that carries them, and only
+  by its above-average activity (`max(0, x/mean − 1)`): the kick in
+  four-on-the-floor (with mix flux in the phase, a breakdown's off-beat hats
+  dragged the grid half a beat in 8 bars), the mix when the low end is busy
+  off the beat. Which one: the band whose onsets fold onto one phase of the
+  beat, weighed only while the kick band plays, so a breakdown keeps it.
+- **Tried on real music (BlackHole, 11 min, two tracks).** Kick-only phase
+  and mix+kick tempo put beats in the troughs of a 113 BPM track with no
+  four-on-the-floor kick, and halved its confidence (0.45 vs 0.9). No ground
+  truth, so the score was beats-on-onsets (mix flux at the beat over flux
+  anywhere): 1.35 → 1.95. `examples/listen.rs` replays a live input or a raw
+  recording. A wrong tempo locked across the gap between two tracks for ~13 s
+  in both versions; that waits for M1's renders.
 - **The flywheel is fractional.** The phase score works in whole frames, so
   with no beat activity it rounded 47.6 frames to 48 every beat: +4 ms per
   beat, +136 ms by the drop. With no kick activity for two periods, the next
   beat lands exactly one (fractional) period on.
 - **"Supported" means an onset on the beat while the music is periodic**
   (confidence ≥ 0.2). Stationary noise fires random onsets; periodicity is
-  what it lacks.
+  what it lacks. Noise still reaches 0.2 on ~6% of beats, so the grid stops
+  when 64 of its last 72 beats were unsupported, not after 64 in a row (which
+  one chance onset resets).
+- **A stopped grid starts from now.** Restarting from its last beat before
+  the stop fired every missed beat at once (192 beats in 16 bars after a
+  minute's pause; the adversarial review found it).
+- **The bar's accent is low-end energy, not flux,** and only on supported
+  beats, as a running mean per position. Flux barely sees a bass note under
+  the kick (the 1 read ~10% over the other beats); energy sees it ~20% over,
+  and the 1.1 margin is set to that. The M0 accent test had passed on the
+  start-up's luck.
 - **Volume independence comes from two places:** the per-activation running
   mean and the log-mel compression. Either alone kept beat timing identical at
   −40 dB, so the volume test also compares kick-onset counts, which an

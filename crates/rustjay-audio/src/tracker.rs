@@ -45,14 +45,16 @@ const ETA: f32 = 5.0;
 
 /// Frames after a beat before its support and accent are judged (onsets peak late).
 const CHECK_DELAY: u64 = 4;
-/// Unsupported beats the grid runs on before it stops: 16 bars of 4/4.
+/// Unsupported beats the grid runs on before it stops: 16 bars of 4/4...
 const FLYWHEEL_BEATS: u32 = 64;
+/// ...of its last this many, so the odd chance onset in noise can't hold it up.
+const SUPPORT_WINDOW: u32 = 72;
 /// Silent frames that stop the grid at once: 0.5 s.
 const SILENCE_FRAMES: u32 = 50;
 
 const BEATS_PER_BAR: u8 = 4;
 const ACCENT_KEEP: f32 = 0.85;
-const ALIGN_MARGIN: f32 = 1.25;
+const ALIGN_MARGIN: f32 = 1.1;
 const ALIGN_BARS: u32 = 4;
 
 /// A user override, applied on the analysis thread.
@@ -155,7 +157,9 @@ pub(crate) struct Tracker {
     next_beat: Option<f64>,
     check_at: Option<u64>,
     beats: u32,
-    unsupported: u32,
+    /// Each recent beat, newest in bit 0: 1 if supported. A fresh grid starts
+    /// with every beat supported, so it gets its whole flywheel.
+    support: u128,
     // Bar.
     accents: [f32; BEATS_PER_BAR as usize],
     beat_in_bar: u8,
@@ -192,7 +196,7 @@ impl Tracker {
             next_beat: None,
             check_at: None,
             beats: 0,
-            unsupported: 0,
+            support: u128::MAX,
             accents: [0.0; BEATS_PER_BAR as usize],
             beat_in_bar: BEATS_PER_BAR - 1,
             challenger: (0, 0),
@@ -246,7 +250,7 @@ impl Tracker {
         let confidence = if self.manual {
             1.0
         } else {
-            self.conf * (1.0 - self.unsupported as f32 / FLYWHEEL_BEATS as f32)
+            self.conf * (1.0 - self.unsupported() as f32 / FLYWHEEL_BEATS as f32)
         };
         Grid {
             bpm: 60.0 * FPS / self.tau,
@@ -315,7 +319,7 @@ impl Tracker {
         self.conf = 0.0;
         self.next_beat = None;
         self.check_at = None;
-        self.unsupported = 0;
+        self.support = u128::MAX;
         self.lock_since = None;
         self.relock_since = None;
         self.hist.fill(0.0);
@@ -444,6 +448,13 @@ impl Tracker {
     }
 
     fn set_tau(&mut self, bpm: f32) {
+        if self.tau <= 0.0 {
+            // A stopped grid starts again from now, not from its last beat
+            // before it stopped: that one's long past, and every beat from
+            // there to now would fire at once.
+            self.last_beat = self.frame as f64;
+            self.next_beat = None;
+        }
         self.tau = 60.0 * FPS / bpm.clamp(BPM_MIN / 2.0, BPM_MAX * 2.0);
         if (self.tau - self.weights_tau).abs() > 0.25 {
             self.weights_tau = self.tau;
@@ -550,20 +561,32 @@ impl Tracker {
         let accent = (0..=(2 * CHECK_DELAY) as usize)
             .map(|ago| self.accent.ago(ago))
             .fold(0.0, f32::max);
-        if self.last_onset + 2 * CHECK_DELAY >= self.frame && self.conf >= FOLLOW_CONF {
-            self.unsupported = 0;
-        } else {
-            self.unsupported += 1;
-            if self.unsupported > FLYWHEEL_BEATS && !self.manual {
-                self.stop();
-                return;
-            }
+        let supported = self.last_onset + 2 * CHECK_DELAY >= self.frame && self.conf >= FOLLOW_CONF;
+        self.support = self.support << 1 | supported as u128;
+        if self.unsupported() > FLYWHEEL_BEATS && !self.manual {
+            self.stop();
+            return;
         }
         let pos = self.beat_in_bar as usize;
-        self.accents[pos] = self.accents[pos] * ACCENT_KEEP + accent;
+        // A beat with no onset on it says nothing about which beat is the 1
+        // (a grid finding its phase sits between the hits).
+        if supported {
+            // A running mean per position, from its first beat: one that
+            // started a beat late mustn't trail for bars.
+            let a = &mut self.accents[pos];
+            *a = if *a == 0.0 {
+                accent
+            } else {
+                *a + (accent - *a) * (1.0 - ACCENT_KEEP)
+            };
+        }
         if pos + 1 == BEATS_PER_BAR as usize {
             self.align_bar();
         }
+    }
+
+    fn unsupported(&self) -> u32 {
+        SUPPORT_WINDOW - (self.support & ((1 << SUPPORT_WINDOW) - 1)).count_ones()
     }
 
     /// After a full bar: if another position has clearly out-accented the 1

@@ -11,7 +11,11 @@ const SR: f32 = 48_000.0;
 struct Parts {
     kick: bool,
     hats: bool,
-    clap: bool,
+    /// A clap every this many beats, on the last of them (2: on 2 and 4).
+    clap: u32,
+    /// A bassline on random 16ths, never on the beat: the kick band is busy
+    /// and off the beat.
+    bassline: bool,
     /// A long bass note on every 1, so the bar has an accent.
     bass_on_one: bool,
     /// Stationary noise: loud, but no onsets.
@@ -21,28 +25,41 @@ struct Parts {
 const FULL: Parts = Parts {
     kick: true,
     hats: true,
-    clap: true,
+    clap: 2,
+    bassline: false,
     bass_on_one: false,
     pad: false,
 };
 const HATS_ONLY: Parts = Parts {
     kick: false,
     hats: true,
-    clap: false,
+    clap: 0,
+    bassline: false,
+    bass_on_one: false,
+    pad: false,
+};
+/// No kick: the claps carry the beat, over a syncopated bassline.
+const NO_KICK: Parts = Parts {
+    kick: false,
+    hats: false,
+    clap: 1,
+    bassline: true,
     bass_on_one: false,
     pad: false,
 };
 const PAD: Parts = Parts {
     kick: false,
     hats: false,
-    clap: false,
+    clap: 0,
+    bassline: false,
     bass_on_one: false,
     pad: true,
 };
 const SILENCE: Parts = Parts {
     kick: false,
     hats: false,
-    clap: false,
+    clap: 0,
+    bassline: false,
     bass_on_one: false,
     pad: false,
 };
@@ -95,7 +112,21 @@ fn song(sections: &[(f32, u32, Parts)], gain: f32) -> Song {
                         0.6 * (std::f32::consts::TAU * 55.0 * tt).sin() * (-tt / 0.2).exp();
                 }
             }
-            if parts.clap && k % 2 == 1 {
+            if parts.bassline {
+                for j in 1..4 {
+                    if noise(&mut seed) < -0.3 {
+                        continue;
+                    }
+                    let at = ((t + j as f32 * beat / 4.0) * SR) as usize;
+                    let hz = [55.0, 65.4, 73.4, 82.4][(noise(&mut seed).abs() * 3.99) as usize];
+                    for i in 0..(0.12 * SR) as usize {
+                        let tt = i as f32 / SR;
+                        out[at + i] +=
+                            0.6 * (std::f32::consts::TAU * hz * tt).sin() * (-tt / 0.08).exp();
+                    }
+                }
+            }
+            if parts.clap > 0 && k % parts.clap == parts.clap - 1 {
                 for i in 0..(0.06 * SR) as usize {
                     out[at + i] += 0.3 * noise(&mut seed) * (-(i as f32 / SR) / 0.02).exp();
                 }
@@ -232,6 +263,27 @@ fn the_same_at_minus_40_db() {
 }
 
 #[test]
+fn the_beat_comes_from_the_mix_when_the_kick_band_is_off_it() {
+    let bpm = 112.0;
+    let s = song(&[(bpm, 24, NO_KICK)], 0.5);
+    let r = run(&s.samples);
+    let g = grid_at(&r, 45.0);
+    assert!((g.bpm - bpm).abs() < 1.0, "bpm {}", g.bpm);
+    let claps: Vec<f32> = (0..24 * 4).map(|k| k as f32 * 60.0 / bpm).collect();
+    let mut abs: Vec<f32> = errors(&r, &claps, 15.0, 50.0)
+        .iter()
+        .map(|x| x.abs())
+        .collect();
+    abs.sort_by(f32::total_cmp);
+    assert!(abs.len() > 55, "{} beats", abs.len());
+    assert!(
+        median(&abs) < 0.025,
+        "median beat error {:.1} ms",
+        median(&abs) * 1e3
+    );
+}
+
+#[test]
 fn follows_a_tempo_change() {
     let s = song(&[(124.0, 16, FULL), (140.0, 24, FULL)], 0.5);
     let r = run(&s.samples);
@@ -291,6 +343,37 @@ fn silence_stops_the_grid_at_once() {
     assert_eq!(
         r.analysis.snapshot().sources[Source::Mix as usize].onsets,
         a
+    );
+}
+
+#[test]
+fn a_grid_that_starts_again_after_a_pause_keeps_one_beat_a_period() {
+    // Silence stops the grid; a hats-only intro starts it again.
+    let s = song(
+        &[
+            (126.0, 16, FULL),
+            (126.0, 32, SILENCE),
+            (126.0, 16, HATS_ONLY),
+        ],
+        0.5,
+    );
+    let r = run(&s.samples);
+    let beats: Vec<f32> = r
+        .beats
+        .iter()
+        .copied()
+        .filter(|t| *t > s.starts[2])
+        .collect();
+    assert!(beats.len() >= 32, "{} beats in the intro", beats.len());
+    let closest = beats
+        .windows(2)
+        .map(|w| w[1] - w[0])
+        .fold(f32::MAX, f32::min);
+    assert!(
+        closest > 0.5 * 60.0 / 126.0,
+        "{} beats in 16 bars, two {:.0} ms apart",
+        beats.len(),
+        closest * 1e3
     );
 }
 
