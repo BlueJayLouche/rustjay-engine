@@ -39,13 +39,33 @@ template. Don't weaken or remove a gate to make a change pass.
 
 - A bug fix brings a regression test that fails without it, or says why there's
   no seam (and opens an issue for one), plus the escape note the template asks for.
+  "Fails without it" means you saw it fail by assertion before the fix. When the
+  fix adds an API, so the test can't compile without it, a negative control that
+  restores the old behaviour behind the new signature counts. A negative control
+  that still passes proves nothing: say so and fix the control.
 - A change that touches unsafe/FFI, GPU interop, network outputs (DMX, NDI,
-  Syphon, Spout), recording, or saved-file migrations gets an adversarial
-  review before merging (a separate reviewer briefed to break it); post its
-  verdict on the pull request and resolve the findings.
+  Syphon, Spout), recording, real-time audio, sizes from an external sender that
+  become GPU resources, or saved-file migrations gets an adversarial review
+  before merging, briefed as CONTRIBUTING.md's Review section says (the reviewer
+  never gets your reasoning); post its verdict on the pull request and resolve
+  the findings. A finding that doesn't block becomes an issue; don't drop it.
 - New bundled assets need their credit (`cargo xtask credits`); new crates need
   a layer (`cargo xtask layers`); files may not grow past the size ratchet
   (`cargo xtask file-size`).
+- Run a gate, read its pass line, then commit. Never chain a commit after a
+  gate piped into `tail` or `echo`, which drops its exit status. Check that the
+  `gates: root` line names this checkout: give each worktree its own
+  `CARGO_TARGET_DIR`, because xtask bakes its root in at build time.
+- `RUSTJAY_GPU_TESTS=1` tests don't run in CI. If a change touches what they
+  cover, run them and paste their output in the pull request.
+- A failing test is never rerun to make it pass: report its output verbatim and
+  find the cause.
+- Don't change a test's expected value or a snapshot to make it pass. If one
+  has to change, the pull request says why.
+- Ask before adding a dependency.
+- Fill in the template's AI use section: it is the project's AI usage record.
+- The same failure twice, an ambiguous spec, or a step that needs one of these
+  rules broken: stop and ask, don't guess.
 
 ## Agent skills
 
