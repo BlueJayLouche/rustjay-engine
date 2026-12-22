@@ -36,10 +36,27 @@ impl DmxSender {
             // reschedules relative to delivery, which at 44 Hz dropped the real
             // rate to ~37 Hz; this holds the configured rate.
             let mut next = Instant::now() + interval;
+            let send_latest = |transport: &mut Box<dyn DmxTransport>| {
+                let frame = match latest_thread.lock() {
+                    Ok(g) => g.clone(),
+                    Err(p) => p.into_inner().clone(),
+                };
+                if !frame.is_empty() {
+                    transport.send(&frame);
+                }
+            };
             loop {
                 match sd_rx.recv_deadline(next) {
-                    // Shutdown signalled, or the sender was dropped.
-                    Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
+                    // Shutdown signalled, or the sender was dropped: the last
+                    // frame submitted goes out once more, so a blackout
+                    // submitted just before stopping reaches the fixtures
+                    // rather than leaving them holding the look before it
+                    // (kovvbojAV/kovvboj#39). One best-effort send, as every
+                    // tick is: a send the network refuses isn't retried.
+                    Ok(()) | Err(RecvTimeoutError::Disconnected) => {
+                        send_latest(&mut transport);
+                        break;
+                    }
                     // Deadline reached — time to transmit.
                     Err(RecvTimeoutError::Timeout) => {
                         next += interval;
@@ -49,13 +66,7 @@ impl DmxSender {
                         if next <= now {
                             next = now + interval;
                         }
-                        let frame = match latest_thread.lock() {
-                            Ok(g) => g.clone(),
-                            Err(p) => p.into_inner().clone(),
-                        };
-                        if !frame.is_empty() {
-                            transport.send(&frame);
-                        }
+                        send_latest(&mut transport);
                     }
                 }
             }
@@ -113,12 +124,42 @@ mod tests {
         sent: Arc<Mutex<Vec<u8>>>,
     }
     impl DmxTransport for MockTransport {
+        /// Universe 1's first byte, or 255 for a frame without universe 1,
+        /// so a frame that shouldn't have been sent at all still shows.
         fn send(&mut self, frame: &DmxFrame) {
-            if let Some(u) = frame.get(1) {
-                let u: &Universe = u;
-                self.sent.lock().unwrap().push(u[0]);
-            }
+            let byte = frame.get(1).map_or(255, |u: &Universe| u[0]);
+            self.sent.lock().unwrap().push(byte);
         }
+    }
+
+    /// The bug (kovvbojAV/kovvboj#39, #63's review): a frame submitted just
+    /// before stopping, a blackout say, was dropped with the sender, because
+    /// the thread left on the shutdown signal without another send. Fixtures
+    /// held the look before it. It's sent on the way out now.
+    #[test]
+    fn the_last_frame_submitted_is_sent_before_it_stops() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let transport = Box::new(MockTransport {
+            sent: Arc::clone(&sent),
+        });
+        let frame = |byte| {
+            let mut frame = DmxFrame::new();
+            frame.set(1, [byte; 512]);
+            frame
+        };
+        // 20 Hz: a look goes out on a tick, then the blackout is submitted
+        // and the sender stopped at once, between ticks.
+        let sender = DmxSender::spawn(transport, 20.0);
+        sender.submit(frame(42));
+        let start = Instant::now();
+        while sent.lock().unwrap().is_empty() && start.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        sender.submit(frame(0));
+        sender.shutdown();
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent.first(), Some(&42), "the look went out on a tick");
+        assert_eq!(sent.last(), Some(&0), "and the blackout after it: {sent:?}");
     }
 
     #[test]
