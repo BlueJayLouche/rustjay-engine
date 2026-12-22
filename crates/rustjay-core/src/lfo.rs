@@ -252,7 +252,9 @@ impl Lfo {
 
         let division = self.division.clamp(0, BEAT_DIVISIONS.len() - 1);
 
-        if !bpm.is_finite() || !delta_time.is_finite() || !beat_phase.is_finite() {
+        // A NaN beat phase is "no steady clock" (`stable_beat_phase()`): it
+        // never compares, so the LFO runs on unsnapped.
+        if !bpm.is_finite() || !delta_time.is_finite() {
             self.output = 0.0;
             return;
         }
@@ -528,6 +530,16 @@ mod tests {
         assert_eq!(Lfo::calculate_value(0.25, Waveform::Square), 1.0);
         assert_eq!(Lfo::calculate_value(0.5, Waveform::Square), -1.0);
         assert_eq!(Lfo::calculate_value(0.75, Waveform::Square), -1.0);
+    }
+
+    #[test]
+    fn no_beat_clock_lets_the_lfo_run_on() {
+        // `EngineState::stable_beat_phase()` is NaN with no steady clock.
+        let mut lfo = Lfo::new(0);
+        lfo.enabled = true;
+        lfo.update(120.0, 0.0625, 0.5);
+        lfo.update(120.0, 0.0625, f32::NAN);
+        assert!(lfo.output > 0.1, "the LFO stopped: {}", lfo.output);
     }
 
     #[test]

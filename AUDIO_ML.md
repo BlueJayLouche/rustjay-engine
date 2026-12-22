@@ -200,7 +200,11 @@ Decisions that came out of building it, each forced by a failing test in
 `crates/rustjay-audio/tests/beat.rs`:
 
 - **Tempo and phase listen to different things.** Tempo autocorrelates the
-  whole mix's flux. Beats are placed by the band that carries them, and only
+  whole mix's flux plus half the kick's, scaled by the kick weight below,
+  centred, and only while the kick band plays. In the mix alone a kick and an
+  off-beat hat are one eighth-note pulse, so 150–160 BPM four-on-the-floor
+  read as 100 or 80 (third adversarial review); all of the kick let a
+  syncopated bassline set the tempo (149 for 112). Beats are placed by the band that carries them, and only
   by its above-average activity (`max(0, x/mean − 1)`): the kick in
   four-on-the-floor (with mix flux in the phase, a breakdown's off-beat hats
   dragged the grid half a beat in 8 bars), the mix when the low end is busy
@@ -212,7 +216,7 @@ Decisions that came out of building it, each forced by a failing test in
   truth, so the score was beats-on-onsets (mix flux at the beat over flux
   anywhere): 1.35 → 1.95. `examples/listen.rs` replays a live input or a raw
   recording. A wrong tempo locked across the gap between two tracks for ~13 s
-  in both versions; that waits for M1's renders.
+  in both versions, until confidence became the comb's score (below).
 - **The flywheel is fractional.** The phase score works in whole frames, so
   with no beat activity it rounded 47.6 frames to 48 every beat: +4 ms per
   beat, +136 ms by the drop. With no kick activity for two periods, the next

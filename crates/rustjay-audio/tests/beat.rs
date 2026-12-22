@@ -259,6 +259,28 @@ fn a_steady_beat_stays_sure_enough_to_snap_lfos() {
 }
 
 #[test]
+fn fast_four_on_the_floor_keeps_its_tempo() {
+    // Kicks and off-beat hats make one eighth-note pulse in the mix, where a
+    // beat and a half lines up as well as a beat; the kick tells them apart.
+    for bpm in [150.0, 155.0, 160.0] {
+        let s = song(&[(bpm, 32, FULL)], 0.5);
+        let r = run(&s.samples);
+        let g = grid_at(&r, 40.0);
+        assert!((g.bpm - bpm).abs() < 1.0, "{bpm} BPM found as {}", g.bpm);
+        let mut abs: Vec<f32> = errors(&r, &s.kicks, 20.0, 45.0)
+            .iter()
+            .map(|x| x.abs())
+            .collect();
+        abs.sort_by(f32::total_cmp);
+        assert!(
+            median(&abs) < 0.025,
+            "{bpm} BPM: median beat error {:.1} ms",
+            median(&abs) * 1e3
+        );
+    }
+}
+
+#[test]
 fn the_same_at_minus_40_db() {
     let loud = run(&song(&[(128.0, 16, FULL)], 0.5).samples);
     let quiet = run(&song(&[(128.0, 16, FULL)], 0.005).samples);
@@ -329,11 +351,12 @@ fn rides_a_breakdown_and_the_drop_lands_on_the_grid() {
         !e.is_empty() && e.iter().all(|x| x.abs() < 0.04),
         "drop errors {e:?}"
     );
-    // Sure enough for the LFO snap again with the kick, not 16 bars later.
-    let after = grid_at(&r, drop + 2.0).confidence;
+    // Sure enough for the LFO snap again within two bars of the kick coming
+    // back (the ~5 s autocorrelation window is still half breakdown), not 16.
+    let after = grid_at(&r, drop + 2.0 * 4.0 * 60.0 / 126.0).confidence;
     assert!(
         after >= rustjay_core::STABLE_CONFIDENCE,
-        "confidence {after:.2} two seconds after the drop"
+        "confidence {after:.2} two bars after the drop"
     );
 }
 

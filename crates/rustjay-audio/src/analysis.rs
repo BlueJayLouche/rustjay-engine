@@ -361,10 +361,20 @@ impl Analysis {
         // The bar's accent: low-end energy over its running mean. A bass note
         // on the 1 outlasts the kick; flux barely sees it under the kick.
         self.low_mean += (low - self.low_mean) * 0.005;
-        // The tempo from the whole mix (the kick band is in it); the beat
-        // from the band that carries it.
+        // The tempo from the whole mix, plus half the kick: in the mix a kick
+        // and an off-beat hat are one eighth-note pulse, where a beat and a
+        // half lines up as well as a beat (150 BPM read as 100). Not all of
+        // it, or a busy syncopated bassline sets the tempo. Centred, and only
+        // while the kick band plays, so a breakdown can't step the input.
+        // ponytail: a fixed half, tuned on synthetic patterns; M1's renders
+        // can tune it, M2's learned activation replaces it.
+        let kick_tempo = if self.kick_level > 0.5 {
+            0.5 * w * (kick_n - 1.0)
+        } else {
+            0.0
+        };
         self.tracker.step(
-            mix_n,
+            mix_n + kick_tempo,
             w * kick_on + (1.0 - w) * mix_on,
             low / self.low_mean.max(1e-6),
             fired[0] || fired[3],
