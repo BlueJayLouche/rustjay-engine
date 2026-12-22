@@ -376,6 +376,7 @@ impl Analysis {
         self.tracker.step(
             mix_n + kick_tempo,
             w * kick_on + (1.0 - w) * mix_on,
+            if self.kick_level > 0.5 { kick_on } else { 0.0 },
             low / self.low_mean.max(1e-6),
             fired[0] || fired[3],
             silent,

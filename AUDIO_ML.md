@@ -245,10 +245,20 @@ Decisions that came out of building it, each forced by a failing test in
   If that band isn't regular (comb < 0.5, a busy bassline) the tempo input
   decides instead. `every_tempo_from_60_to_200_on_every_pattern` sweeps 198
   cases as a ratchet: two no-kick cases fail today and are listed.
-- **Silence past 0.5 s stays out of the tempo history.** As zeros it stepped
-  the history (200 BPM kept after the music stopped, half time for 1.4 s
-  after a 2 s gap). Shorter silence, between the hits, stays in: skipping
-  every silent frame squeezed the synthetic patterns' gaps out of time.
+- **Sure only of a regular kick (the user's call after review round 5).**
+  Breakbeat-family grooves (DnB two-step, boom bap, breaks, half-time, 3/4)
+  got a confident grid on the "and" or at the wrong level, and LFOs snapped
+  off the beat. The tracker now takes a `pulse` input (the kick while it
+  plays), and the reported confidence is scaled by how well it repeats one
+  grid beat on: 0 at ≤ 0.65, full at ≥ 0.85. Synthetic four-on-the-floor
+  measures ≥ 0.88, breakbeats ~0.5, a busy bassline ≤ 0.66, DnB 0. The level
+  correction uses the pulse too (the blended beat band carries eighths:
+  boom bap read 180). **Not yet calibrated on real four-on-the-floor:** the
+  recordings so far (not kick-led, or ambiguous) read 0.2–0.4, so 0.
+- **A stop clears the tempo history, and silence holds the estimate.**
+  Frozen across a pause it brought the last track's tempo back and started
+  the grid on an intro's first (off-beat) hat; the estimate needs 4.5 s
+  (four periods at 60 BPM) so a cold start doesn't flip to half tempo.
 - **A stopped grid starts from now.** Restarting from its last beat before
   the stop fired every missed beat at once (192 beats in 16 bars after a
   minute's pause; the adversarial review found it).

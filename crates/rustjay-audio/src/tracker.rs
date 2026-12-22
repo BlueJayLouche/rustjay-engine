@@ -21,13 +21,20 @@ const BPM_STEP: f32 = 0.5;
 const BINS: usize = 281; // (BPM_MAX - BPM_MIN) / BPM_STEP + 1
 /// Four periods at 60 BPM.
 const MAX_LAG: usize = 400;
-/// History needed before the first tempo estimate.
-const MIN_FRAMES: usize = 300;
+/// History needed before the first tempo estimate: four periods at 60 BPM
+/// fit, so no tempo is judged on fewer multiples than another (3 s flipped
+/// between a tempo and its half for a second).
+const MIN_FRAMES: usize = 450;
 const ESTIMATE_EVERY: u32 = 10;
 /// Tempos the comb mistakes for each other, as ratios to the estimate.
-const RELATED: [f32; 5] = [0.5, 2.0 / 3.0, 1.0, 1.5, 2.0];
+const RELATED: [f32; 7] = [1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0, 1.5, 2.0, 3.0];
 /// A faster level is the beat if the beat band repeats this well there.
 const LEVEL_MARGIN: f32 = 0.9;
+/// `pulse` repeating this well one grid beat on leaves the confidence as it
+/// is, and this badly takes it to 0. Four-on-the-floor kicks measured 0.88+
+/// at every tempo; a breakbeat's ~0.5, a busy bassline's ≤ 0.66, DnB's 0.
+const PULSE_REGULAR: f32 = 0.85;
+const PULSE_IRREGULAR: f32 = 0.65;
 /// The beat band picks the level only if it repeats at least this well.
 const REGULAR: f32 = 0.5;
 /// How much of the tempo histogram survives each estimate.
@@ -128,12 +135,18 @@ impl Ring {
             self.buf[(self.head + HIST - ago) % HIST]
         }
     }
+
+    fn clear(&mut self) {
+        self.len = 0;
+    }
 }
 
 pub(crate) struct Tracker {
     act: Ring,
-    /// `beat_act`'s history: the band that carries the beat sets the level.
-    beat: Ring,
+    /// `pulse`'s history: a kick, when it's regular, is the beat.
+    pulse: Ring,
+    /// How well `pulse` repeats one grid beat on, 0–1.
+    pulse_regular: f32,
     accent: Ring,
     score: Ring,
     frame: u64,
@@ -145,7 +158,7 @@ pub(crate) struct Tracker {
     // Scratch, sized once.
     work: Vec<f32>,
     acf: Vec<f32>,
-    beat_acf: Vec<f32>,
+    pulse_acf: Vec<f32>,
     obs: Vec<f32>,
     hist: Vec<f32>,
     future: Vec<f32>,
@@ -180,7 +193,8 @@ impl Tracker {
     pub(crate) fn new() -> Self {
         Self {
             act: Ring::new(),
-            beat: Ring::new(),
+            pulse: Ring::new(),
+            pulse_regular: 0.0,
             accent: Ring::new(),
             score: Ring::new(),
             frame: 0,
@@ -190,7 +204,7 @@ impl Tracker {
             quiet_frames: 0,
             work: vec![0.0; HIST],
             acf: vec![0.0; MAX_LAG + 1],
-            beat_acf: vec![0.0; MAX_LAG + 1],
+            pulse_acf: vec![0.0; MAX_LAG + 1],
             obs: vec![0.0; BINS],
             hist: vec![0.0; BINS],
             future: vec![0.0; HIST],
@@ -215,12 +229,23 @@ impl Tracker {
         }
     }
 
-    /// One analysis frame. `act` (≥ 0, volume-independent) sets the tempo;
+    /// One analysis frame. `act` (volume-independent) sets the tempo;
     /// `beat_act` places the beats, and should be the part of the music that
     /// marks them (the kick, for dance music), so a breakdown's off-beat hats
-    /// can't drag the phase. `accent` marks a downbeat; `onset` says whether
-    /// anything hit; `silent` whether the input is.
-    pub(crate) fn step(&mut self, act: f32, beat_act: f32, accent: f32, onset: bool, silent: bool) {
+    /// can't drag the phase. `pulse` is what marks the beat when it repeats
+    /// every beat (the kick while it plays, else 0): regular, it sets the
+    /// metrical level, and it's the only thing the grid is sure of.
+    /// `accent` marks a downbeat; `onset` says whether anything hit;
+    /// `silent` whether the input is.
+    pub(crate) fn step(
+        &mut self,
+        act: f32,
+        beat_act: f32,
+        pulse: f32,
+        accent: f32,
+        onset: bool,
+        silent: bool,
+    ) {
         self.frame += 1;
         self.quiet_frames = if silent { self.quiet_frames + 1 } else { 0 };
         // Silence long enough to stop the grid isn't part of the tempo: as
@@ -229,7 +254,7 @@ impl Tracker {
         // Shorter gaps, between the hits, are.
         if self.quiet_frames <= SILENCE_FRAMES {
             self.act.push(act);
-            self.beat.push(beat_act);
+            self.pulse.push(pulse);
         }
         self.accent.push(accent);
         if onset {
@@ -242,7 +267,9 @@ impl Tracker {
             self.stop();
         }
         self.since_estimate += 1;
-        if self.since_estimate >= ESTIMATE_EVERY {
+        // Not in silence: the window would end in it (200 BPM kept after the
+        // music stopped). The estimate holds for Lock, Double and Half.
+        if self.since_estimate >= ESTIMATE_EVERY && self.quiet_frames == 0 {
             self.since_estimate = 0;
             self.estimate();
             self.follow_tempo();
@@ -271,7 +298,12 @@ impl Tracker {
             // The current run of unsupported beats, not the window's count:
             // the first beat a drop supports brings the confidence back.
             let run = self.support.trailing_zeros().min(FLYWHEEL_BEATS);
-            self.conf * (1.0 - run as f32 / FLYWHEEL_BEATS as f32)
+            // Sure only of what it can know: a kick that leads and lands on
+            // every beat. Breaks, DnB, boom bap, half-time and 3/4 keep a
+            // tempo but stay under the LFO-snap line, as does a hats intro.
+            let sure = ((self.pulse_regular - PULSE_IRREGULAR) / (PULSE_REGULAR - PULSE_IRREGULAR))
+                .clamp(0.0, 1.0);
+            self.conf * (1.0 - run as f32 / FLYWHEEL_BEATS as f32) * sure
         };
         Grid {
             bpm: 60.0 * FPS / self.tau,
@@ -344,6 +376,12 @@ impl Tracker {
         self.lock_since = None;
         self.relock_since = None;
         self.hist.fill(0.0);
+        // The next music starts over: kept across a pause, the last track's
+        // history brought its tempo back and restarted the grid on the
+        // intro's first (off-beat) hit.
+        self.act.clear();
+        self.pulse.clear();
+        self.pulse_regular = 0.0;
     }
 
     /// The beat is now: the score's history is replaced by a grid through now,
@@ -370,7 +408,16 @@ impl Tracker {
             self.conf *= 0.7;
             return;
         }
-        let beat_ok = autocorrelate(&self.beat, &mut self.work, &mut self.beat_acf);
+        let pulse_ok = autocorrelate(&self.pulse, &mut self.work, &mut self.pulse_acf);
+        // A kick lands within a frame of its period: each lag takes the peak
+        // within a frame either side, or a tempo whose period isn't whole
+        // frames loses to a slower multiple that is (180 read as 60).
+        let mut prev = self.pulse_acf[0];
+        for l in 0..MAX_LAG {
+            let here = self.pulse_acf[l];
+            self.pulse_acf[l] = prev.max(here).max(self.pulse_acf[l + 1]);
+            prev = here;
+        }
         let max_lag = MAX_LAG.min(n - 1);
         // How periodic at this lag: the autocorrelation over its first four
         // multiples, so a clap on 2 and 4 counts for the beat, not against it.
@@ -420,21 +467,34 @@ impl Tracker {
                 .map(|b| comb(acf, 60.0 * FPS / b))
                 .fold(0.0, f32::max)
         };
-        // The beat band only if it's regular (a busy bassline isn't), else
-        // the tempo input itself.
-        let acf = if beat_ok && top(&self.beat_acf) >= REGULAR {
-            &self.beat_acf
-        } else {
-            &self.acf
-        };
-        let best = top(acf);
-        let level = related
-            .iter()
-            .filter(|b| in_range(**b) && comb(acf, 60.0 * FPS / **b) >= LEVEL_MARGIN * best)
-            .fold(0.0f32, |a, b| a.max(*b));
-        if level > 0.0 {
-            self.est_bpm = level.min(BPM_MAX);
+        // Only by a regular pulse (a kick): onsets in general carry eighths,
+        // and the fastest level they repeat at is double time (boom bap and
+        // a waltz at 90 read 180). Otherwise the prior's pick.
+        if pulse_ok && top(&self.pulse_acf) >= REGULAR {
+            let best = top(&self.pulse_acf);
+            let level = related
+                .iter()
+                .filter(|b| {
+                    in_range(**b) && comb(&self.pulse_acf, 60.0 * FPS / **b) >= LEVEL_MARGIN * best
+                })
+                .fold(0.0f32, |a, b| a.max(*b));
+            if level > 0.0 {
+                self.est_bpm = level.min(BPM_MAX);
+            }
         }
+        let grid_lag = 60.0 * FPS
+            / if self.tau > 0.0 {
+                60.0 * FPS / self.tau
+            } else {
+                self.est_bpm
+            };
+        // One beat on, not the comb: a kick every other beat (DnB, half-time)
+        // or every third (3/4) repeats at two or four, not at one.
+        self.pulse_regular = if pulse_ok {
+            lerp(&self.pulse_acf, grid_lag).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let raw = comb(&self.acf, 60.0 * FPS / self.est_bpm).min(1.0);
         self.conf = self.conf * 0.7 + raw * 0.3;
     }
