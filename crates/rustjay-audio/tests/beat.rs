@@ -676,6 +676,120 @@ fn stops_after_16_unsupported_bars() {
     );
 }
 
+/// Room tone and hiss: white noise, and brown (low-heavy) noise, at `db` dBFS RMS.
+fn steady_noise(seconds: f32, brown: bool, db: f32) -> Vec<f32> {
+    let mut seed = 3u32;
+    let mut acc = 0.0f32;
+    let mut out: Vec<f32> = (0..(seconds * SR) as usize)
+        .map(|_| {
+            let w = noise(&mut seed);
+            acc = acc * 0.995 + w;
+            if brown { acc } else { w }
+        })
+        .collect();
+    let rms = (out.iter().map(|x| x * x).sum::<f32>() / out.len() as f32).sqrt();
+    let g = 10f32.powf(db / 20.0) / rms;
+    out.iter_mut().for_each(|x| *x *= g);
+    out
+}
+
+/// A sine at `hz`, `db` dBFS RMS, its phase kept in f64 so it stays clean.
+fn tone(seconds: f32, hz: f64, db: f32) -> Vec<f32> {
+    let a = 10f32.powf(db / 20.0) * std::f32::consts::SQRT_2;
+    (0..(seconds * SR) as usize)
+        .map(|i| a * (std::f64::consts::TAU * (i as f64 * hz / SR as f64).fract()).sin() as f32)
+        .collect()
+}
+
+#[test]
+fn steady_noise_fires_no_onsets() {
+    for brown in [false, true] {
+        for db in [-50.0, -40.0, -20.0] {
+            let s = steady_noise(31.0, brown, db);
+            // From the second second: the noise starting is an onset.
+            let mut r = run(&s[..SR as usize]);
+            let before = r.analysis.snapshot().sources.map(|x| x.onsets);
+            feed(&mut r, &s[SR as usize..]);
+            let o = r.analysis.snapshot().sources.map(|x| x.onsets);
+            let n = |src: Source| o[src as usize] - before[src as usize];
+            let what = if brown { "brown" } else { "white" };
+            // Up to 5 Kick onsets here; main fired 17 at -50 dBFS, ~200 louder.
+            assert!(
+                n(Source::Kick) <= 8,
+                "{what} noise at {db} dBFS: {} Kick onsets in 30 s",
+                n(Source::Kick)
+            );
+            let rest = [Source::Snare, Source::Hats, Source::Mix].map(n);
+            assert_eq!(
+                rest, [0; 3],
+                "{what} noise at {db} dBFS: Snare, Hats, Mix onsets in 30 s"
+            );
+        }
+    }
+}
+
+#[test]
+fn steady_noise_starts_no_grid() {
+    // Its beats would fire through a pause between tracks, at any confidence.
+    for brown in [false, true] {
+        for db in [-50.0, -40.0, -20.0] {
+            let r = run(&steady_noise(60.0, brown, db));
+            let ran = r.grids.iter().filter(|g| g.bpm > 0.0).count();
+            let what = if brown { "brown" } else { "white" };
+            assert_eq!(
+                ran, 0,
+                "{what} noise at {db} dBFS ran a grid for {ran} frames"
+            );
+        }
+    }
+}
+
+#[test]
+fn hum_and_steady_tones_start_no_grid() {
+    let hum: Vec<f32> = {
+        let h = |k: f64| tone(40.0, 50.0 * k, -20.0 - 20.0 * (k as f32).log10());
+        let parts: Vec<Vec<f32>> = (1..6).map(|k| h(k as f64)).collect();
+        (0..parts[0].len())
+            .map(|i| parts.iter().map(|p| p[i]).sum())
+            .collect()
+    };
+    for (what, s) in [
+        ("60 Hz hum at -40 dBFS", tone(40.0, 60.0, -40.0)),
+        ("60 Hz hum at -10 dBFS", tone(40.0, 60.0, -10.0)),
+        ("50 Hz hum and harmonics", hum),
+        ("10 Hz rumble at -40 dBFS", tone(40.0, 10.0, -40.0)),
+        ("10 Hz rumble at -20 dBFS", tone(40.0, 10.0, -20.0)),
+        ("a 440 Hz tone", tone(40.0, 440.0, -20.0)),
+    ] {
+        let r = run(&s);
+        let ran = r.grids.iter().filter(|g| g.bpm > 0.0).count();
+        let sure = r.grids.iter().map(|g| g.confidence).fold(0.0, f32::max);
+        assert_eq!(
+            ran, 0,
+            "{what} ran a grid for {ran} frames, confidence up to {sure:.2}"
+        );
+    }
+}
+
+#[test]
+fn hum_after_the_music_doesnt_take_the_grid() {
+    // The set ends on an open input with mains hum: the grid runs out at the
+    // set's tempo, less and less sure; the hum's ripple isn't a tempo.
+    let mut s = song(&[(126.0, 16, FULL)], 0.5);
+    let end = s.samples.len() as f32 / SR;
+    s.samples.extend(tone(40.0, 60.0, -40.0));
+    let r = run(&s.samples);
+    for t in [end + 10.0, end + 20.0] {
+        let g = grid_at(&r, t);
+        assert!(
+            g.bpm == 0.0
+                || ((g.bpm - 126.0).abs() < 1.0 && g.confidence < rustjay_core::STABLE_CONFIDENCE),
+            "{:.0} s into the hum: {g:?}",
+            t - end
+        );
+    }
+}
+
 #[test]
 fn silence_stops_the_grid_at_once() {
     let s = song(&[(126.0, 16, FULL), (126.0, 4, SILENCE)], 0.5);

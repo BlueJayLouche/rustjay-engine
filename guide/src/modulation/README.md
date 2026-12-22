@@ -40,7 +40,7 @@ All band values are normalised to `[0, 1]`.
 
 ### The beat grid
 
-A beat tracker finds the tempo, predicts where the next beat falls, and keeps a bar count. It works the same at any volume. Through a breakdown it keeps the grid running at the last tempo for up to 16 bars, so the drop lands on the beat. It stops at once on silence, unless a tapped tempo holds it (see Tap tempo below).
+A beat tracker finds the tempo, predicts where the next beat falls, and keeps a bar count. It works the same at any volume. Through a breakdown it keeps the grid running at the last tempo for up to 16 bars, so the drop lands on the beat. It stops at once on silence, unless a tapped tempo holds it (see Tap tempo below). Only music with onsets starts a grid: noise, mains hum or a steady tone doesn't.
 
 `beat` is `true` on the frame after a beat. Use it to trigger instantaneous events:
 
@@ -52,6 +52,8 @@ fn build_uniforms(&self, s: &MyState, engine: &EngineState) -> MyUniforms {
 }
 ```
 
+`beat` fires on every beat the grid runs, including the up-to-16 bars it runs on without the music: through a breakdown, or after the music stops on a noisy input. `tempo_confidence` falls over those bars. For beats you need the music to be playing, also check `tempo_confidence >= STABLE_CONFIDENCE` (0.6, the line tempo-synced LFOs snap at).
+
 To catch every beat, even if you don't read the state every frame, keep the last `beats` you saw and compare. The same goes for `downbeats` and `source_onsets`.
 
 `beat_phase` ramps from 0 to 1 across each beat, projected to the moment you read it, so it's smooth at any frame rate. `beat_in_bar` is 0 on the 1. `tempo_confidence` falls while the grid runs on without the music and reads 0 once the grid has stopped. `bpm` keeps the last tempo when the grid stops, so tempo-synced LFOs carry on.
@@ -62,7 +64,7 @@ let phase = engine.audio.beat_phase; // ramps 0→1 between beats
 
 ### Sources
 
-`source_levels` and `source_onsets` cover Kick, Snare, Hats, Bass, Other and Mix, in that order. A source's level is its loudness relative to the whole mix (−30 dB reads 0, the whole mix reads 1), so it doesn't depend on volume. Mix's level is relative to its recent peak. For now the sources are frequency bands: Kick is below 150 Hz, Snare 1–4 kHz, Hats above 6 kHz, Bass below 250 Hz, and Other 250 Hz–6 kHz.
+`source_levels` and `source_onsets` cover Kick, Snare, Hats, Bass, Other and Mix, in that order. A source's level is its loudness relative to the whole mix (−30 dB reads 0, the whole mix reads 1), so it doesn't depend on volume. Mix's level is relative to its recent peak. For now the sources are frequency bands: Kick is below 150 Hz, Snare 1–4 kHz, Hats above 6 kHz, Bass below 250 Hz, and Other 250 Hz–6 kHz. An onset is a hit that stands well out of what its band has been doing, so steady noise (room tone, hiss) doesn't fire them.
 
 ## Using audio in your effect
 
