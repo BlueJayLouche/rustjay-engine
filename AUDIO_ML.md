@@ -222,6 +222,14 @@ Decisions that came out of building it, each forced by a failing test in
   what it lacks. Noise still reaches 0.2 on ~6% of beats, so the grid stops
   when 64 of its last 72 beats were unsupported, not after 64 in a row (which
   one chance onset resets).
+- **Confidence is the tempo comb's score at the tempo** (the autocorrelation
+  over the beat's first four multiples), less the current run of unsupported
+  beats. The autocorrelation at one beat counted claps on 2 and 4 against
+  the beat: steady four-on-the-floor sat on the 0.6 LFO-snap line (0.55–0.67)
+  once the kick left the tempo input; the comb reads ~0.77, noise less, and
+  the gap between two tracks no longer locks a wrong tempo. Below 0.6,
+  `stable_beat_phase()` is `NaN`, not 0.0: 0.7 then 0.0 read as a wrap and
+  reset LFOs mid-beat at every dip (the second adversarial review).
 - **A stopped grid starts from now.** Restarting from its last beat before
   the stop fired every missed beat at once (192 beats in 16 bars after a
   minute's pause; the adversarial review found it).

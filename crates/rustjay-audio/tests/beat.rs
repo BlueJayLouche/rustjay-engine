@@ -243,6 +243,22 @@ fn steady_tempo_and_beats_on_the_kick() {
 }
 
 #[test]
+fn a_steady_beat_stays_sure_enough_to_snap_lfos() {
+    // Claps on 2 and 4 repeat every two beats: periodic, not doubt.
+    for bpm in [124.0, 126.0, 128.0] {
+        let r = run(&song(&[(bpm, 32, FULL)], 0.5).samples);
+        let least = r.grids[(20.0 * FPS) as usize..]
+            .iter()
+            .map(|g| g.confidence)
+            .fold(1.0, f32::min);
+        assert!(
+            least >= rustjay_core::STABLE_CONFIDENCE,
+            "{bpm} BPM: confidence fell to {least:.2}"
+        );
+    }
+}
+
+#[test]
 fn the_same_at_minus_40_db() {
     let loud = run(&song(&[(128.0, 16, FULL)], 0.5).samples);
     let quiet = run(&song(&[(128.0, 16, FULL)], 0.005).samples);
@@ -312,6 +328,12 @@ fn rides_a_breakdown_and_the_drop_lands_on_the_grid() {
     assert!(
         !e.is_empty() && e.iter().all(|x| x.abs() < 0.04),
         "drop errors {e:?}"
+    );
+    // Sure enough for the LFO snap again with the kick, not 16 bars later.
+    let after = grid_at(&r, drop + 2.0).confidence;
+    assert!(
+        after >= rustjay_core::STABLE_CONFIDENCE,
+        "confidence {after:.2} two seconds after the drop"
     );
 }
 

@@ -448,8 +448,10 @@ impl<P: EffectPlugin> App<P> {
                 }
             }
             AudioCommand::SetFftSize(size) => {
-                if let Some(ref mut analyzer) = self.audio_analyzer {
-                    analyzer.set_fft_size(size);
+                // A rejected size leaves the stream running as it was.
+                if let Some(ref mut analyzer) = self.audio_analyzer
+                    && analyzer.set_fft_size(size)
+                {
                     let device = lock(&self.shared_state).audio.selected_device.clone();
                     match analyzer.start_with_device(device.as_deref()) {
                         Ok(actual_name) => {

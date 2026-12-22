@@ -250,7 +250,10 @@ impl Tracker {
         let confidence = if self.manual {
             1.0
         } else {
-            self.conf * (1.0 - self.unsupported() as f32 / FLYWHEEL_BEATS as f32)
+            // The current run of unsupported beats, not the window's count:
+            // the first beat a drop supports brings the confidence back.
+            let run = self.support.trailing_zeros().min(FLYWHEEL_BEATS);
+            self.conf * (1.0 - run as f32 / FLYWHEEL_BEATS as f32)
         };
         Grid {
             bpm: 60.0 * FPS / self.tau,
@@ -368,20 +371,19 @@ impl Tracker {
             let s: f32 = w[..n - l].iter().zip(&w[l..]).map(|(a, b)| a * b).sum();
             self.acf[l] = s / e0 * n as f32 / (n - l) as f32;
         }
+        // How periodic at this lag: the autocorrelation over its first four
+        // multiples, so a clap on 2 and 4 counts for the beat, not against it.
+        let comb = |acf: &[f32], lag: f32| {
+            let ls = (1..=4)
+                .map(|k| lag * k as f32)
+                .take_while(|l| *l <= max_lag as f32);
+            let (s, n) = ls.fold((0.0, 0), |(s, n), l| (s + lerp(acf, l), n + 1));
+            (s / n.max(1) as f32).max(0.0)
+        };
         let mut best = 0.0f32;
         for b in 0..BINS {
             let bpm = BPM_MIN + b as f32 * BPM_STEP;
-            let lag = 60.0 * FPS / bpm;
-            let (mut s, mut k_n) = (0.0, 0);
-            for k in 1..=4 {
-                let l = lag * k as f32;
-                if l > max_lag as f32 {
-                    break;
-                }
-                s += lerp(&self.acf, l);
-                k_n += 1;
-            }
-            let o = (s / k_n.max(1) as f32).max(0.0) * prior(bpm);
+            let o = comb(&self.acf, 60.0 * FPS / bpm) * prior(bpm);
             self.obs[b] = o;
             best = best.max(o);
         }
@@ -402,7 +404,7 @@ impl Tracker {
             0.0
         };
         self.est_bpm = BPM_MIN + (bi as f32 + offset) * BPM_STEP;
-        let raw = lerp(&self.acf, 60.0 * FPS / self.est_bpm).clamp(0.0, 1.0);
+        let raw = comb(&self.acf, 60.0 * FPS / self.est_bpm).min(1.0);
         self.conf = self.conf * 0.7 + raw * 0.3;
     }
 
