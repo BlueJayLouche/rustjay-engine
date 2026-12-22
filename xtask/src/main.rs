@@ -35,8 +35,14 @@ fn main() -> ExitCode {
 }
 
 /// The checkout being checked: the workspace above this crate.
+///
+/// Read when it runs, not when it's built: checkouts that share a target dir
+/// share this binary, and `cargo run` names the one it ran for. The built-in
+/// path is only for running the binary without cargo.
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR")
+        .map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")), PathBuf::from);
+    manifest_dir
         .parent()
         .expect("xtask lives in the workspace")
         .to_path_buf()

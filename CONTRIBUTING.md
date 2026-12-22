@@ -47,9 +47,9 @@ The GPU tests are opt-in (`RUSTJAY_GPU_TESTS=1`) and CI doesn't run them. If a
 change touches what they cover, run them and paste their output in the pull
 request.
 
-Each worktree needs its own `CARGO_TARGET_DIR`. xtask bakes its workspace root
-in when it's built, so with a shared target dir one checkout can run the other's
-gates. The first line, `gates: root …`, names the checkout being checked.
+Each worktree needs its own `CARGO_TARGET_DIR`. Checkouts that share one share
+the `xtask` binary, so a checkout can run the other's version of the gates. The
+first line, `gates: root …`, names the checkout being checked.
 
 ## Fixing a bug
 
