@@ -37,6 +37,16 @@ const HIST_KEEP: f32 = 0.85;
 
 /// Confidence below which the tempo isn't followed (a breakdown keeps what it had).
 const FOLLOW_CONF: f32 = 0.2;
+/// A stopped grid starts again only after this many clear hits in the last
+/// ~5 s: steady noise, hum and pure tones make the tempo comb score, but no
+/// clear hits. (A buzzing drone makes them: #358.)
+const START_HITS: f32 = 4.0;
+/// How much of the onset count survives a frame: ~5 s.
+const HITS_KEEP: f32 = 1.0 - 1.0 / 500.0;
+/// The activation is in units of its running mean (or of the onset floor,
+/// when quieter), so a history that varies less than this per frame is flat:
+/// a steady tone's frame-to-frame ripple, not music.
+const FLAT: f32 = 1e-3;
 /// Confidence held for `LOCK_FRAMES` that locks the tempo.
 const LOCK_CONF: f32 = 0.5;
 const LOCK_FRAMES: u64 = 250;
@@ -152,6 +162,8 @@ pub(crate) struct Tracker {
     /// The last frame with beat activity to follow.
     last_beat_act: u64,
     quiet_frames: u32,
+    /// A leaky count of clear hits: ~how many in the last 5 s.
+    hits: f32,
     // Scratch, sized once.
     work: Vec<f32>,
     acf: Vec<f32>,
@@ -203,6 +215,7 @@ impl Tracker {
             last_onset: 0,
             last_beat_act: 0,
             quiet_frames: 0,
+            hits: 0.0,
             work: vec![0.0; HIST],
             acf: vec![0.0; MAX_LAG + 1],
             pulse_acf: vec![0.0; MAX_LAG + 1],
@@ -238,8 +251,10 @@ impl Tracker {
     /// can't drag the phase. `pulse` is what marks the beat when it repeats
     /// every beat (the kick while it plays, else 0): regular, it sets the
     /// metrical level, and it's the only thing the grid is sure of.
-    /// `accent` marks a downbeat; `onset` says whether anything hit;
-    /// `silent` whether the input is.
+    /// `accent` marks a downbeat; `onset` says whether anything hit, `hit`
+    /// whether it hit clearly (as steady noise rarely does); `silent` whether
+    /// the input is.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn step(
         &mut self,
         act: f32,
@@ -247,9 +262,11 @@ impl Tracker {
         pulse: f32,
         accent: f32,
         onset: bool,
+        hit: bool,
         silent: bool,
     ) {
         self.frame += 1;
+        self.hits = self.hits * HITS_KEEP + if hit { 1.0 } else { 0.0 };
         self.quiet_frames = if silent { self.quiet_frames + 1 } else { 0 };
         // Silence long enough to stop the grid isn't part of the tempo: as
         // zeros it steps the history, which the autocorrelation reads as a
@@ -266,6 +283,7 @@ impl Tracker {
         if self.quiet_frames == PAUSE_FRAMES {
             self.act.clear();
             self.pulse.clear();
+            self.hits = 0.0;
         }
         self.accent.push(accent);
         if onset {
@@ -498,7 +516,11 @@ impl Tracker {
         if self.manual {
             return;
         }
-        if self.conf < FOLLOW_CONF || self.quiet_frames > SILENCE_FRAMES || self.est_bpm <= 0.0 {
+        if self.conf < FOLLOW_CONF
+            || (self.tau <= 0.0 && self.hits < START_HITS)
+            || self.quiet_frames > SILENCE_FRAMES
+            || self.est_bpm <= 0.0
+        {
             // Nothing better than what we have: hold it.
             self.lock_since = None;
             self.relock_since = None;
@@ -742,7 +764,7 @@ fn fold(est: f32, held: f32) -> (f32, f32) {
 
 /// The normalised autocorrelation of `ring`, oldest first and lightly
 /// smoothed so a peak one frame off still lines up, into `acf`. False if the
-/// history is flat.
+/// history is flat: normalised, a steady tone's ripple reads as a tempo.
 fn autocorrelate(ring: &Ring, work: &mut [f32], acf: &mut [f32]) -> bool {
     let n = ring.len;
     let w = &mut work[..n];
@@ -754,7 +776,7 @@ fn autocorrelate(ring: &Ring, work: &mut [f32], acf: &mut [f32]) -> bool {
     let mean = w.iter().sum::<f32>() / n.max(1) as f32;
     w.iter_mut().for_each(|x| *x -= mean);
     let e0: f32 = w.iter().map(|x| x * x).sum();
-    if e0 <= 1e-9 {
+    if e0 <= FLAT * n as f32 {
         return false;
     }
     for (l, a) in acf.iter_mut().enumerate().take(n) {

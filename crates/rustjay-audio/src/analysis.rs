@@ -61,45 +61,53 @@ pub struct Snapshot {
     pub frame: u64,
 }
 
-/// Onsets in one activation: a local peak that clears its running mean.
+/// Onsets in one activation: a local peak that clears its running mean,
+/// at two heights. Twice the mean is an onset. `strict` times it is a hit the
+/// tracker may start a grid on: steady noise's peaks clear twice its mean
+/// several times a second, but rarely `strict` times. (A stricter onset to
+/// report cost real hits in dense music, whose hits raise the mean.)
 struct Peaks {
     prev: f32,
     prev2: f32,
     mean: f32,
-    since: u32,
+    /// Frames since each height last fired: twice the mean, then `strict`.
+    since: [u32; 2],
     refractory: u32,
     floor: f32,
+    strict: f32,
 }
 
 impl Peaks {
-    fn new(refractory_s: f32, floor: f32) -> Self {
+    fn new(refractory_s: f32, floor: f32, strict: f32) -> Self {
         Self {
             prev: 0.0,
             prev2: 0.0,
             mean: 0.0,
-            since: u32::MAX,
+            since: [u32::MAX; 2],
             refractory: (refractory_s * FPS) as u32,
             floor,
+            strict,
         }
     }
 
-    /// Feed one value; true when the previous one was an onset (one frame late,
-    /// because a peak is only a peak once the next value is lower).
-    fn step(&mut self, x: f32) -> bool {
+    /// Feed one value; whether the previous one was an onset at each height
+    /// (one frame late, because a peak is only a peak once the next value is
+    /// lower).
+    fn step(&mut self, x: f32) -> [bool; 2] {
         let p = self.prev;
-        let fire = p > self.prev2
-            && p >= x
-            && p > self.mean * 2.0
-            && p > self.floor
-            && self.since >= self.refractory;
-        self.mean += (p - self.mean) * 0.02;
+        let peak = p > self.prev2 && p >= x && p > self.floor;
+        let mut fire = [false; 2];
+        for ((f, since), m) in fire.iter_mut().zip(&mut self.since).zip([2.0, self.strict]) {
+            *f = peak && p > self.mean * m && *since >= self.refractory;
+            *since = if *f { 0 } else { since.saturating_add(1) };
+        }
+        // One huge sample makes the flux infinite: kept, it would make the
+        // mean infinite, then NaN, and no onset would fire again.
+        if p.is_finite() {
+            self.mean += (p - self.mean) * 0.02;
+        }
         self.prev2 = p;
         self.prev = x;
-        self.since = if fire {
-            0
-        } else {
-            self.since.saturating_add(1)
-        };
         fire
     }
 }
@@ -173,16 +181,21 @@ impl Analysis {
                 .count()
                 .max(1) as f32
         };
+        // Hits come from the kick band and the mix. The kick band's mel bands
+        // are one or two FFT bins wide, so its flux swings furthest on noise:
+        // on white or brown noise its peaks clear 4x its mean ~100 times a
+        // minute, 6x a few times. The mix's don't clear 3x.
         let peaks = [
-            Peaks::new(0.10, floor(KICK)),
-            Peaks::new(0.08, floor(SNARE)),
-            Peaks::new(0.05, floor(HATS)),
+            Peaks::new(0.10, floor(KICK), 6.0),
+            Peaks::new(0.08, floor(SNARE), f32::INFINITY),
+            Peaks::new(0.05, floor(HATS), f32::INFINITY),
             Peaks::new(
                 0.05,
                 floor(Group {
                     lo: 0.0,
                     hi: f32::MAX,
                 }),
+                3.0,
             ),
         ];
         Self {
@@ -289,11 +302,11 @@ impl Analysis {
         std::mem::swap(&mut self.log_mel, &mut self.prev_log_mel);
 
         let n = &mut self.snapshot;
-        let mut fired = [false; 4];
+        let mut fired = [[false; 2]; 4];
         for (i, (p, f)) in self.peaks.iter_mut().zip(fluxes).enumerate() {
             let source = [Source::Kick, Source::Snare, Source::Hats, Source::Mix][i] as usize;
             fired[i] = p.step(f);
-            if fired[i] {
+            if fired[i][0] {
                 n.sources[source].onsets = n.sources[source].onsets.wrapping_add(1);
             }
         }
@@ -378,7 +391,10 @@ impl Analysis {
             w * kick_on + (1.0 - w) * mix_on,
             if self.kick_level > 0.5 { kick_on } else { 0.0 },
             low / self.low_mean.max(1e-6),
-            fired[0] || fired[3],
+            fired[0][0] || fired[3][0],
+            // Not in the first second: the onset means start from nothing, so
+            // the first second of noise is all hits.
+            (fired[0][1] || fired[3][1]) && n.frame >= FPS as u64,
             silent,
         );
 

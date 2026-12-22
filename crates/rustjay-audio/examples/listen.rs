@@ -7,7 +7,8 @@
 //!
 //! Live, it reads the grid at 60 Hz as the engine does, and prints each beat
 //! as it's seen. A file is raw mono f32le (`ffmpeg -i x -f f32le -ac 1 -ar
-//! 48000 take.f32`); it prints CSV: each beat and each kick onset, by time.
+//! 48000 take.f32`); it prints CSV: each beat, and each Kick, Snare and Hats
+//! onset, by time.
 
 use rustjay_audio::AudioAnalyzer;
 use rustjay_audio::analysis::{Analysis, FPS, Source};
@@ -59,9 +60,15 @@ fn file(path: &str, sample_rate: f32) -> anyhow::Result<()> {
         analysis.push(block);
         let s = *analysis.snapshot();
         let t = s.frame as f32 / FPS;
-        let kick = Source::Kick as usize;
-        if s.sources[kick].onsets != last.sources[kick].onsets {
-            println!("kick,{t:.3},,,,,");
+        for (src, name) in [
+            (Source::Kick, "kick"),
+            (Source::Snare, "snare"),
+            (Source::Hats, "hats"),
+        ] {
+            let i = src as usize;
+            if s.sources[i].onsets != last.sources[i].onsets {
+                println!("{name},{t:.3},,,,,");
+            }
         }
         let g = s.grid;
         if g.beats != last.grid.beats {

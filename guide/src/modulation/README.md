@@ -40,7 +40,7 @@ All band values are normalised to `[0, 1]`.
 
 ### The beat grid
 
-A beat tracker finds the tempo, predicts where the next beat falls, and keeps a bar count. It works the same at any volume. Through a breakdown it keeps the grid running at the last tempo for up to 16 bars, so the drop lands on the beat. It stops at once on silence, unless a tapped tempo holds it (see Tap tempo below).
+A beat tracker finds the tempo, predicts where the next beat falls, and keeps a bar count. Its beat timing shifts a little with the input level ([#353](https://github.com/BlueJayLouche/rustjay-engine/issues/353)). Through a breakdown it keeps the grid running at the last tempo for up to 16 bars, so the drop lands on the beat. It stops at once on silence, unless a tapped tempo holds it (see Tap tempo below). A grid starts only after a few clear hits, so steady noise, mains hum or a pure tone rarely starts one; a buzzing drone, a loud sub-bass rumble, or hum just after the music still can ([#358](https://github.com/BlueJayLouche/rustjay-engine/issues/358)). In very dense or very quiet music the clear hits can take a while, and the grid starts late.
 
 `beat` is `true` on the frame after a beat. Use it to trigger instantaneous events:
 
@@ -52,6 +52,8 @@ fn build_uniforms(&self, s: &MyState, engine: &EngineState) -> MyUniforms {
 }
 ```
 
+`beat` fires on every beat the grid runs, at any confidence, including bars without the music: up to 16 through a breakdown, or after the music stops on a noisy input, and longer on hum or a drone. `tempo_confidence` falls over those bars. For beats you need the music to be playing, also check `tempo_confidence >= STABLE_CONFIDENCE` (0.6, the line tempo-synced LFOs snap at).
+
 To catch every beat, even if you don't read the state every frame, keep the last `beats` you saw and compare. The same goes for `downbeats` and `source_onsets`.
 
 `beat_phase` ramps from 0 to 1 across each beat, projected to the moment you read it, so it's smooth at any frame rate. `beat_in_bar` is 0 on the 1. `tempo_confidence` falls while the grid runs on without the music and reads 0 once the grid has stopped. `bpm` keeps the last tempo when the grid stops, so tempo-synced LFOs carry on.
@@ -62,7 +64,7 @@ let phase = engine.audio.beat_phase; // ramps 0→1 between beats
 
 ### Sources
 
-`source_levels` and `source_onsets` cover Kick, Snare, Hats, Bass, Other and Mix, in that order. A source's level is its loudness relative to the whole mix (−30 dB reads 0, the whole mix reads 1), so it doesn't depend on volume. Mix's level is relative to its recent peak. For now the sources are frequency bands: Kick is below 150 Hz, Snare 1–4 kHz, Hats above 6 kHz, Bass below 250 Hz, and Other 250 Hz–6 kHz.
+`source_levels` and `source_onsets` cover Kick, Snare, Hats, Bass, Other and Mix, in that order. A source's level is its loudness relative to the whole mix (−30 dB reads 0, the whole mix reads 1), so it doesn't depend on volume. Mix's level is relative to its recent peak. For now the sources are frequency bands: Kick is below 150 Hz, Snare 1–4 kHz, Hats above 6 kHz, Bass below 250 Hz, and Other 250 Hz–6 kHz. A band's onsets include its fluctuations on steady noise, such as room tone between tracks ([#355](https://github.com/BlueJayLouche/rustjay-engine/issues/355)).
 
 ## Using audio in your effect
 

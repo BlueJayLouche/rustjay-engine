@@ -676,6 +676,126 @@ fn stops_after_16_unsupported_bars() {
     );
 }
 
+/// Room tone and hiss: white noise, or brown (low-heavy), at `db` dBFS RMS.
+fn steady_noise(seconds: f32, brown: bool, db: f32, mut seed: u32) -> Vec<f32> {
+    let mut acc = 0.0f32;
+    let mut out: Vec<f32> = (0..(seconds * SR) as usize)
+        .map(|_| {
+            let w = noise(&mut seed);
+            acc = acc * 0.995 + w;
+            if brown { acc } else { w }
+        })
+        .collect();
+    let rms = (out.iter().map(|x| x * x).sum::<f32>() / out.len() as f32).sqrt();
+    let g = 10f32.powf(db / 20.0) / rms;
+    out.iter_mut().for_each(|x| *x *= g);
+    out
+}
+
+/// A sine at `hz`, `db` dBFS RMS, its phase kept in f64 so it stays clean.
+fn tone(seconds: f32, hz: f64, db: f32) -> Vec<f32> {
+    let a = 10f32.powf(db / 20.0) * std::f32::consts::SQRT_2;
+    (0..(seconds * SR) as usize)
+        .map(|i| a * (std::f64::consts::TAU * (i as f64 * hz / SR as f64).fract()).sin() as f32)
+        .collect()
+}
+
+#[test]
+fn steady_noise_starts_no_grid() {
+    // Its beats would fire through a pause between tracks, at any confidence.
+    // From the analyser's start, and after a set and a 6 s pause.
+    let mut set = song(&[(126.0, 16, FULL)], 0.5).samples;
+    set.extend(vec![0.0; (6.0 * SR) as usize]);
+    let from = set.len() / 480;
+    for seed in 1..=8 {
+        for brown in [false, true] {
+            for db in [-50.0, -40.0, -20.0] {
+                let what = if brown { "brown" } else { "white" };
+                let quiet = steady_noise(60.0, brown, db, seed);
+                let r = run(&quiet);
+                let ran = r.grids.iter().filter(|g| g.bpm > 0.0).count();
+                assert_eq!(
+                    ran, 0,
+                    "{what} noise (seed {seed}) at {db} dBFS ran a grid for {ran} frames"
+                );
+                let r = run(&[set.as_slice(), &quiet].concat());
+                let ran = r.grids[from..].iter().filter(|g| g.bpm > 0.0).count();
+                assert_eq!(
+                    ran, 0,
+                    "after a set, {what} noise (seed {seed}) at {db} dBFS ran a grid for {ran} frames"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn hum_and_steady_tones_start_no_grid() {
+    let hum: Vec<f32> = {
+        let h = |k: f64| tone(40.0, 50.0 * k, -20.0 - 20.0 * (k as f32).log10());
+        let parts: Vec<Vec<f32>> = (1..6).map(|k| h(k as f64)).collect();
+        (0..parts[0].len())
+            .map(|i| parts.iter().map(|p| p[i]).sum())
+            .collect()
+    };
+    for (what, s) in [
+        ("60 Hz hum at -40 dBFS", tone(40.0, 60.0, -40.0)),
+        ("60 Hz hum at -10 dBFS", tone(40.0, 60.0, -10.0)),
+        ("50 Hz hum and harmonics", hum),
+        ("10 Hz rumble at -40 dBFS", tone(40.0, 10.0, -40.0)),
+        ("10 Hz rumble at -20 dBFS", tone(40.0, 10.0, -20.0)),
+        ("a 440 Hz tone", tone(40.0, 440.0, -20.0)),
+    ] {
+        let r = run(&s);
+        let ran = r.grids.iter().filter(|g| g.bpm > 0.0).count();
+        let sure = r.grids.iter().map(|g| g.confidence).fold(0.0, f32::max);
+        assert_eq!(
+            ran, 0,
+            "{what} ran a grid for {ran} frames, confidence up to {sure:.2}"
+        );
+    }
+}
+
+#[test]
+fn hum_after_the_music_doesnt_take_the_grid() {
+    // The set ends on an open input with mains hum: the grid runs out at the
+    // set's tempo, less and less sure; the hum's ripple isn't a tempo.
+    let mut s = song(&[(126.0, 16, FULL)], 0.5);
+    let end = s.samples.len() as f32 / SR;
+    s.samples.extend(tone(40.0, 60.0, -40.0));
+    let r = run(&s.samples);
+    for t in [end + 10.0, end + 20.0] {
+        let g = grid_at(&r, t);
+        assert!(
+            g.bpm == 0.0
+                || ((g.bpm - 126.0).abs() < 1.0 && g.confidence < rustjay_core::STABLE_CONFIDENCE),
+            "{:.0} s into the hum: {g:?}",
+            t - end
+        );
+    }
+}
+
+#[test]
+fn one_huge_sample_doesnt_end_onsets_or_grids() {
+    // A glitch on the input: one sample near f32::MAX between two sets.
+    let set = song(&[(126.0, 16, FULL)], 0.5).samples;
+    let mut s = set.clone();
+    s[set.len() / 2] = 2e38;
+    s.extend(vec![0.0; (6.0 * SR) as usize]);
+    let from = s.len() / 480;
+    let mut r = run(&s);
+    let kicks = |r: &Run| r.analysis.snapshot().sources[Source::Kick as usize].onsets;
+    let before = kicks(&r);
+    feed(&mut r, &set);
+    assert!(
+        kicks(&r) - before >= 60,
+        "{} Kick onsets after the glitch",
+        kicks(&r) - before
+    );
+    let ran = r.grids[from..].iter().filter(|g| g.bpm > 0.0).count();
+    assert!(ran > 2000, "the grid ran {ran} frames on the second set");
+}
+
 #[test]
 fn silence_stops_the_grid_at_once() {
     let s = song(&[(126.0, 16, FULL), (126.0, 4, SILENCE)], 0.5);
