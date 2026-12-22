@@ -776,6 +776,27 @@ fn hum_after_the_music_doesnt_take_the_grid() {
 }
 
 #[test]
+fn one_huge_sample_doesnt_end_onsets_or_grids() {
+    // A glitch on the input: one sample near f32::MAX between two sets.
+    let set = song(&[(126.0, 16, FULL)], 0.5).samples;
+    let mut s = set.clone();
+    s[set.len() / 2] = 2e38;
+    s.extend(vec![0.0; (6.0 * SR) as usize]);
+    let from = s.len() / 480;
+    let mut r = run(&s);
+    let kicks = |r: &Run| r.analysis.snapshot().sources[Source::Kick as usize].onsets;
+    let before = kicks(&r);
+    feed(&mut r, &set);
+    assert!(
+        kicks(&r) - before >= 60,
+        "{} Kick onsets after the glitch",
+        kicks(&r) - before
+    );
+    let ran = r.grids[from..].iter().filter(|g| g.bpm > 0.0).count();
+    assert!(ran > 2000, "the grid ran {ran} frames on the second set");
+}
+
+#[test]
 fn silence_stops_the_grid_at_once() {
     let s = song(&[(126.0, 16, FULL), (126.0, 4, SILENCE)], 0.5);
     let r = run(&s.samples);

@@ -40,7 +40,7 @@ All band values are normalised to `[0, 1]`.
 
 ### The beat grid
 
-A beat tracker finds the tempo, predicts where the next beat falls, and keeps a bar count. It works the same at any volume. Through a breakdown it keeps the grid running at the last tempo for up to 16 bars, so the drop lands on the beat. It stops at once on silence, unless a tapped tempo holds it (see Tap tempo below). Steady noise, mains hum or a pure tone on its own doesn't start a grid; a buzzing drone, like a held saw bass, still can ([#358](https://github.com/BlueJayLouche/rustjay-engine/issues/358)).
+A beat tracker finds the tempo, predicts where the next beat falls, and keeps a bar count. Its beat timing shifts a little with the input level ([#353](https://github.com/BlueJayLouche/rustjay-engine/issues/353)). Through a breakdown it keeps the grid running at the last tempo for up to 16 bars, so the drop lands on the beat. It stops at once on silence, unless a tapped tempo holds it (see Tap tempo below). A grid starts only after a few clear hits, so steady noise, mains hum or a pure tone rarely starts one; a buzzing drone, a loud sub-bass rumble, or hum just after the music still can ([#358](https://github.com/BlueJayLouche/rustjay-engine/issues/358)). In very dense or very quiet music the clear hits can take a while, and the grid starts late.
 
 `beat` is `true` on the frame after a beat. Use it to trigger instantaneous events:
 
@@ -52,7 +52,7 @@ fn build_uniforms(&self, s: &MyState, engine: &EngineState) -> MyUniforms {
 }
 ```
 
-`beat` fires on every beat the grid runs, at any confidence, including bars without the music: up to 16 through a breakdown, or after the music stops on a noisy input. `tempo_confidence` falls over those bars. For beats you need the music to be playing, also check `tempo_confidence >= STABLE_CONFIDENCE` (0.6, the line tempo-synced LFOs snap at).
+`beat` fires on every beat the grid runs, at any confidence, including bars without the music: up to 16 through a breakdown, or after the music stops on a noisy input, and longer on hum or a drone. `tempo_confidence` falls over those bars. For beats you need the music to be playing, also check `tempo_confidence >= STABLE_CONFIDENCE` (0.6, the line tempo-synced LFOs snap at).
 
 To catch every beat, even if you don't read the state every frame, keep the last `beats` you saw and compare. The same goes for `downbeats` and `source_onsets`.
 

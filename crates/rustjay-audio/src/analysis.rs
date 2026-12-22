@@ -101,7 +101,11 @@ impl Peaks {
             *f = peak && p > self.mean * m && *since >= self.refractory;
             *since = if *f { 0 } else { since.saturating_add(1) };
         }
-        self.mean += (p - self.mean) * 0.02;
+        // One huge sample makes the flux infinite: kept, it would make the
+        // mean infinite, then NaN, and no onset would fire again.
+        if p.is_finite() {
+            self.mean += (p - self.mean) * 0.02;
+        }
         self.prev2 = p;
         self.prev = x;
         fire
