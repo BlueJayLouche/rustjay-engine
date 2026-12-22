@@ -56,6 +56,13 @@ const RELOCK_FRAMES: u64 = 600;
 const AGREE: f32 = 0.03;
 const FOLDS: [f32; 7] = [1.0, 2.0, 0.5, 1.5, 2.0 / 3.0, 0.75, 4.0 / 3.0];
 
+/// The beat activation is folded onto the grid's phase over ~20 s. When this
+/// much of it sits half a beat from the grid's beats, and the fold holds at
+/// least `HALF_BEAT_MASS` of activation, the grid moves half a beat.
+const HALF_BEAT: f32 = 0.2;
+const HALF_BEAT_MASS: f32 = 100.0;
+const HALF_BEAT_KEEP: f32 = 0.9995;
+
 /// Cumulative score memory: how much the past outweighs the new onset.
 const ALPHA: f32 = 0.9;
 /// Tightness of the transition window around one period back.
@@ -196,6 +203,12 @@ pub(crate) struct Tracker {
     /// Each recent beat, newest in bit 0: 1 if supported. A fresh grid starts
     /// with every beat supported, so it gets its whole flywheel.
     support: u128,
+    /// The beat activation folded onto the grid's phase (cosine, sine), the
+    /// activation it holds, and whether the grid moves half a beat at the
+    /// next half beat.
+    fold: (f32, f32),
+    fold_mass: f32,
+    half_beat_due: bool,
     // Bar.
     accents: [f32; BEATS_PER_BAR as usize],
     beat_in_bar: u8,
@@ -238,6 +251,9 @@ impl Tracker {
             check_at: None,
             beats: 0,
             support: u128::MAX,
+            fold: (0.0, 0.0),
+            fold_mass: 0.0,
+            half_beat_due: false,
             accents: [0.0; BEATS_PER_BAR as usize],
             beat_in_bar: BEATS_PER_BAR - 1,
             challenger: (0, 0),
@@ -318,9 +334,6 @@ impl Tracker {
                 ..Grid::default()
             };
         }
-        let span = self
-            .next_beat
-            .map_or(self.tau as f64, |nb| (nb - self.last_beat).max(1.0));
         let confidence = if self.manual {
             1.0
         } else {
@@ -337,11 +350,19 @@ impl Tracker {
             bpm: 60.0 * FPS / self.tau,
             confidence: confidence.clamp(0.0, 1.0),
             locked: self.held.is_some(),
-            phase: ((self.frame as f64 - self.last_beat) / span).clamp(0.0, 0.999) as f32,
+            phase: self.phase(),
             beat_in_bar: self.beat_in_bar,
             beats: self.beats,
             downbeats: self.downbeats,
         }
+    }
+
+    /// 0–1 through the current beat of a running grid.
+    fn phase(&self) -> f32 {
+        let span = self
+            .next_beat
+            .map_or(self.tau as f64, |nb| (nb - self.last_beat).max(1.0));
+        ((self.frame as f64 - self.last_beat) / span).clamp(0.0, 0.999) as f32
     }
 
     pub(crate) fn command(&mut self, cmd: Command) {
@@ -408,6 +429,9 @@ impl Tracker {
         self.lock_since = None;
         self.relock_since = None;
         self.hist.fill(0.0);
+        self.fold = (0.0, 0.0);
+        self.fold_mass = 0.0;
+        self.half_beat_due = false;
     }
 
     /// The beat is now: the score's history is replaced by a grid through now,
@@ -587,6 +611,25 @@ impl Tracker {
             self.score.push(act);
             return;
         }
+        // The cumulative score keeps the phase it caught: moving half a beat
+        // takes ~7x the evidence. So a grid that started on the off-beat of
+        // four-on-the-floor with an off-beat bass stays there. Where the beat
+        // activation sits on the grid's own phase, over ~20 s, says so.
+        // ponytail: a fixed half-beat test; M2's learned activation is the fix
+        // for an activation that itself leans off the beat (#356).
+        let (sin, cos) = (std::f32::consts::TAU * self.phase()).sin_cos();
+        self.fold = (
+            self.fold.0 * HALF_BEAT_KEEP + act * cos,
+            self.fold.1 * HALF_BEAT_KEEP - act * sin,
+        );
+        self.fold_mass = self.fold_mass * HALF_BEAT_KEEP + act;
+        if self.half_beat_due && self.phase() >= 0.5 {
+            self.half_beat_due = false;
+            self.fold = (0.0, 0.0);
+            self.fold_mass = 0.0;
+            self.resync();
+            self.beat(self.frame as f64);
+        }
         let (lo, hi) = self.window();
         // Not pushed yet, so the score `d` frames back is ago(d - 1).
         let phi = (lo..=hi)
@@ -678,6 +721,12 @@ impl Tracker {
 
     /// The beat predicted for `at` (fractional frames) has arrived.
     fn beat(&mut self, at: f64) {
+        if !self.manual
+            && self.fold_mass > HALF_BEAT_MASS
+            && -self.fold.0 > HALF_BEAT * self.fold_mass
+        {
+            self.half_beat_due = true;
+        }
         self.last_beat = at;
         self.next_beat = None;
         self.beats = self.beats.wrapping_add(1);
