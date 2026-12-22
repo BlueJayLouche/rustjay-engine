@@ -331,9 +331,24 @@ The repo `rustjay-audio-model` exists only on this machine for now. It holds
     measured beats against kick-band onsets.
   - **Off-beat lock:** the `kick:broken` sections of knife-inspired lock half
     a beat off (the #345 class).
+- **The eval set exists:**
+  - Two CC0 Freesound kits, listed by Freesound ID in the model repo's
+    `eval-kits.csv`.
+  - The five templates, each rendered with both kits, on ColdStore under
+    `renders-eval/`.
+  - DSP baseline (main): beat F 0.771.
+- **#351 is held for M2 (the user's call).** Three DSP fixes were tried; each
+  traded one class of music for another. The held-out eval set backed none of
+  them clearly:
+  - A level-relative compression made bright loud mixes late.
+  - Lifting quiet input cost the CR78 kit.
+  - A 200 Hz beat band doubled off-beat locks on a synthetic off-beat bass.
+
+  The data is on #351, and the branch `fix/beat-late-on-hats` is kept. The
+  reviews' other findings are #353–#356.
 
 ## Open
 
 - Decision 8 is tentative.
-- Needs 2 CC0 kits for the eval set.
+- M1 next: training renders (Bitwig kits, random seeds and tempos) and Slakh.
 - Vocals, pan and pitch per source are out of v1 (no usable dataset with vocals).
