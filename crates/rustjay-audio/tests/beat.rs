@@ -1,0 +1,345 @@
+//! The beat tracker on synthesised dance patterns with known beat times:
+//! tempo, beat timing, volume independence, a tempo change, a breakdown the
+//! grid rides through, the 16-bar flywheel, silence, the downbeat and the
+//! hand overrides.
+
+use rustjay_audio::analysis::{Analysis, Command, FPS, Grid, Source};
+
+const SR: f32 = 48_000.0;
+
+#[derive(Clone, Copy)]
+struct Parts {
+    kick: bool,
+    hats: bool,
+    clap: bool,
+    /// A long bass note on every 1, so the bar has an accent.
+    bass_on_one: bool,
+    /// Stationary noise: loud, but no onsets.
+    pad: bool,
+}
+
+const FULL: Parts = Parts {
+    kick: true,
+    hats: true,
+    clap: true,
+    bass_on_one: false,
+    pad: false,
+};
+const HATS_ONLY: Parts = Parts {
+    kick: false,
+    hats: true,
+    clap: false,
+    bass_on_one: false,
+    pad: false,
+};
+const PAD: Parts = Parts {
+    kick: false,
+    hats: false,
+    clap: false,
+    bass_on_one: false,
+    pad: true,
+};
+const SILENCE: Parts = Parts {
+    kick: false,
+    hats: false,
+    clap: false,
+    bass_on_one: false,
+    pad: false,
+};
+
+struct Song {
+    samples: Vec<f32>,
+    /// Every kick, in seconds.
+    kicks: Vec<f32>,
+    /// Section start times, in seconds.
+    starts: Vec<f32>,
+}
+
+fn noise(seed: &mut u32) -> f32 {
+    *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+    (*seed >> 8) as f32 / (1 << 23) as f32 - 1.0
+}
+
+fn song(sections: &[(f32, u32, Parts)], gain: f32) -> Song {
+    let total: f32 = sections
+        .iter()
+        .map(|(bpm, bars, _)| *bars as f32 * 4.0 * 60.0 / bpm)
+        .sum();
+    let mut out = vec![0.0f32; ((total + 1.0) * SR) as usize];
+    let (mut kicks, mut starts, mut t0, mut seed) = (Vec::new(), Vec::new(), 0.0f32, 1u32);
+    for &(bpm, bars, parts) in sections {
+        starts.push(t0);
+        let beat = 60.0 / bpm;
+        let len = bars as f32 * 4.0 * beat;
+        if parts.pad {
+            for s in &mut out[(t0 * SR) as usize..((t0 + len) * SR) as usize] {
+                *s += 0.1 * noise(&mut seed);
+            }
+        }
+        for k in 0..bars * 4 {
+            let t = t0 + k as f32 * beat;
+            let at = (t * SR) as usize;
+            if parts.kick {
+                kicks.push(t);
+                let mut ph = 0.0f32;
+                for i in 0..(0.15 * SR) as usize {
+                    let tt = i as f32 / SR;
+                    ph += std::f32::consts::TAU * (45.0 + 75.0 * (-tt / 0.03).exp()) / SR;
+                    out[at + i] += 0.8 * ph.sin() * (-tt / 0.08).exp();
+                }
+            }
+            if parts.bass_on_one && k % 4 == 0 {
+                for i in 0..(0.3 * SR) as usize {
+                    let tt = i as f32 / SR;
+                    out[at + i] +=
+                        0.6 * (std::f32::consts::TAU * 55.0 * tt).sin() * (-tt / 0.2).exp();
+                }
+            }
+            if parts.clap && k % 2 == 1 {
+                for i in 0..(0.06 * SR) as usize {
+                    out[at + i] += 0.3 * noise(&mut seed) * (-(i as f32 / SR) / 0.02).exp();
+                }
+            }
+            if parts.hats {
+                // Offbeats, high-passed by a first difference.
+                let at = ((t + beat / 2.0) * SR) as usize;
+                let mut last = 0.0;
+                for i in 0..(0.03 * SR) as usize {
+                    let n = noise(&mut seed);
+                    out[at + i] += 0.3 * (n - last) * (-(i as f32 / SR) / 0.01).exp();
+                    last = n;
+                }
+            }
+        }
+        t0 += len;
+    }
+    // The spare second only caught the last hits' tails; silence would stop the grid.
+    out.truncate((total * SR) as usize);
+    out.iter_mut().for_each(|s| *s *= gain);
+    Song {
+        samples: out,
+        kicks,
+        starts,
+    }
+}
+
+/// The grid at every frame, and when each beat fired (seconds).
+struct Run {
+    grids: Vec<Grid>,
+    beats: Vec<f32>,
+    downbeats: Vec<f32>,
+    analysis: Analysis,
+}
+
+fn run(samples: &[f32]) -> Run {
+    let mut r = Run {
+        grids: Vec::new(),
+        beats: Vec::new(),
+        downbeats: Vec::new(),
+        analysis: Analysis::new(SR),
+    };
+    feed(&mut r, samples);
+    r
+}
+
+/// Feed in 10 ms blocks, as an audio callback would.
+fn feed(r: &mut Run, samples: &[f32]) {
+    for block in samples.chunks(480) {
+        r.analysis.push(block);
+        let s = *r.analysis.snapshot();
+        let last = r.grids.last().copied().unwrap_or_default();
+        let t = s.frame as f32 / FPS;
+        if s.grid.beats != last.beats {
+            r.beats.push(t);
+        }
+        if s.grid.downbeats != last.downbeats {
+            r.downbeats.push(t);
+        }
+        r.grids.push(s.grid);
+    }
+}
+
+fn grid_at(r: &Run, t: f32) -> Grid {
+    r.grids[((t * FPS) as usize).min(r.grids.len() - 1)]
+}
+
+/// Signed error of each beat in `from..to` to its nearest kick, sorted.
+fn errors(r: &Run, kicks: &[f32], from: f32, to: f32) -> Vec<f32> {
+    let mut e: Vec<f32> = r
+        .beats
+        .iter()
+        .filter(|b| (from..to).contains(*b))
+        .map(|b| {
+            let k = kicks
+                .iter()
+                .min_by(|x, y| (*x - b).abs().total_cmp(&(*y - b).abs()))
+                .unwrap();
+            b - k
+        })
+        .collect();
+    e.sort_by(f32::total_cmp);
+    e
+}
+
+fn median(v: &[f32]) -> f32 {
+    v[v.len() / 2]
+}
+
+#[test]
+fn steady_tempo_and_beats_on_the_kick() {
+    let s = song(&[(128.0, 24, FULL)], 0.5);
+    let r = run(&s.samples);
+    let g = grid_at(&r, 40.0);
+    assert!((g.bpm - 128.0).abs() < 1.0, "bpm {}", g.bpm);
+    assert!(g.locked && g.confidence > 0.5, "{g:?}");
+    let e = errors(&r, &s.kicks, 10.0, 44.0);
+    let abs: Vec<f32> = {
+        let mut a: Vec<f32> = e.iter().map(|x| x.abs()).collect();
+        a.sort_by(f32::total_cmp);
+        a
+    };
+    assert!(e.len() > 65, "{} beats", e.len());
+    assert!(
+        median(&abs) < 0.025,
+        "median beat error {:.1} ms",
+        median(&e) * 1e3
+    );
+    assert!(
+        abs[abs.len() * 95 / 100] < 0.05,
+        "p95 beat error {:.1} ms",
+        abs[abs.len() * 95 / 100] * 1e3
+    );
+}
+
+#[test]
+fn the_same_at_minus_40_db() {
+    let loud = run(&song(&[(128.0, 16, FULL)], 0.5).samples);
+    let quiet = run(&song(&[(128.0, 16, FULL)], 0.005).samples);
+    let (a, b) = (grid_at(&loud, 29.0), grid_at(&quiet, 29.0));
+    assert!((a.bpm - b.bpm).abs() < 0.5, "{} vs {}", a.bpm, b.bpm);
+    let near = |t: f32, v: &[f32]| v.iter().any(|x| (x - t).abs() < 0.02);
+    let late: Vec<f32> = loud.beats.iter().copied().filter(|t| *t > 15.0).collect();
+    let matched = late.iter().filter(|t| near(**t, &quiet.beats)).count();
+    assert!(
+        matched * 10 >= late.len() * 9,
+        "{matched}/{} beats matched",
+        late.len()
+    );
+    // A trigger on the kick fires the same at any volume.
+    let kicks = |r: &Run| r.analysis.snapshot().sources[Source::Kick as usize].onsets;
+    assert!(kicks(&loud) >= 60, "{} kick onsets loud", kicks(&loud));
+    assert_eq!(kicks(&loud), kicks(&quiet), "kick onsets loud vs quiet");
+}
+
+#[test]
+fn follows_a_tempo_change() {
+    let s = song(&[(124.0, 16, FULL), (140.0, 24, FULL)], 0.5);
+    let r = run(&s.samples);
+    let before = grid_at(&r, s.starts[1] - 0.5);
+    assert!((before.bpm - 124.0).abs() < 1.0, "before {}", before.bpm);
+    let after = grid_at(&r, s.starts[1] + 20.0);
+    assert!(
+        (after.bpm - 140.0).abs() < 1.0,
+        "20 s after the change {}",
+        after.bpm
+    );
+}
+
+#[test]
+fn rides_a_breakdown_and_the_drop_lands_on_the_grid() {
+    let s = song(
+        &[(126.0, 16, FULL), (126.0, 8, HATS_ONLY), (126.0, 8, FULL)],
+        0.5,
+    );
+    let r = run(&s.samples);
+    let mid = grid_at(&r, s.starts[2] - 0.2);
+    assert!((mid.bpm - 126.0).abs() < 1.0, "end of breakdown {mid:?}");
+    // The first two bars after the drop, before the music could pull it back.
+    let drop = s.starts[2];
+    let e = errors(&r, &s.kicks, drop, drop + 4.0 * 60.0 / 126.0 * 2.0);
+    assert!(
+        !e.is_empty() && e.iter().all(|x| x.abs() < 0.04),
+        "drop errors {e:?}"
+    );
+}
+
+#[test]
+fn stops_after_16_unsupported_bars() {
+    // The pad's entry is itself a hit on a bar line, so count from inside it.
+    let s = song(&[(126.0, 16, FULL), (126.0, 24, PAD)], 0.5);
+    let r = run(&s.samples);
+    let bar = 4.0 * 60.0 / 126.0;
+    let at_12 = grid_at(&r, s.starts[1] + 12.0 * bar);
+    assert!(at_12.bpm > 0.0, "stopped before 12 unsupported bars");
+    let at_20 = grid_at(&r, s.starts[1] + 20.0 * bar);
+    assert_eq!(
+        at_20.bpm, 0.0,
+        "still running after 20 unsupported bars: {at_20:?}"
+    );
+}
+
+#[test]
+fn silence_stops_the_grid_at_once() {
+    let s = song(&[(126.0, 16, FULL), (126.0, 4, SILENCE)], 0.5);
+    let r = run(&s.samples);
+    assert!(grid_at(&r, s.starts[1] - 0.1).bpm > 0.0);
+    assert_eq!(grid_at(&r, s.starts[1] + 1.0).bpm, 0.0);
+    // Onset counters don't move in silence either.
+    let a = r.analysis.snapshot().sources[Source::Mix as usize].onsets;
+    let mut r = r;
+    feed(&mut r, &vec![0.0; SR as usize]);
+    assert_eq!(
+        r.analysis.snapshot().sources[Source::Mix as usize].onsets,
+        a
+    );
+}
+
+#[test]
+fn the_accented_beat_is_the_one() {
+    let accent = Parts {
+        bass_on_one: true,
+        ..FULL
+    };
+    let s = song(&[(126.0, 32, accent)], 0.5);
+    let r = run(&s.samples);
+    let ones: Vec<f32> = s.kicks.iter().step_by(4).copied().collect();
+    let end = s.kicks.last().unwrap();
+    let late: Vec<&f32> = r
+        .downbeats
+        .iter()
+        .filter(|t| **t > 45.0 && *t < end)
+        .collect();
+    assert!(!late.is_empty());
+    for d in late {
+        let off = ones.iter().map(|o| (o - d).abs()).fold(f32::MAX, f32::min);
+        assert!(
+            off < 0.04,
+            "downbeat at {d:.2} s isn't on a 1 (nearest {:.0} ms)",
+            off * 1e3
+        );
+    }
+}
+
+#[test]
+fn tap_holds_a_tempo_and_unlock_follows_again() {
+    let s = song(&[(128.0, 12, FULL)], 0.5);
+    let mut r = run(&s.samples);
+    r.analysis.command(Command::Tap(Some(100.0)));
+    let g = r.analysis.snapshot().grid;
+    assert!(
+        (g.bpm - 100.0).abs() < 0.01 && g.locked && g.confidence == 1.0,
+        "{g:?}"
+    );
+    feed(&mut r, &song(&[(128.0, 4, FULL)], 0.5).samples);
+    assert!(
+        (r.analysis.snapshot().grid.bpm - 100.0).abs() < 0.01,
+        "a tapped tempo holds"
+    );
+    r.analysis.command(Command::Lock(false));
+    feed(&mut r, &song(&[(128.0, 12, FULL)], 0.5).samples);
+    let g = r.analysis.snapshot().grid;
+    assert!(
+        (g.bpm - 128.0).abs() < 1.0,
+        "unlocked, back to the music: {g:?}"
+    );
+}

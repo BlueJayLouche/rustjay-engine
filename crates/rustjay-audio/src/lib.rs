@@ -3,9 +3,11 @@
 //! The main type is [`AudioAnalyzer`], which runs a lock-free audio callback
 //! and exposes 8-band FFT magnitudes, volume, and beat detection.
 
+pub mod analysis;
 pub(crate) mod device;
 pub(crate) mod fft;
 pub mod routing;
+mod tracker;
 
 pub use device::list_audio_devices;
 pub use fft::{DEFAULT_FFT_SIZE, FFT_SIZE_LABELS, FFT_SIZES};
