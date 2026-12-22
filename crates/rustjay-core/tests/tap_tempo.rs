@@ -117,13 +117,44 @@ fn every_tap_puts_lfos_on_its_beat() {
 }
 
 #[test]
+fn an_lfo_doesnt_snap_when_the_audio_grid_wavers_mid_beat() {
+    let mut state = rustjay_core::EngineState::new();
+    state.sync_source = rustjay_core::SyncSource::Audio;
+    let mut engine = ModulationEngine::new();
+    let mut lfo = four_beat_lfo();
+    if let ModulationSource::LFO { division, .. } = &mut lfo {
+        *division = 2; // one beat: the divisions that snap
+    }
+    engine.add_source(lfo);
+    let audio = AudioValues::default();
+    let mut tick = |t: f32, confidence: f32, beat_phase: f32| {
+        state.audio.tempo_confidence = confidence;
+        state.audio.beat_phase = beat_phase;
+        engine.update(t, 120.0, state.stable_beat_phase(), &audio);
+        phase(&engine)
+    };
+    let sure = rustjay_core::STABLE_CONFIDENCE;
+    tick(0.0, sure, 0.6);
+    let before = tick(0.016, sure, 0.63);
+    // Mid-beat the confidence dips under the line for a frame: no beat
+    // passed, so the LFO runs on, rather than resetting as if one had.
+    tick(0.032, sure - 0.01, 0.66);
+    let after = tick(0.048, sure, 0.69);
+    let moved = (after - before).rem_euclid(1.0);
+    assert!(
+        (moved - 2.0 * 0.016 * 2.0).abs() < 0.01,
+        "the LFO moved {moved:.3} over two frames at 2 Hz"
+    );
+}
+
+#[test]
 fn a_confident_audio_grid_reaches_the_lfo_snap_and_an_unsure_one_doesnt() {
     let mut state = rustjay_core::EngineState::new();
     state.sync_source = rustjay_core::SyncSource::Audio;
     state.audio.beat_phase = 0.4;
     state.audio.tempo_confidence = rustjay_core::STABLE_CONFIDENCE;
     assert_eq!(state.stable_beat_phase(), 0.4);
-    // Unsure: a ramp that never wraps, so a wandering grid can't jerk the LFOs.
+    // Unsure: no clock at all, so a wandering grid can't jerk the LFOs.
     state.audio.tempo_confidence = rustjay_core::STABLE_CONFIDENCE - 0.01;
-    assert_eq!(state.stable_beat_phase(), 0.0);
+    assert!(state.stable_beat_phase().is_nan());
 }

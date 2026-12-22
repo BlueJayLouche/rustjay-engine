@@ -1337,8 +1337,8 @@ impl EngineState {
     ///
     /// The snap fires when the phase wraps, so it needs a ramp that wraps once
     /// per beat on a steady grid: Link's and ProDJ's clocks, or the audio beat
-    /// tracker's once it is sure of its tempo. Below that it returns `0.0`,
-    /// which never wraps, so a wandering grid can't jerk the LFOs.
+    /// tracker's once it is sure of its tempo. Otherwise `NaN`, which never
+    /// compares: 0.7 then "no clock" can't read as a wrap and jerk the LFOs.
     pub fn stable_beat_phase(&self) -> f32 {
         match self.sync_source {
             SyncSource::AbletonLink if self.link.bpm > 0.0 => self.link.beat_phase,
@@ -1346,7 +1346,7 @@ impl EngineState {
             SyncSource::Audio if self.audio.tempo_confidence >= STABLE_CONFIDENCE => {
                 self.audio.beat_phase
             }
-            _ => 0.0,
+            _ => f32::NAN,
         }
     }
 
