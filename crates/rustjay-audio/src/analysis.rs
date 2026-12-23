@@ -522,7 +522,7 @@ impl Analysis {
             ),
             // The model's beat head is the beat (its tempo and phase), its
             // kick the pulse. The bar's accent and the clear hits that start a
-            // grid stay DSP: the downbeat head found the 1 worse than the low
+            // grid stay DSP: r3c's downbeat head found the 1 worse than the low
             // end did (eval renders' downbeat F 0.11 against 0.30), and the
             // kick and snare heads fire on steady white noise.
             Some((h, on)) => {
