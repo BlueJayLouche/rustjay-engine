@@ -4,7 +4,124 @@ use crate::egui_control_gui::EguiControlGui;
 use crate::egui_theme::colors::*;
 use rustjay_core::{AudioCommand, SyncSource};
 
+/// One labelled level bar (0–1) with its value, and an onset lamp before it
+/// when `lamp` is given (0 dark, 1 just hit).
+fn meter_row(ui: &mut egui::Ui, name: &str, color: egui::Color32, value: f32, lamp: Option<f32>) {
+    let gap = 6.0;
+    ui.horizontal(|ui| {
+        // The value's width, and the spacing egui puts before it.
+        let val_col = 34.0 + ui.spacing().item_spacing.x;
+        ui.add_space(4.0);
+        if let Some(lit) = lamp {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+            let fill = bg_widget().lerp_to_gamma(color, lit.clamp(0.0, 1.0));
+            ui.painter().circle_filled(rect.center(), 4.0, fill);
+        }
+        ui.colored_label(color, name);
+        ui.add_space(4.0);
+        // Measured after the label, so the bar takes only what is actually
+        // left — and capped, which is the part that matters. Inside an
+        // auto-sizing window `available_width` is not the window's width but
+        // the largest egui would allow, so a bar sized from it alone asks for
+        // the whole screen and the window opens at full width. The cap gives
+        // the row an intrinsic size; it still shrinks when the window is made
+        // narrower.
+        let bar_w = (ui.available_width() - val_col - gap).clamp(20.0, 220.0);
+        let rect = ui.available_rect_before_wrap();
+        let bar_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.min.x, rect.min.y + 3.0),
+            egui::vec2(bar_w * value.clamp(0.0, 1.0), 11.0),
+        );
+        let bg_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.min.x, rect.min.y + 3.0),
+            egui::vec2(bar_w, 11.0),
+        );
+        ui.painter().rect_filled(bg_rect, 2.0, bg_widget());
+        if bar_rect.width() > 0.5 {
+            ui.painter().rect_filled(bar_rect, 2.0, color);
+        }
+        ui.allocate_rect(bg_rect, egui::Sense::hover());
+        ui.add_space(gap);
+        ui.colored_label(color, format!("{:.2}", value));
+    });
+}
+
+/// Each source's onset lamp at `now` (seconds): 1 when its onset count moved
+/// since the last frame, fading over ~120 ms. `seen` keeps each count and when
+/// it last moved; the first sight of a count lights nothing.
+fn onset_lamps(seen: &mut [Option<(u32, f64)>; 6], onsets: [u32; 6], now: f64) -> [f32; 6] {
+    std::array::from_fn(|i| {
+        let (count, at) = *seen[i].get_or_insert((onsets[i], f64::NEG_INFINITY));
+        if count != onsets[i] {
+            seen[i] = Some((onsets[i], now));
+            return 1.0;
+        }
+        (-(now - at) / 0.12).exp() as f32
+    })
+}
+
 impl EguiControlGui {
+    /// The beat tracker's grid (a wheel through the beat, a dot per beat of
+    /// the bar), and each source's level with a lamp lit by its onsets.
+    fn build_beat_and_sources(&mut self, ui: &mut egui::Ui) {
+        let (levels, onsets, phase, beat_in_bar, confidence) = {
+            let state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+            let a = &state.audio;
+            (
+                a.source_levels,
+                a.source_onsets,
+                a.beat_phase,
+                a.beat_in_bar,
+                a.tempo_confidence,
+            )
+        };
+        let running = confidence > 0.0;
+        let hand = if confidence >= rustjay_core::STABLE_CONFIDENCE {
+            accent_green()
+        } else {
+            accent_amber()
+        };
+        ui.horizontal(|ui| {
+            ui.add_space(4.0);
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
+            let (c, r) = (rect.center(), 12.0);
+            ui.painter()
+                .circle_stroke(c, r, egui::Stroke::new(1.5, border()));
+            if running {
+                let a = std::f32::consts::TAU * phase - std::f32::consts::FRAC_PI_2;
+                let tip = c + r * egui::vec2(a.cos(), a.sin());
+                ui.painter()
+                    .line_segment([c, tip], egui::Stroke::new(2.0, hand));
+            }
+            ui.add_space(8.0);
+            for beat in 0..4u8 {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                let fill = match (running && beat == beat_in_bar, beat) {
+                    (true, 0) => accent_red(),
+                    (true, _) => hand,
+                    _ => bg_widget(),
+                };
+                ui.painter()
+                    .circle_filled(rect.center(), if beat == 0 { 6.0 } else { 5.0 }, fill);
+            }
+        });
+        let now = ui.input(|i| i.time);
+        let lamps = ui.make_persistent_id("audio_onset_lamps");
+        let lit = ui.data_mut(|d| onset_lamps(d.get_temp_mut_or_default(lamps), onsets, now));
+        let sources = [
+            ("Kick", alert()),
+            ("Snare", amber()),
+            ("Hats", cool()),
+            ("Bass", signal()),
+            ("Other", text_secondary()),
+            ("Mix", text_primary()),
+        ];
+        for (i, (name, color)) in sources.into_iter().enumerate() {
+            meter_row(ui, name, color, levels[i], Some(lit[i]));
+        }
+    }
+
     pub(crate) fn build_audio_tab(&mut self, ui: &mut egui::Ui) {
         let (mut enabled, mut amplitude, mut smoothing, fft, volume, selected_device) = {
             let state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
@@ -439,6 +556,13 @@ impl EguiControlGui {
 
             ui.add_space(8.0);
 
+            // ── Beat & Sources ────────────────────────────────────────────────
+            egui::CollapsingHeader::new("🎵 Beat & Sources")
+                .default_open(true)
+                .show(ui, |ui| self.build_beat_and_sources(ui));
+
+            ui.add_space(8.0);
+
             // ── Frequency Monitor ─────────────────────────────────────────────
             egui::CollapsingHeader::new("📊 Frequency Monitor")
                 .default_open(true)
@@ -446,41 +570,8 @@ impl EguiControlGui {
                     const BAND_NAMES: [&str; 8] = [
                         "Sub", "Bass", "Lo Mid", "Mid", "Hi Mid", "High", "V.High", "Pres",
                     ];
-                    let val_col = 34.0;
-                    let gap = 6.0;
-
                     for (i, (&value, &name)) in fft.iter().zip(BAND_NAMES.iter()).enumerate() {
-                        let color = fft_bands()[i];
-                        ui.horizontal(|ui| {
-                            ui.add_space(4.0);
-                            ui.colored_label(color, name);
-                            ui.add_space(4.0);
-                            // Measured after the label, so the bar takes only what is
-                            // actually left — and capped, which is the part that
-                            // matters. Inside an auto-sizing window `available_width`
-                            // is not the window's width but the largest egui would
-                            // allow, so a bar sized from it alone asks for the whole
-                            // screen and the window opens at full width. The cap gives
-                            // the row an intrinsic size; it still shrinks when the
-                            // window is made narrower.
-                            let bar_w = (ui.available_width() - val_col - gap).clamp(20.0, 220.0);
-                            let rect = ui.available_rect_before_wrap();
-                            let bar_rect = egui::Rect::from_min_size(
-                                egui::pos2(rect.min.x, rect.min.y + 3.0),
-                                egui::vec2(bar_w * value.clamp(0.0, 1.0), 11.0),
-                            );
-                            let bg_rect = egui::Rect::from_min_size(
-                                egui::pos2(rect.min.x, rect.min.y + 3.0),
-                                egui::vec2(bar_w, 11.0),
-                            );
-                            ui.painter().rect_filled(bg_rect, 2.0, bg_widget());
-                            if bar_rect.width() > 0.5 {
-                                ui.painter().rect_filled(bar_rect, 2.0, color);
-                            }
-                            ui.allocate_rect(bg_rect, egui::Sense::hover());
-                            ui.add_space(gap);
-                            ui.colored_label(color, format!("{:.2}", value));
-                        });
+                        meter_row(ui, name, fft_bands()[i], value, None);
                     }
 
                     ui.add_space(4.0);
@@ -574,5 +665,22 @@ impl EguiControlGui {
                     .color(text_secondary()),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::onset_lamps;
+
+    #[test]
+    fn an_onset_lights_its_lamp_and_it_fades() {
+        let mut seen = [None; 6];
+        // Opening the tab on counts that already ran lights nothing.
+        assert_eq!(onset_lamps(&mut seen, [5, 0, 0, 0, 0, 9], 10.0), [0.0; 6]);
+        let lit = onset_lamps(&mut seen, [6, 0, 0, 0, 0, 9], 10.5);
+        assert_eq!(lit, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        let lit = onset_lamps(&mut seen, [6, 0, 0, 0, 0, 9], 10.62);
+        assert!((lit[0] - (-1.0f32).exp()).abs() < 1e-3, "{lit:?}");
+        assert!(onset_lamps(&mut seen, [6, 0, 0, 0, 0, 9], 12.0)[0] < 1e-4);
     }
 }

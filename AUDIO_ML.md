@@ -308,6 +308,7 @@ Decisions that came out of building it, each forced by a failing test in
   - The clear hits that start a grid stay the DSP's: the kick and snare heads fire on steady white noise.
 - **Not yet built:** `beat-eval` in CI (it waits for the eval set to be published).
 - **M3's first slice:** the egui Audio tab's tracker controls (Lock, ×2, ÷2, Sync, 1) as `AudioCommand`s, and the Beat model switch (`AudioState::model`, saved as `audio_model`, off by default). LOCK is lit only for a hand lock (`Grid::hand_locked`, `AudioState::tempo_hand_locked`): the tracker's own hold ends in a long silence.
+- **M3's second slice:** the tab's Beat & Sources section: a beat wheel and bar dots from the grid, and a meter per source with a lamp lit by its onsets.
 - **Through the tracker, against the DSP:**
 
 | | DSP | r3c | r4 |
