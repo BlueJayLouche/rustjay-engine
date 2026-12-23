@@ -53,6 +53,8 @@ pub(crate) struct AudioConfig {
     pub smoothing: AtomicU32,
     pub normalize: AtomicBool,
     pub pink_noise_shaping: AtomicBool,
+    /// The beat tracker runs on the learned activation, not the flux.
+    pub model: AtomicBool,
 }
 
 impl AudioConfig {
@@ -62,6 +64,7 @@ impl AudioConfig {
             smoothing: AtomicU32::new(0.5f32.to_bits()),
             normalize: AtomicBool::new(true),
             pink_noise_shaping: AtomicBool::new(false),
+            model: AtomicBool::new(false),
         }
     }
 

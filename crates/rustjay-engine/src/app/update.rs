@@ -251,6 +251,7 @@ impl<P: EffectPlugin> App<P> {
             analyzer.set_smoothing(self.cached_audio_smoothing);
             analyzer.set_normalize(self.cached_audio_normalize);
             analyzer.set_pink_noise_shaping(self.cached_audio_pink_noise);
+            analyzer.set_model(self.cached_audio_model);
 
             let fft = analyzer.get_fft();
             analyzer.get_spectrum_into(&mut self.cached_spectrum);
@@ -272,6 +273,7 @@ impl<P: EffectPlugin> App<P> {
             self.cached_audio_smoothing = state.audio.smoothing;
             self.cached_audio_normalize = state.audio.normalize;
             self.cached_audio_pink_noise = state.audio.pink_noise_shaping;
+            self.cached_audio_model = state.audio.model;
         }
     }
 

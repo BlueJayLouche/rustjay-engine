@@ -224,14 +224,72 @@ impl EguiControlGui {
 
                     match sync_source {
                         SyncSource::Audio => {
-                            let (bpm, tap_info) = {
+                            let (bpm, tap_info, confidence, hand_locked, mut model) = {
                                 let state =
                                     self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                                (state.audio.bpm, state.audio.tap_tempo_info.clone())
+                                (
+                                    state.audio.bpm,
+                                    state.audio.tap_tempo_info.clone(),
+                                    state.audio.tempo_confidence,
+                                    state.audio.tempo_hand_locked,
+                                    state.audio.model,
+                                )
                             };
+                            // Sure enough to snap LFOs to: green; running: amber.
+                            let sure = if confidence >= rustjay_core::STABLE_CONFIDENCE {
+                                accent_green()
+                            } else if confidence > 0.0 {
+                                accent_amber()
+                            } else {
+                                text_secondary()
+                            };
+                            let mut command = None;
                             ui.horizontal(|ui| {
-                                ui.label(format!("BPM: {:.1}", bpm));
-                                ui.add_space(16.0);
+                                ui.label(
+                                    egui::RichText::new(format!("BPM: {:.1}", bpm)).color(sure),
+                                )
+                                .on_hover_text(format!("Tempo confidence {confidence:.2}"));
+                                // Lit only for a hand lock: the tracker's own
+                                // hold ends in a long silence, and clicking it
+                                // would release it.
+                                if ui
+                                    .selectable_label(hand_locked, "LOCK")
+                                    .on_hover_text(
+                                        "Hold this tempo through breakdowns and silence, \
+                                         until you click again",
+                                    )
+                                    .clicked()
+                                {
+                                    command = Some(AudioCommand::Lock(!hand_locked));
+                                }
+                                for (label, cmd, tip) in [
+                                    ("×2", AudioCommand::DoubleTempo, "Double the tempo"),
+                                    ("÷2", AudioCommand::HalveTempo, "Halve the tempo"),
+                                    ("SYNC", AudioCommand::Resync, "The beat is now"),
+                                    ("1", AudioCommand::DownbeatNow, "The nearest beat is the 1"),
+                                ] {
+                                    if ui.button(label).on_hover_text(tip).clicked() {
+                                        command = Some(cmd);
+                                    }
+                                }
+                            });
+                            let switched = ui
+                                .checkbox(&mut model, "Beat model")
+                                .on_hover_text(
+                                    "Track the beat with the learned model instead of the \
+                                     spectral flux: better on steady four-on-the-floor dance \
+                                     music, worse on tempo changes and odd meters",
+                                )
+                                .changed();
+                            if command.is_some() || switched {
+                                let mut state =
+                                    self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                                state.audio.model = model;
+                                if let Some(cmd) = command {
+                                    state.audio_command = cmd;
+                                }
+                            }
+                            ui.horizontal(|ui| {
                                 if ui
                                     .button(egui::RichText::new("TAP").strong().size(16.0))
                                     .clicked()

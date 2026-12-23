@@ -1,4 +1,5 @@
 use super::App;
+use rustjay_audio::analysis::Command as TrackerCommand;
 use rustjay_audio::list_audio_devices;
 use rustjay_control::{MidiMapping, OscServer};
 use rustjay_control::{WebCommand as WebServerCommand, WebConfig, WebServer};
@@ -447,6 +448,11 @@ impl<P: EffectPlugin> App<P> {
                     analyzer.stop();
                 }
             }
+            AudioCommand::Lock(on) => self.tracker(TrackerCommand::Lock(on)),
+            AudioCommand::DoubleTempo => self.tracker(TrackerCommand::Double),
+            AudioCommand::HalveTempo => self.tracker(TrackerCommand::Half),
+            AudioCommand::Resync => self.tracker(TrackerCommand::Resync),
+            AudioCommand::DownbeatNow => self.tracker(TrackerCommand::DownbeatNow),
             AudioCommand::SetFftSize(size) => {
                 // A rejected size leaves the stream running as it was.
                 if let Some(ref mut analyzer) = self.audio_analyzer
@@ -464,6 +470,12 @@ impl<P: EffectPlugin> App<P> {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn tracker(&self, cmd: TrackerCommand) {
+        if let Some(analyzer) = &self.audio_analyzer {
+            analyzer.command(cmd);
         }
     }
 

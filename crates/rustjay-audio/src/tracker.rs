@@ -105,8 +105,12 @@ pub struct Grid {
     /// 0–1: how periodic the music is at this tempo, decaying while the grid
     /// runs on unsupported. 1 while the tempo is held by hand.
     pub confidence: f32,
-    /// The tempo is held, not following the music.
+    /// The tempo is held, not following the music: by hand, or by the
+    /// tracker once it's sure (which a long silence still stops).
     pub locked: bool,
+    /// Held by hand (`Lock(true)`, or a tapped tempo): through silence too,
+    /// until `Lock(false)` or the music drifts from it.
+    pub hand_locked: bool,
     /// 0–1 through the current beat.
     pub phase: f32,
     /// 0 on the 1.
@@ -337,6 +341,7 @@ impl Tracker {
             bpm: 60.0 * FPS / self.tau,
             confidence: confidence.clamp(0.0, 1.0),
             locked: self.held.is_some(),
+            hand_locked: self.manual,
             phase: ((self.frame as f64 - self.last_beat) / span).clamp(0.0, 0.999) as f32,
             beat_in_bar: self.beat_in_bar,
             beats: self.beats,

@@ -4,7 +4,7 @@
 //! beat tracker, the 8 bands, the spectrum — runs on the analysis thread, so
 //! nothing heavy happens on the OS audio thread.
 
-use crate::analysis::{Analysis, Command, Snapshot};
+use crate::analysis::{Activation, Analysis, Command, Snapshot};
 use crate::fft::{AudioConfig, AudioOutput, process_audio_frame};
 
 use cpal::traits::{DeviceTrait, HostTrait};
@@ -115,6 +115,14 @@ impl AnalysisThread {
             for cmd in self.commands.try_iter() {
                 analysis.command(cmd);
             }
+            let want = if self.config.model.load(Ordering::Relaxed) {
+                Activation::Model
+            } else {
+                Activation::Flux
+            };
+            if analysis.activation() != want {
+                analysis.set_activation(want);
+            }
             block.clear();
             while block.len() < block.capacity() {
                 match self.queue.pop() {
@@ -163,5 +171,65 @@ impl AnalysisThread {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analysis::Source;
+
+    /// `AudioAnalyzer::set_model`, flipped while the analysis thread runs,
+    /// switches it, both ways. On 3 s of fresh white noise the DSP's kick band
+    /// fires while its means settle (22 times), and the model's kick head,
+    /// which then makes the Kick onsets, hardly does (once).
+    #[test]
+    fn the_model_switch_reaches_the_running_analysis_thread() {
+        let kicks = |from: bool, to: bool| {
+            let rate = 48_000;
+            let analyzer = crate::AudioAnalyzer::new();
+            analyzer.set_model(from);
+            let queue = Arc::new(ArrayQueue::new(rate * 4));
+            let published = Arc::new(Mutex::new(None));
+            let running = Arc::new(AtomicBool::new(true));
+            let (_commands, rx) = std::sync::mpsc::channel();
+            let thread = AnalysisThread {
+                sample_rate: rate as f32,
+                fft_size: 1024,
+                queue: Arc::clone(&queue),
+                running: Arc::clone(&running),
+                output: Arc::new(AudioOutput::new(1024)),
+                config: Arc::clone(&analyzer.config),
+                published: Arc::clone(&published),
+                commands: rx,
+            }
+            .spawn()
+            .unwrap();
+            // A frame of silence, so the thread has run on `from` first.
+            for _ in 0..rate / 100 {
+                let _ = queue.push(0.0);
+            }
+            while published.lock().unwrap().is_none() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            analyzer.set_model(to);
+            let mut seed = 1u32;
+            for _ in 0..rate * 3 {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let _ = queue.push(0.1 * ((seed >> 8) as f32 / (1 << 23) as f32 - 1.0));
+            }
+            while !queue.is_empty() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            running.store(false, Ordering::Release);
+            thread.join().unwrap();
+            let p = published.lock().unwrap().expect("published");
+            p.snapshot.sources[Source::Kick as usize].onsets
+        };
+        let (flux, model) = (kicks(true, false), kicks(false, true));
+        assert!(
+            model * 4 < flux,
+            "kick onsets on noise: switched to flux {flux}, to the model {model}"
+        );
     }
 }
