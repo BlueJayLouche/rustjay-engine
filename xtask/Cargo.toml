@@ -7,4 +7,5 @@ description = "The repository's gates: `cargo xtask gates` runs what CI requires
 
 [dependencies]
 serde_json = { workspace = true }
+blake3     = "1.8"
 naga       = { version = "30", features = ["wgsl-in"] }

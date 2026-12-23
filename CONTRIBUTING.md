@@ -26,6 +26,12 @@ before opening a pull request.
 | test | `cargo test --locked --workspace` | The tests. |
 | test (gui snapshots, Linux) | `cargo test --locked -p rustjay-gui --features egui` | The kittest UI snapshots, which are Linux (lavapipe) renders. |
 
+Not in `gates` yet: `cargo xtask beat-eval DIR`, which runs the beat tracker
+on AUDIO_ML's eval set against per-render floors that only rise. Run it on a
+change to `rustjay-audio`'s analysis or model weights, and paste the rows it
+prints in the pull request. AUDIO_ML.md says where the set is and how the
+floors move.
+
 CI also runs:
 
 - **Licences** (required): `cargo deny check licenses` against `deny.toml`, every

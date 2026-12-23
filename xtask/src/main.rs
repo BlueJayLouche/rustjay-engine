@@ -2,6 +2,7 @@
 //! check the required CI jobs run, for the current OS; CI calls it too, so a
 //! local run and CI agree by construction. See CONTRIBUTING.md.
 
+mod beat_eval;
 mod credits;
 mod file_size;
 mod layers;
@@ -15,12 +16,13 @@ fn main() -> ExitCode {
     let root = root();
     let result = match args.first().map(String::as_str) {
         Some("gates") => gates(&root),
+        Some("beat-eval") => beat_eval::check(&root, args.get(1).map(String::as_str)),
         Some("credits") => credits::check(&root),
         Some("file-size") => file_size::check(&root),
         Some("layers") => layers::check(&root),
         Some("wgsl") => wgsl::check(&root),
         _ => Err(
-            "usage: cargo xtask <gates | credits | file-size | layers | wgsl>\n\
+            "usage: cargo xtask <gates | credits | file-size | layers | wgsl | beat-eval DIR>\n\
              gates runs everything CI requires, for this OS"
                 .into(),
         ),

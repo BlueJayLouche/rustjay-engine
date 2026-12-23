@@ -306,7 +306,7 @@ Decisions that came out of building it, each forced by a failing test in
 - **Two inputs stay DSP:**
   - The bar's accent stays the low end's: with r3c's downbeat head, eval renders' downbeat F was 0.11 (not re-measured for r4).
   - The clear hits that start a grid stay the DSP's: the kick and snare heads fire on steady white noise.
-- **Not yet built:** `cargo xtask beat-eval`, the BeatNet baseline, and the switch in the app (M3).
+- **Not yet built:** the BeatNet baseline, `beat-eval` in CI (it waits for the eval set to be published), and the switch in the app (M3).
 - **Through the tracker, against the DSP:**
 
 | | DSP | r3c | r4 |
@@ -331,6 +331,35 @@ Decisions that came out of building it, each forced by a failing test in
   - the breakdown drop lands 220 ms early;
   - the groove ratchet: DnB two-steps, boom bap, breakbeat and waltzes the DSP fails now pass, which the ratchet counts as a failure; 12/8 at 66 and 80 is off the beat.
 - **A synthetic bassline on 16ths over the kick locked r3c at half tempo (64 for 128); r4 holds 128.**
+
+## `cargo xtask beat-eval DIR`
+
+The tracker on the eval set, with each activation, against floors that only
+rise (`xtask/src/beat_eval.rs`). It isn't in `gates` yet: the set isn't
+published, so CI can't fetch it. Run it on any change to `rustjay-audio`'s
+analysis or the model's weights, and paste the rows it prints in the pull
+request. The run takes about 8 s.
+
+- **The set:** each eval render's mix as a mono 16-bit WAV, with its
+  `labels.json`, each file pinned by its blake3 hash. It's on the data drive in
+  `rustjay-audio-model/evalset/`, written by the command in that repo's README.
+- **Mono is (L+R)/2.** That's 3 dB under the f32 files the tables above were
+  measured on: ffmpeg mixes to float at (L+R)·0.707. The DSP is level-sensitive
+  (#353), so its scores here differ a little from the tables'. The model's
+  don't.
+- **The scores:** per render, beat F, downbeat F and kick, snare and hats
+  onset F, scored as rustjay-audio-model's `score.py` scores them. All 20 rows
+  were checked against the Python scorers.
+- **A floor moves only with its scores:**
+  - A score under its floor fails, and so does one over it, until its row is
+    raised to match.
+  - Lowering a row is a decision; the pull request says why.
+- **Means at the start (faf7b38, r4):**
+
+| | Beat F | Downbeat F | Kick F | Snare F | Hats F |
+|---|---|---|---|---|---|
+| DSP | 0.802 | 0.324 | 0.532 | **0.333** | 0.696 |
+| Model | **0.936** | **0.407** | **0.864** | 0.299 | **0.744** |
 
 ## Open
 

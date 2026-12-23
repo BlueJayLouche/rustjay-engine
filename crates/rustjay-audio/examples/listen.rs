@@ -2,15 +2,16 @@
 //!
 //! ```text
 //! cargo run -p rustjay-audio --release --example listen -- "BlackHole 2ch" [seconds]
-//! cargo run -p rustjay-audio --release --example listen -- --file take.f32 [sample_rate] [--ml]
+//! cargo run -p rustjay-audio --release --example listen -- --file take.f32|take.wav [sample_rate] [--ml]
 //! cargo run -p rustjay-audio --release --example listen -- --mel take.f32 sample_rate mel.f32
 //! ```
 //!
 //! Live, it reads the grid at 60 Hz as the engine does, and prints each beat
 //! as it's seen. A file is raw mono f32le (`ffmpeg -i x -f f32le -ac 1 -ar
-//! 48000 take.f32`); it prints CSV: each beat, and each Kick, Snare, Hats and
-//! Bass onset, by time; `--ml` runs the learned activation instead of the
-//! DSP's. `--mel` writes each frame's 80 log-mel bands as f32le.
+//! 48000 take.f32`), or a mono 16-bit WAV, whose own rate wins; it prints CSV:
+//! each beat, and each Kick, Snare, Hats and Bass onset, by time; `--ml` runs
+//! the learned activation instead of the DSP's. `--mel` writes each frame's 80
+//! log-mel bands as f32le.
 
 use rustjay_audio::AudioAnalyzer;
 use rustjay_audio::analysis::{Activation, Analysis, FPS, Source};
@@ -28,7 +29,7 @@ fn main() -> anyhow::Result<()> {
         Some("--mel") if args.len() == 4 => mel(&args[1], args[2].parse()?, &args[3]),
         Some(device) => live(device, args.get(1).map_or(Ok(60), |s| s.parse())?),
         None => anyhow::bail!(
-            "usage: listen <device> [seconds] | --file <take.f32> [rate] [--ml] | --mel <take.f32> <rate> <out.f32>"
+            "usage: listen <device> [seconds] | --file <take.f32|take.wav> [rate] [--ml] | --mel <take.f32> <rate> <out.f32>"
         ),
     }
 }
@@ -58,10 +59,48 @@ fn live(device: &str, seconds: u64) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn file(path: &str, sample_rate: f32, ml: bool) -> anyhow::Result<()> {
+/// Raw mono f32le at `rate`, or a mono 16-bit PCM WAV (the eval set's form) at its own.
+fn samples(path: &str, rate: f32) -> anyhow::Result<(Vec<f32>, f32)> {
     let bytes = std::fs::read(path)?;
-    let (chunks, _) = bytes.as_chunks::<4>();
-    let samples: Vec<f32> = chunks.iter().map(|b| f32::from_le_bytes(*b)).collect();
+    if !bytes.starts_with(b"RIFF") {
+        let (chunks, _) = bytes.as_chunks::<4>();
+        return Ok((
+            chunks.iter().map(|b| f32::from_le_bytes(*b)).collect(),
+            rate,
+        ));
+    }
+    let (mut at, mut fmt, mut data) = (12, None, None);
+    while let Some(head) = bytes.get(at..at + 8) {
+        let len = u32::from_le_bytes(head[4..].try_into()?) as usize;
+        let body = bytes.get(at + 8..at + 8 + len);
+        match &head[..4] {
+            b"fmt " => fmt = body,
+            b"data" => data = body,
+            _ => {}
+        }
+        at += 8 + len + len % 2;
+    }
+    let (Some(fmt), Some(data)) = (fmt, data) else {
+        anyhow::bail!("{path}: a WAV without a whole fmt and data chunk");
+    };
+    let word = |i: usize| u16::from_le_bytes([fmt[i], fmt[i + 1]]);
+    anyhow::ensure!(
+        fmt.len() >= 16 && word(0) == 1 && word(2) == 1 && word(14) == 16,
+        "{path}: not mono 16-bit PCM"
+    );
+    let rate = u32::from_le_bytes(fmt[4..8].try_into()?) as f32;
+    let (chunks, _) = data.as_chunks::<2>();
+    Ok((
+        chunks
+            .iter()
+            .map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0)
+            .collect(),
+        rate,
+    ))
+}
+
+fn file(path: &str, sample_rate: f32, ml: bool) -> anyhow::Result<()> {
+    let (samples, sample_rate) = samples(path, sample_rate)?;
     let mut analysis = Analysis::new(sample_rate);
     if ml {
         analysis.set_activation(Activation::Model);
@@ -96,9 +135,7 @@ fn file(path: &str, sample_rate: f32, ml: bool) -> anyhow::Result<()> {
 }
 
 fn mel(path: &str, sample_rate: f32, out: &str) -> anyhow::Result<()> {
-    let bytes = std::fs::read(path)?;
-    let (chunks, _) = bytes.as_chunks::<4>();
-    let samples: Vec<f32> = chunks.iter().map(|b| f32::from_le_bytes(*b)).collect();
+    let (samples, sample_rate) = samples(path, sample_rate)?;
     let mut analysis = Analysis::new(sample_rate);
     let mut mel = Vec::new();
     for block in samples.chunks(((sample_rate / FPS).round() as usize).max(1)) {
