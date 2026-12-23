@@ -306,7 +306,7 @@ Decisions that came out of building it, each forced by a failing test in
 - **Two inputs stay DSP:**
   - The bar's accent stays the low end's: with r3c's downbeat head, eval renders' downbeat F was 0.11 (not re-measured for r4).
   - The clear hits that start a grid stay the DSP's: the kick and snare heads fire on steady white noise.
-- **Not yet built:** `cargo xtask beat-eval`, the BeatNet baseline, and the switch in the app (M3).
+- **Not yet built:** `beat-eval` in CI (it waits for the eval set to be published), and the switch in the app (M3).
 - **Through the tracker, against the DSP:**
 
 | | DSP | r3c | r4 |
@@ -331,6 +331,79 @@ Decisions that came out of building it, each forced by a failing test in
   - the breakdown drop lands 220 ms early;
   - the groove ratchet: DnB two-steps, boom bap, breakbeat and waltzes the DSP fails now pass, which the ratchet counts as a failure; 12/8 at 66 and 80 is off the beat.
 - **A synthetic bassline on 16ths over the kick locked r3c at half tempo (64 for 128); r4 holds 128.**
+
+## `cargo xtask beat-eval DIR`
+
+The tracker on the eval set, with each activation, against floors that only
+rise (`xtask/src/beat_eval.rs`). It isn't in `gates` yet: the set isn't
+published, so CI can't fetch it. Run it on any change to `rustjay-audio`'s
+analysis or the model's weights, and paste the rows it prints in the pull
+request. The run takes about 8 s.
+
+- **The set:** each eval render's mix as a mono 16-bit WAV, with its
+  `labels.json`, each file pinned by its blake3 hash. It's on the data drive in
+  `rustjay-audio-model/evalset/`, written by the command in that repo's README.
+- **Mono is (L+R)/2.** That's 3 dB under the f32 files the tables above were
+  measured on: ffmpeg mixes to float at (L+R)·0.707. The DSP is level-sensitive
+  (#353), so its scores here differ a little from the tables'. The model's
+  don't.
+- **The scores:** per render, beat F, downbeat F and kick, snare and hats
+  onset F, scored as rustjay-audio-model's `score.py` scores them. All 20 rows
+  were checked against the Python scorers.
+- **A floor moves only with its scores:**
+  - A score under its floor fails, and so does one over it, until its row is
+    raised to match.
+  - Lowering a row is a decision; the pull request says why.
+- **Means at the start (faf7b38, r4):**
+
+| | Beat F | Downbeat F | Kick F | Snare F | Hats F |
+|---|---|---|---|---|---|
+| DSP | 0.802 | 0.324 | 0.532 | **0.333** | 0.696 |
+| Model | **0.936** | **0.407** | **0.864** | 0.299 | **0.744** |
+
+## The BeatNet baseline (2026-12-24)
+
+- **What ran:** BeatNet (M. Heydari, F. Cwitkowitz and Z. Duan, ISMIR 2021;
+  <https://github.com/mjhydri/BeatNet>, CC BY 4.0), pip release 1.1.3, in a
+  scratch venv. It isn't a dependency.
+- **Online mode** is causal (a particle filter), as ours is.
+- **Offline mode** (madmom's DBN) looks ahead, so it's a ceiling rather than a
+  rival.
+- **Model 1** is the best of BeatNet's three on the eval set (online beat F
+  0.762, against 0.594 and 0.301); picking it only favours the baseline.
+
+| | Eval set, beat F | Eval set, downbeat F | Slakh test, beat F | Slakh test, downbeat F | BlackHole, beats on onsets |
+|---|---|---|---|---|---|
+| DSP | 0.802 | 0.324 | 0.763 | 0.478 | 1.60 |
+| Model (r4) | **0.936** | **0.407** | 0.726 | 0.459 | **1.89** |
+| BeatNet online | 0.762 | 0.362 | **0.787** | **0.545** | 1.81 |
+| BeatNet offline (ceiling) | 0.883 | 0.509 | 0.840 | 0.646 | 1.83 |
+
+- **Inputs:**
+  - The eval set is `beat-eval`'s WAVs.
+  - Slakh and BlackHole are the same files as the engine's rows above.
+- **BlackHole alignment:** BeatNet's beats are shifted to the engine's mean
+  latency on the eval set: +18 ms online, +24 ms offline. Shifted 12 to 18 ms
+  either side, online scores 1.65.
+- **Slakh test by kind of track** (beat F / downbeat F):
+
+| | Tracks | DSP | Model (r4) | BeatNet online | BeatNet offline |
+|---|---|---|---|---|---|
+| 4/4, one tempo, drums | 81 | 0.777 / 0.487 | 0.777 / 0.477 | 0.776 / 0.523 | 0.833 / 0.628 |
+| Tempo changes | 54 | 0.740 / 0.464 | 0.657 / 0.439 | 0.793 / 0.559 | 0.843 / 0.668 |
+| Other meters | 10 | 0.784 / 0.475 | 0.677 / 0.471 | 0.873 / 0.653 | 0.916 / 0.721 |
+| No drums | 6 | 0.740 / 0.492 | 0.748 / 0.378 | 0.746 / 0.516 | 0.782 / 0.565 |
+
+- **The model beats both** on the eval set and on BlackHole, and **loses to
+  both** on Slakh. On 4/4, one-tempo tracks with drums, the three causal
+  trackers tie on beat F; the model loses on tempo changes and other meters.
+- **BeatNet's downbeats are better than ours on every kind of Slakh track.**
+- **So the model stays off by default.** M2's rule is to beat the DSP and
+  BeatNet.
+- **What it points at:**
+  - With the model, the tracker follows tempo changes and other meters worse
+    than with the flux.
+  - The bar's accent is weaker than BeatNet's joint beat and downbeat filter.
 
 ## Open
 
