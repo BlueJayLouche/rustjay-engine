@@ -20,9 +20,9 @@ use std::time::{Duration, Instant};
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("--file") => {
-            let ml = args.last().is_some_and(|a| a == "--ml");
-            let rate = args.get(2).filter(|a| *a != "--ml");
+        Some("--file") if args.len() > 1 => {
+            let rate = args[2..].iter().find(|a| *a != "--ml");
+            let ml = args[2..].iter().any(|a| a == "--ml");
             file(&args[1], rate.map_or(Ok(48_000.0), |s| s.parse())?, ml)
         }
         Some("--mel") if args.len() == 4 => mel(&args[1], args[2].parse()?, &args[3]),
@@ -68,7 +68,7 @@ fn file(path: &str, sample_rate: f32, ml: bool) -> anyhow::Result<()> {
     }
     let mut last = *analysis.snapshot();
     println!("kind,t,beats,beat_in_bar,bpm,confidence,locked");
-    for block in samples.chunks((sample_rate / FPS) as usize) {
+    for block in samples.chunks(((sample_rate / FPS) as usize).max(1)) {
         analysis.push(block);
         let s = *analysis.snapshot();
         let t = s.frame as f32 / FPS;
@@ -101,7 +101,7 @@ fn mel(path: &str, sample_rate: f32, out: &str) -> anyhow::Result<()> {
     let samples: Vec<f32> = chunks.iter().map(|b| f32::from_le_bytes(*b)).collect();
     let mut analysis = Analysis::new(sample_rate);
     let mut mel = Vec::new();
-    for block in samples.chunks((sample_rate / FPS).round() as usize) {
+    for block in samples.chunks(((sample_rate / FPS).round() as usize).max(1)) {
         if analysis.push(block) > 0 {
             mel.extend(
                 analysis

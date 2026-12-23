@@ -1,5 +1,6 @@
 //! The analysis core: mono samples in, a [`Snapshot`] out. No threads, no
-//! audio device, no allocation after [`Analysis::new`], so tests, offline
+//! audio device, no allocation after [`Analysis::new`] (or
+//! [`Analysis::set_activation`], which loads the model), so tests, offline
 //! evaluation and the audio thread all drive the same code.
 //!
 //! Frames are 1024 samples (Hann) every `sample_rate / 100` samples, whatever
@@ -132,29 +133,57 @@ pub enum Activation {
 /// probabilities hover near zero between events, and in silence or noise.
 const HEAD_FLOOR: f32 = 0.05;
 
+/// A head's peaks as rustjay-audio-model's `train.py` picks them (and its
+/// thresholds were tuned): a row over the threshold, at least the row before
+/// and above the row after, `gap` or more rows after the last peak. Never the
+/// first row, which has no row before.
+#[derive(Clone, Copy)]
+struct HeadPeak {
+    prev2: f32,
+    prev: f32,
+    /// Rows from the last peak to the row being judged.
+    since: u32,
+    rows: u32,
+}
+
+impl HeadPeak {
+    const NEW: Self = Self {
+        prev2: 0.0,
+        prev: 0.0,
+        since: u32::MAX,
+        rows: 0,
+    };
+
+    /// Feed a row; whether the row before it was a peak.
+    fn step(&mut self, p: f32, threshold: f32, gap: u32) -> bool {
+        let c = self.prev;
+        let fire = self.rows >= 2 && c >= self.prev2 && c > p && c > threshold && self.since >= gap;
+        self.since = if fire {
+            1
+        } else {
+            self.since.saturating_add(1)
+        };
+        self.rows = self.rows.saturating_add(1);
+        (self.prev2, self.prev) = (c, p);
+        fire
+    }
+}
+
 /// The model, and what the analysis reads from it.
 struct Learned {
     model: Model,
-    /// Per head: the last two probabilities, and frames since its last peak.
-    peaks: [(f32, f32, u32); HEADS],
+    peaks: [HeadPeak; HEADS],
     means: [f32; HEADS],
 }
 
 impl Learned {
     /// One frame: each head over its running mean, and whether each head's
-    /// previous frame was a peak (a local maximum over the head's threshold,
-    /// its gap after the last; as rustjay-audio-model's `train.py` scores).
+    /// previous frame was a peak.
     fn step(&mut self, log_mel: &[f32]) -> ([f32; HEADS], [bool; HEADS]) {
         let p = self.model.step(log_mel);
         let (mut norm, mut fired) = ([0.0; HEADS], [false; HEADS]);
         for k in 0..HEADS {
-            let (prev, prev2, since) = &mut self.peaks[k];
-            fired[k] = *prev >= *prev2
-                && *prev > p[k]
-                && *prev > self.model.thresholds[k]
-                && *since >= self.model.gaps[k];
-            *since = if fired[k] { 0 } else { since.saturating_add(1) };
-            (*prev2, *prev) = (*prev, p[k]);
+            fired[k] = self.peaks[k].step(p[k], self.model.thresholds[k], self.model.gaps[k]);
             self.means[k] += (p[k] - self.means[k]) * 0.005;
             norm[k] = p[k] / self.means[k].max(HEAD_FLOOR);
         }
@@ -304,12 +333,14 @@ impl Analysis {
 
     /// Switch what reads the frames. The tracker keeps its history: for a
     /// few seconds it holds the other activation's frames, in the same units.
+    /// Loads the model (allocates) when it isn't loaded.
     pub fn set_activation(&mut self, activation: Activation) {
         self.learned = match activation {
             Activation::Flux => None,
+            Activation::Model if self.learned.is_some() => self.learned.take(),
             Activation::Model => Some(Learned {
                 model: Model::new(),
-                peaks: [(0.0, 0.0, u32::MAX); HEADS],
+                peaks: [HeadPeak::NEW; HEADS],
                 means: [0.0; HEADS],
             }),
         };
@@ -556,4 +587,38 @@ fn mel_bank(sample_rate: f32) -> (Vec<(usize, Vec<f32>)>, Vec<f32>) {
         })
         .collect();
     (filters, edges[1..=MEL_BANDS].to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HeadPeak;
+
+    fn pick(a: &[f32], threshold: f32, gap: u32) -> Vec<usize> {
+        let mut p = HeadPeak::NEW;
+        (0..a.len())
+            .filter(|&i| p.step(a[i], threshold, gap))
+            .map(|i| i - 1)
+            .collect()
+    }
+
+    fn rows(n: usize, at: &[(usize, f32)]) -> Vec<f32> {
+        let mut a = vec![0.0; n];
+        for &(i, v) in at {
+            a[i] = v;
+        }
+        a
+    }
+
+    /// The cases rustjay-audio-model's `train.py` keeps.
+    #[test]
+    fn head_peaks_as_train_py_picks_them() {
+        // train.py --check's: a smaller peak inside the gap goes.
+        let a = rows(100, &[(10, 0.9), (12, 0.8), (50, 0.6)]);
+        assert_eq!(pick(&a, 0.5, 5), [10, 50]);
+        // Exactly `gap` rows apart, both stay.
+        assert_eq!(pick(&rows(30, &[(10, 0.9), (13, 0.9)]), 0.5, 3), [10, 13]);
+        // Not the first row; a plateau's last row; nothing at the threshold.
+        let a = rows(40, &[(0, 0.9), (20, 0.9), (21, 0.9), (30, 0.5)]);
+        assert_eq!(pick(&a, 0.5, 3), [21]);
+    }
 }

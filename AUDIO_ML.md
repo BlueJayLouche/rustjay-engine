@@ -110,7 +110,7 @@ Levels relative to the mix are volume-independent by construction.
   needs no Rust change; changing the layer set does.
 - **Parity:** `golden.bin` holds PyTorch input/output vectors; a `cargo test`
   asserts the Rust forward pass matches.
-- **Credits:** Slakh2100 (CC BY 4.0) in the crate README and NOTICE.
+- **Credits:** Slakh2100 (CC BY 4.0) in `model/README.md`, beside the weights.
 
 ## Data and eval
 
@@ -323,14 +323,14 @@ Decisions that came out of building it, each forced by a failing test in
 
 - **The model loses on the CR78 eval kit.** It hears the off-beat bass as kicks there, so its beat lands on the "and" (F 0 on two renders).
 - **It hasn't seen input as loud as mastered music.** It trained 6 dB above Slakh's −20 dBFS at most.
-- **On the synthetic tests (`RUSTJAY_AUDIO_ML=1 cargo test --test beat`) 15 of 22 pass.** The 7 failures:
+- **On the synthetic tests (`RUSTJAY_AUDIO_ML=1 cargo test --test beat`) 18 of 24 pass.** The 6 failures:
   - 34 of the 198 tempo-sweep cases, among them 60 BPM sure of the "and";
   - 160 BPM is read as 80;
-  - −40 dB input;
   - the breakdown drop lands 220 ms early;
   - a manual unlock;
   - the mix-led beat;
   - the groove ratchet: two DnB two-steps the DSP fails now pass, which the ratchet counts as a failure.
+- **A synthetic bassline on 16ths over the kick locks the model at half tempo (64 for 128).**
 
 ## Open
 

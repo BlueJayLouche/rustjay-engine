@@ -4,8 +4,8 @@
 //! Input is a frame's 80 log-mel bands and their rise from the frame before
 //! (the first frame's against zeros). Three conv blocks (3×3, causal in time:
 //! each keeps its last two input frames; BatchNorm folded into the weights at
-//! export; ELU; max-pool over frequency) feed a GRU, whose state is one
-//! linear layer and a sigmoid from six probabilities, [`Head`] order.
+//! export; ELU; max-pool over frequency) feed a GRU; one linear layer and a
+//! sigmoid turn its state into six probabilities, in [`Head`] order.
 //!
 //! The weights are `model/beat.bin`, written by rustjay-audio-model's
 //! `export.py`; `model/README.md` says which run, and what it was trained on.
@@ -101,6 +101,7 @@ impl Model {
     /// One frame's log-mel bands in, each head's probability out.
     pub fn step(&mut self, log_mel: &[f32]) -> [f32; HEADS] {
         let bands = self.prev_mel.len();
+        debug_assert_eq!(log_mel.len(), bands, "a frame is {bands} bands");
         for (b, &m) in log_mel.iter().enumerate().take(bands) {
             // One huge sample makes a band infinite: kept, it would make the
             // conv history and the GRU state NaN, and every frame after it.
@@ -186,7 +187,9 @@ fn parse(bytes: &[u8]) -> Option<Model> {
     else {
         return None;
     };
-    if heads != HEADS || bands % 8 != 0 {
+    // Bounded, so no size below can overflow.
+    let sane = |v: usize| (1..=4096).contains(&v);
+    if heads != HEADS || bands % 8 != 0 || ![bands, c1, c2, c3, hidden].into_iter().all(sane) {
         return None;
     }
     let thresholds = f32s(take(HEADS * 4)?).try_into().ok()?;
