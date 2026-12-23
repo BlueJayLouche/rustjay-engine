@@ -1032,19 +1032,23 @@ fn a_tap_holds_the_beat_until_the_music_drifts_from_it() {
 fn a_lock_by_hand_holds_and_unlock_follows_again() {
     let s = song(&[(128.0, 12, FULL)], 0.5);
     let mut r = run(&s.samples);
+    // Sure of steady music, the tracker holds the tempo itself; that's not
+    // a hand lock (a long silence still stops it).
+    let g = r.analysis.snapshot().grid;
+    assert!(g.locked && !g.hand_locked, "the tracker's own hold: {g:?}");
     r.analysis.command(Command::Tap(Some(100.0)));
     r.analysis.command(Command::Lock(true));
     feed(&mut r, &song(&[(128.0, 8, FULL)], 0.5).samples);
     let g = r.analysis.snapshot().grid;
     assert!(
-        (g.bpm - 100.0).abs() < 0.01 && g.locked && g.confidence == 1.0,
+        (g.bpm - 100.0).abs() < 0.01 && g.locked && g.hand_locked && g.confidence == 1.0,
         "a lock by hand holds against the music: {g:?}"
     );
     r.analysis.command(Command::Lock(false));
     feed(&mut r, &song(&[(128.0, 12, FULL)], 0.5).samples);
     let g = r.analysis.snapshot().grid;
     assert!(
-        (g.bpm - 128.0).abs() < 1.0,
+        (g.bpm - 128.0).abs() < 1.0 && !g.hand_locked,
         "unlocked, back to the music: {g:?}"
     );
 }

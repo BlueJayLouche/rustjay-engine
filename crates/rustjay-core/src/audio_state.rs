@@ -57,6 +57,9 @@ pub struct AudioState {
     pub tempo_confidence: f32,
     /// The tracker's tempo is held (by hand or auto-lock), not following.
     pub tempo_locked: bool,
+    /// Held by hand (the Audio tab's LOCK, or a tapped tempo): only this
+    /// hold lasts through silence.
+    pub tempo_hand_locked: bool,
     /// Per source — Kick, Snare, Hats, Bass, Other, Mix — level 0–1.
     pub source_levels: [f32; 6],
     /// Per source, onsets so far; compare with the last value seen.
@@ -104,6 +107,7 @@ impl Default for AudioState {
             beat_in_bar: 0,
             tempo_confidence: 0.0,
             tempo_locked: false,
+            tempo_hand_locked: false,
             source_levels: [0.0; 6],
             source_onsets: [0; 6],
             model: false,

@@ -8,7 +8,7 @@ use egui_kittest::{
     Harness,
     kittest::{NodeT as _, Queryable as _},
 };
-use rustjay_core::EngineState;
+use rustjay_core::{AudioCommand, EngineState};
 use rustjay_gui::{AnyEguiTab, EguiControlGui};
 use std::sync::{Arc, Mutex};
 
@@ -439,4 +439,48 @@ fn routing_window_add_route_creates_source_and_assignment() {
         "exactly one assignment for the new route"
     );
     assert_eq!(route_mods[0].amount, 0.5);
+}
+
+/// The Audio tab's tracker controls write the commands the engine forwards,
+/// and LOCK is lit, and clicked off, only for a hand lock: the tracker's own
+/// hold ends in a long silence, so clicking it must make a hand lock.
+#[test]
+#[allow(deprecated)] // Context harness, as `control_harness`.
+fn audio_tab_tracker_controls_write_their_commands() {
+    let mut engine = EngineState::default();
+    engine.audio.enabled = true;
+    engine.audio.tempo_locked = true;
+    let shared = Arc::new(Mutex::new(engine));
+    let mut gui = EguiControlGui::new(Arc::clone(&shared)).expect("default engine state is valid");
+    let mut app_state = ();
+    let mut harness = Harness::builder()
+        .with_context_setup(rustjay_gui::egui_theme::install_fonts)
+        .with_size([800.0, 900.0])
+        .with_theme(egui::Theme::Dark)
+        .build_ui(move |ui| gui.build_ui(ui, &mut app_state));
+    // The tab's meters repaint every frame: step, don't wait to settle.
+    harness.run_steps(3);
+    let pos = painted_text_rects(&harness, "AUDIO")[0].center();
+    harness.hover_at(pos);
+    harness.drag_at(pos);
+    harness.drop_at(pos);
+    harness.run_steps(3);
+
+    let mut click = |label: &str| {
+        harness.get_by_label(label).click();
+        harness.run_steps(3);
+        let mut state = shared.lock().unwrap();
+        std::mem::take(&mut state.audio_command)
+    };
+    assert_eq!(
+        click("LOCK"),
+        AudioCommand::Lock(true),
+        "the tracker's own hold"
+    );
+    shared.lock().unwrap().audio.tempo_hand_locked = true;
+    assert_eq!(click("LOCK"), AudioCommand::Lock(false), "a hand lock");
+    assert_eq!(click("×2"), AudioCommand::DoubleTempo);
+    assert_eq!(click("÷2"), AudioCommand::HalveTempo);
+    assert_eq!(click("Beat model"), AudioCommand::None);
+    assert!(shared.lock().unwrap().audio.model);
 }

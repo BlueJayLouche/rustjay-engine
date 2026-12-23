@@ -225,6 +225,7 @@ impl AudioAnalyzer {
             audio.beat = false;
             audio.tempo_confidence = 0.0;
             audio.tempo_locked = false;
+            audio.tempo_hand_locked = false;
             return;
         };
         let g = p.snapshot.grid;
@@ -234,6 +235,7 @@ impl AudioAnalyzer {
         audio.beat_in_bar = g.beat_in_bar;
         audio.tempo_confidence = g.confidence;
         audio.tempo_locked = g.locked;
+        audio.tempo_hand_locked = g.hand_locked;
         if g.bpm > 0.0 {
             audio.bpm = g.bpm;
             let ahead = p.at.elapsed().as_secs_f32() * g.bpm / 60.0;
@@ -408,15 +410,17 @@ mod tests {
                 bpm: 128.0,
                 confidence: 0.9,
                 locked: true,
+                hand_locked: true,
                 beats: 8,
                 ..Grid::default()
             },
         );
         a.read_grid(&mut audio);
-        assert!(audio.beat);
+        assert!(audio.beat && audio.tempo_hand_locked);
         a.halt();
         a.read_grid(&mut audio);
         assert!(!audio.beat && !audio.tempo_locked && audio.tempo_confidence == 0.0);
+        assert!(!audio.tempo_hand_locked);
         assert_eq!(audio.bpm, 128.0, "the tempo stays for the LFOs");
     }
 }

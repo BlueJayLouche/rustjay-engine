@@ -224,14 +224,14 @@ impl EguiControlGui {
 
                     match sync_source {
                         SyncSource::Audio => {
-                            let (bpm, tap_info, confidence, locked, mut model) = {
+                            let (bpm, tap_info, confidence, hand_locked, mut model) = {
                                 let state =
                                     self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
                                 (
                                     state.audio.bpm,
                                     state.audio.tap_tempo_info.clone(),
                                     state.audio.tempo_confidence,
-                                    state.audio.tempo_locked,
+                                    state.audio.tempo_hand_locked,
                                     state.audio.model,
                                 )
                             };
@@ -249,8 +249,18 @@ impl EguiControlGui {
                                     egui::RichText::new(format!("BPM: {:.1}", bpm)).color(sure),
                                 )
                                 .on_hover_text(format!("Tempo confidence {confidence:.2}"));
-                                if ui.selectable_label(locked, "LOCK").clicked() {
-                                    command = Some(AudioCommand::Lock(!locked));
+                                // Lit only for a hand lock: the tracker's own
+                                // hold ends in a long silence, and clicking it
+                                // would release it.
+                                if ui
+                                    .selectable_label(hand_locked, "LOCK")
+                                    .on_hover_text(
+                                        "Hold this tempo through breakdowns and silence, \
+                                         until you click again",
+                                    )
+                                    .clicked()
+                                {
+                                    command = Some(AudioCommand::Lock(!hand_locked));
                                 }
                                 for (label, cmd, tip) in [
                                     ("×2", AudioCommand::DoubleTempo, "Double the tempo"),
@@ -267,8 +277,8 @@ impl EguiControlGui {
                                 .checkbox(&mut model, "Beat model")
                                 .on_hover_text(
                                     "Track the beat with the learned model instead of the \
-                                     spectral flux: better on most music; like the flux, it can \
-                                     read slow songs with eighth-note kicks at double tempo (÷2)",
+                                     spectral flux: better on steady four-on-the-floor dance \
+                                     music, worse on tempo changes and odd meters",
                                 )
                                 .changed();
                             if command.is_some() || switched {
