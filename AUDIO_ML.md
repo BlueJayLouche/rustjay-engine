@@ -319,7 +319,7 @@ Decisions that came out of building it, each forced by a failing test in
 | Onset F, Slakh test: kick | 0.28 | **0.76** |
 | Onset F, Slakh test: snare+clap | 0.34 | **0.66** |
 | Onset F, Slakh test: hats | 0.68 | **0.73** |
-| Onset F, eval renders: kick | 0.52 | **0.74** |
+| Onset F, eval renders: kick | 0.52 | **0.73** |
 
 - **The model loses on the CR78 eval kit.** It hears the off-beat bass as kicks there, so its beat lands on the "and" (F 0 on two renders).
 - **It hasn't seen input as loud as mastered music.** It trained 6 dB above Slakh's −20 dBFS at most.
