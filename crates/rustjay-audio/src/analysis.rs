@@ -6,7 +6,9 @@
 //! the rate. Features are 80 log-mel bands, `ln(1 + mel(|X|))`, with the
 //! filterbank built for the actual rate. The beat activation is spectral flux
 //! (the rise in each band, summed): full-band plus the kick band, each over
-//! its own running mean, so it reads the same at any volume.
+//! its own running mean, so it reads the same at any volume. Or, with
+//! [`Activation::Model`], the learned model's heads ([`crate::model`]), each
+//! over its running mean too, so the tracker reads both in the same units.
 
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -14,6 +16,7 @@ use std::sync::Arc;
 use realfft::{RealFftPlanner, RealToComplex};
 use rustfft::num_complex::Complex;
 
+use crate::model::{HEADS, Head, Model};
 use crate::tracker::Tracker;
 pub use crate::tracker::{Command, FPS, Grid};
 
@@ -30,6 +33,8 @@ const FOLD_KEEP: f32 = 0.9975;
 ///
 /// From DSP these are frequency-band stand-ins: Kick ≤ 150 Hz, Snare 1–4 kHz,
 /// Hats ≥ 6 kHz, Bass ≤ 250 Hz, Other 250 Hz–6 kHz. Mix is the whole signal.
+/// With [`Activation::Model`], Kick, Snare (and clap), Hats and Bass onsets are
+/// the model's; levels stay the bands'.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Kick = 0,
@@ -112,6 +117,51 @@ impl Peaks {
     }
 }
 
+/// What turns the frames into the tracker's activations and the Kick, Snare,
+/// Hats and Bass onsets. Mix onsets and every level are DSP either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Activation {
+    /// Spectral flux in frequency bands. Bass has no onsets.
+    #[default]
+    Flux,
+    /// The learned model.
+    Model,
+}
+
+/// A head's running mean, under which nothing counts: a model's
+/// probabilities hover near zero between events, and in silence or noise.
+const HEAD_FLOOR: f32 = 0.05;
+
+/// The model, and what the analysis reads from it.
+struct Learned {
+    model: Model,
+    /// Per head: the last two probabilities, and frames since its last peak.
+    peaks: [(f32, f32, u32); HEADS],
+    means: [f32; HEADS],
+}
+
+impl Learned {
+    /// One frame: each head over its running mean, and whether each head's
+    /// previous frame was a peak (a local maximum over the head's threshold,
+    /// its gap after the last; as rustjay-audio-model's `train.py` scores).
+    fn step(&mut self, log_mel: &[f32]) -> ([f32; HEADS], [bool; HEADS]) {
+        let p = self.model.step(log_mel);
+        let (mut norm, mut fired) = ([0.0; HEADS], [false; HEADS]);
+        for k in 0..HEADS {
+            let (prev, prev2, since) = &mut self.peaks[k];
+            fired[k] = *prev >= *prev2
+                && *prev > p[k]
+                && *prev > self.model.thresholds[k]
+                && *since >= self.model.gaps[k];
+            *since = if fired[k] { 0 } else { since.saturating_add(1) };
+            (*prev2, *prev) = (*prev, p[k]);
+            self.means[k] += (p[k] - self.means[k]) * 0.005;
+            norm[k] = p[k] / self.means[k].max(HEAD_FLOOR);
+        }
+        (norm, fired)
+    }
+}
+
 /// A group of mel bands.
 #[derive(Clone, Copy)]
 struct Group {
@@ -164,6 +214,7 @@ pub struct Analysis {
     kick_trust: f32,
     low_mean: f32,
     mix_peak: f32,
+    learned: Option<Learned>,
     tracker: Tracker,
     snapshot: Snapshot,
 }
@@ -224,6 +275,7 @@ impl Analysis {
             kick_trust: 1.0,
             low_mean: 0.0,
             mix_peak: 0.0,
+            learned: None,
             tracker: Tracker::new(),
             snapshot: Snapshot::default(),
         }
@@ -248,6 +300,27 @@ impl Analysis {
     pub fn command(&mut self, cmd: Command) {
         self.tracker.command(cmd);
         self.snapshot.grid = self.tracker.grid();
+    }
+
+    /// Switch what reads the frames. The tracker keeps its history: for a
+    /// few seconds it holds the other activation's frames, in the same units.
+    pub fn set_activation(&mut self, activation: Activation) {
+        self.learned = match activation {
+            Activation::Flux => None,
+            Activation::Model => Some(Learned {
+                model: Model::new(),
+                peaks: [(0.0, 0.0, u32::MAX); HEADS],
+                means: [0.0; HEADS],
+            }),
+        };
+    }
+
+    pub fn activation(&self) -> Activation {
+        if self.learned.is_some() {
+            Activation::Model
+        } else {
+            Activation::Flux
+        }
     }
 
     pub fn snapshot(&self) -> &Snapshot {
@@ -307,15 +380,30 @@ impl Analysis {
             flux(HATS, self),
             flux(all, self),
         ];
+        let learned = self.learned.as_mut().map(|l| l.step(&self.log_mel));
         std::mem::swap(&mut self.log_mel, &mut self.prev_log_mel);
 
         let n = &mut self.snapshot;
         let mut fired = [[false; 2]; 4];
         for (i, (p, f)) in self.peaks.iter_mut().zip(fluxes).enumerate() {
-            let source = [Source::Kick, Source::Snare, Source::Hats, Source::Mix][i] as usize;
+            let source = [Source::Kick, Source::Snare, Source::Hats, Source::Mix][i];
             fired[i] = p.step(f);
-            if fired[i][0] {
-                n.sources[source].onsets = n.sources[source].onsets.wrapping_add(1);
+            if fired[i][0] && (learned.is_none() || source == Source::Mix) {
+                let o = &mut n.sources[source as usize].onsets;
+                *o = o.wrapping_add(1);
+            }
+        }
+        if let Some((_, on)) = learned {
+            for (head, source) in [
+                (Head::Kick, Source::Kick),
+                (Head::Snare, Source::Snare),
+                (Head::Hats, Source::Hats),
+                (Head::Bass, Source::Bass),
+            ] {
+                if on[head as usize] {
+                    let o = &mut n.sources[source as usize].onsets;
+                    *o = o.wrapping_add(1);
+                }
             }
         }
 
@@ -394,12 +482,35 @@ impl Analysis {
         } else {
             0.0
         };
+        let (act, beat_act, pulse, onset) = match learned {
+            None => (
+                mix_n + kick_tempo,
+                w * kick_on + (1.0 - w) * mix_on,
+                if self.kick_level > 0.5 { kick_on } else { 0.0 },
+                fired[0][0] || fired[3][0],
+            ),
+            // The model's beat head is the beat (its tempo and phase), its
+            // kick the pulse. The bar's accent and the clear hits that start a
+            // grid stay DSP: the downbeat head found the 1 worse than the low
+            // end did (eval renders' downbeat F 0.11 against 0.30), and the
+            // kick and snare heads fire on steady white noise.
+            Some((h, on)) => {
+                let above = |k: Head| (h[k as usize] - 1.0).max(0.0);
+                let [_, _, kick, snare, hats, bass] = on;
+                (
+                    h[Head::Beat as usize],
+                    above(Head::Beat),
+                    above(Head::Kick),
+                    kick || snare || hats || bass,
+                )
+            }
+        };
         self.tracker.step(
-            mix_n + kick_tempo,
-            w * kick_on + (1.0 - w) * mix_on,
-            if self.kick_level > 0.5 { kick_on } else { 0.0 },
+            act,
+            beat_act,
+            pulse,
             low / self.low_mean.max(1e-6),
-            fired[0][0] || fired[3][0],
+            onset,
             // Not in the first second: the onset means start from nothing, so
             // the first second of noise is all hits.
             (fired[0][1] || fired[3][1]) && n.frame >= FPS as u64,

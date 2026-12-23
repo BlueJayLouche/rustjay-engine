@@ -295,6 +295,43 @@ Decisions that came out of building it, each forced by a failing test in
   six of the last eight beats ends the lock. A lock by hand (`Lock(true)`)
   never lets go by itself.
 
+## M2, first slice (2026-12-24)
+
+- **What's built:**
+  - `src/model.rs`, the forward pass. It matches PyTorch to 4.5e-7 on `model/golden.bin`.
+  - `Activation::{Flux, Model}` on `Analysis`, with **Flux the default**.
+  - `listen --file … --ml`.
+- **The model is run r3c of rustjay-audio-model.** It has no level heads yet, so levels stay the bands'.
+- **The model's outputs reach the tracker over their running means,** with a floor of 0.05, the same units as the flux. The beat head sets the tempo and the phase, and the kick head is the pulse.
+- **Two inputs stay DSP:**
+  - The bar's accent stays the low end's: with the downbeat head, eval renders' downbeat F was 0.11.
+  - The clear hits that start a grid stay the DSP's: the kick and snare heads fire on steady white noise.
+- **Not yet built:** `cargo xtask beat-eval`, the BeatNet baseline, and the switch in the app (M3).
+- **Through the tracker, against the DSP:**
+
+| | DSP | Model |
+|---|---|---|
+| Eval renders, beat F | **0.773** | 0.695 |
+| Eval renders, downbeat F | **0.357** | 0.302 |
+| Slakh test, beat F | **0.763** | 0.734 |
+| Slakh test, 4/4 one-tempo tracks, beat F | 0.777 | **0.792** |
+| BlackHole real music, beats on onsets | 1.60 | **1.97** |
+| Onset F, Slakh test: kick | 0.28 | **0.76** |
+| Onset F, Slakh test: snare+clap | 0.34 | **0.66** |
+| Onset F, Slakh test: hats | 0.68 | **0.73** |
+| Onset F, eval renders: kick | 0.52 | **0.74** |
+
+- **The model loses on the CR78 eval kit.** It hears the off-beat bass as kicks there, so its beat lands on the "and" (F 0 on two renders).
+- **It hasn't seen input as loud as mastered music.** It trained 6 dB above Slakh's −20 dBFS at most.
+- **On the synthetic tests (`RUSTJAY_AUDIO_ML=1 cargo test --test beat`) 15 of 22 pass.** The 7 failures:
+  - 34 of the 198 tempo-sweep cases, among them 60 BPM sure of the "and";
+  - 160 BPM is read as 80;
+  - −40 dB input;
+  - the breakdown drop lands 220 ms early;
+  - a manual unlock;
+  - the mix-led beat;
+  - the groove ratchet: two DnB two-steps the DSP fails now pass, which the ratchet counts as a failure.
+
 ## Open
 
 - Decision 8 is tentative.
