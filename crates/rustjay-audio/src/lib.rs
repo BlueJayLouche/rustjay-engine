@@ -298,6 +298,12 @@ impl AudioAnalyzer {
     pub fn set_pink_noise_shaping(&self, v: bool) {
         self.config.pink_noise_shaping.store(v, Ordering::Relaxed);
     }
+    /// Run the beat tracker on the learned activation (`analysis::Activation::Model`)
+    /// instead of the DSP's flux. Kept across restarts; the analysis thread
+    /// loads the model when it's switched on.
+    pub fn set_model(&self, on: bool) {
+        self.config.model.store(on, Ordering::Relaxed);
+    }
 }
 
 impl Default for AudioAnalyzer {

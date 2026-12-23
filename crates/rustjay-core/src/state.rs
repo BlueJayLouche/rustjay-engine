@@ -3,7 +3,7 @@
 //! [`EngineState`] is the central mutable state that the engine manages and
 //! that app plugins read from (via [`EffectPlugin::build_uniforms`](crate::EffectPlugin::build_uniforms)).
 
-pub use crate::audio_state::{AudioState, STABLE_CONFIDENCE};
+pub use crate::audio_state::{AudioCommand, AudioState, STABLE_CONFIDENCE};
 use crate::modulation::ModulationEngine;
 use crate::params::{ParamCategory, ParameterDescriptor};
 use crate::routing::AudioRoutingState;
@@ -134,18 +134,6 @@ pub enum OutputCommand {
     SetLedPlacement {
         quad: Option<[[f32; 2]; 4]>,
     },
-}
-
-/// Commands sent to the audio subsystem.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub enum AudioCommand {
-    #[default]
-    None,
-    Start,
-    Stop,
-    RefreshDevices,
-    SelectDevice(String),
-    SetFftSize(usize),
 }
 
 /// The type of MIDI message used in a CC/Note/AT mapping.

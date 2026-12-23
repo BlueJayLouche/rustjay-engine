@@ -5,6 +5,28 @@
 /// to snap tempo-synced LFOs to (see [`crate::EngineState::stable_beat_phase`]).
 pub const STABLE_CONFIDENCE: f32 = 0.6;
 
+/// Commands sent to the audio subsystem.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum AudioCommand {
+    #[default]
+    None,
+    Start,
+    Stop,
+    RefreshDevices,
+    SelectDevice(String),
+    SetFftSize(usize),
+    /// Hold the beat tracker's tempo (`true`), or follow the music again.
+    Lock(bool),
+    /// Double the beat tracker's tempo.
+    DoubleTempo,
+    /// Halve the beat tracker's tempo.
+    HalveTempo,
+    /// The beat is now.
+    Resync,
+    /// The nearest beat is the 1.
+    DownbeatNow,
+}
+
 /// Live state of the audio analysis subsystem.
 #[derive(Debug, Clone)]
 pub struct AudioState {
@@ -39,6 +61,9 @@ pub struct AudioState {
     pub source_levels: [f32; 6],
     /// Per source, onsets so far; compare with the last value seen.
     pub source_onsets: [u32; 6],
+    /// The beat tracker runs on the learned activation (AUDIO_ML's model)
+    /// instead of the DSP's flux. Saved in the config; off by default.
+    pub model: bool,
     /// Whether audio analysis is active.
     pub enabled: bool,
     /// Input gain applied before FFT.
@@ -81,6 +106,7 @@ impl Default for AudioState {
             tempo_locked: false,
             source_levels: [0.0; 6],
             source_onsets: [0; 6],
+            model: false,
             enabled: true,
             amplitude: 1.0,
             smoothing: 0.5,

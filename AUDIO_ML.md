@@ -306,7 +306,8 @@ Decisions that came out of building it, each forced by a failing test in
 - **Two inputs stay DSP:**
   - The bar's accent stays the low end's: with r3c's downbeat head, eval renders' downbeat F was 0.11 (not re-measured for r4).
   - The clear hits that start a grid stay the DSP's: the kick and snare heads fire on steady white noise.
-- **Not yet built:** `beat-eval` in CI (it waits for the eval set to be published), and the switch in the app (M3).
+- **Not yet built:** `beat-eval` in CI (it waits for the eval set to be published).
+- **M3's first slice:** the egui Audio tab's tracker controls (Lock, ×2, ÷2, Sync, 1) as `AudioCommand`s, and the Beat model switch (`AudioState::model`, saved as `audio_model`, off by default).
 - **Through the tracker, against the DSP:**
 
 | | DSP | r3c | r4 |

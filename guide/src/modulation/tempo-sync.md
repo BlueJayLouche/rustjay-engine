@@ -14,6 +14,14 @@ Tap tempo is also available to set BPM manually:
 - **Desktop:** `Shift+T` on the output window, or the tap button in the Audio tab
 - **Headless / web:** **Tap** button in the Modulation panel — two taps give an immediate estimate; up to 8 taps refine the average. The BPM display updates after each tap.
 
+The Audio tab's **Tempo & Sync** section steers the beat tracker when it gets the music wrong:
+- The **BPM** turns green once the tracker is sure enough for LFOs to snap to its phase, and amber while it's still finding the beat. Hover over it to see the confidence.
+- **LOCK** holds the current tempo, through breakdowns and silence too, until you click it again.
+- **×2** and **÷2** move the tempo up or down an octave.
+- **SYNC** puts the beat now.
+- **1** makes the nearest beat the downbeat.
+- **Beat model** tracks the beat with the learned model instead of the spectral flux. It's off by default, and the choice is saved with the app's settings. It's better on most music. Both trackers read some slow songs at double tempo when their kick plays eighth notes, and the model does so a little more often. **÷2** fixes it.
+
 No features needed. Works offline. Quality depends on the audio signal.
 
 ### Ableton Link (`link` feature)
