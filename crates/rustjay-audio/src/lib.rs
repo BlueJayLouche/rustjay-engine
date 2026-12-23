@@ -7,6 +7,7 @@
 pub mod analysis;
 pub(crate) mod device;
 pub(crate) mod fft;
+pub mod model;
 pub mod routing;
 mod tracker;
 

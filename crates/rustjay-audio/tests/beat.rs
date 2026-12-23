@@ -3,7 +3,7 @@
 //! grid rides through, the 16-bar flywheel, silence, the downbeat and the
 //! hand overrides.
 
-use rustjay_audio::analysis::{Analysis, Command, FPS, Grid, Source};
+use rustjay_audio::analysis::{Activation, Analysis, Command, FPS, Grid, SOURCES, Source};
 
 const SR: f32 = 48_000.0;
 
@@ -234,12 +234,27 @@ struct Run {
 }
 
 fn run(samples: &[f32]) -> Run {
+    // `RUSTJAY_AUDIO_ML=1 cargo test --test beat`: these tests on the learned
+    // activation, which isn't the default (AUDIO_ML M2: not until it wins).
+    let ml = std::env::var_os("RUSTJAY_AUDIO_ML").is_some();
+    run_on(
+        samples,
+        if ml {
+            Activation::Model
+        } else {
+            Activation::Flux
+        },
+    )
+}
+
+fn run_on(samples: &[f32], activation: Activation) -> Run {
     let mut r = Run {
         grids: Vec::new(),
         beats: Vec::new(),
         downbeats: Vec::new(),
         analysis: Analysis::new(SR),
     };
+    r.analysis.set_activation(activation);
     feed(&mut r, samples);
     r
 }
@@ -727,6 +742,68 @@ fn steady_noise_starts_no_grid() {
             }
         }
     }
+}
+
+/// The learned activation, which isn't the default yet: it holds a steady
+/// beat and counts its kicks, it reports bass notes (Flux reports none), and
+/// steady noise starts no grid on it (its kick and snare fire on white noise;
+/// the hits that start a grid are the DSP's).
+#[test]
+fn the_model_holds_a_steady_beat_and_noise_starts_no_grid() {
+    let s = song(&[(128.0, 24, FULL)], 0.5);
+    let r = run_on(&s.samples, Activation::Model);
+    let g = grid_at(&r, 40.0);
+    assert!((g.bpm - 128.0).abs() < 1.0 && g.locked, "{g:?}");
+    let onsets = |r: &Run, src: Source| r.analysis.snapshot().sources[src as usize].onsets as usize;
+    let (kicks, want) = (onsets(&r, Source::Kick), s.kicks.len());
+    assert!(
+        kicks * 10 > want * 9 && kicks * 10 < want * 11,
+        "{kicks} kick onsets for {want} kicks"
+    );
+    let bassline = Parts {
+        bassline: true,
+        ..FULL
+    };
+    let r = run_on(
+        &song(&[(128.0, 24, bassline)], 0.5).samples,
+        Activation::Model,
+    );
+    // Three 16ths a beat, each played 65% of the time: ~190 notes in 96 beats.
+    let bass = onsets(&r, Source::Bass);
+    assert!(
+        (want..3 * want).contains(&bass),
+        "{bass} bass onsets in {want} beats"
+    );
+    for seed in 1..=4 {
+        let r = run_on(&steady_noise(60.0, false, -40.0, seed), Activation::Model);
+        let ran = r.grids.iter().filter(|g| g.bpm > 0.0).count();
+        assert_eq!(
+            ran, 0,
+            "white noise (seed {seed}) ran a grid for {ran} frames"
+        );
+    }
+}
+
+/// Switched on mid-song, the model's first frame reads the whole spectrum as
+/// its rise; as the first row, it's never a peak, so nothing fires before the
+/// next hit.
+#[test]
+fn the_model_switched_on_mid_song_fires_nothing_before_a_hit() {
+    let s = song(&[(128.0, 24, FULL)], 0.5);
+    let cut = ((s.kicks[19] + 0.083) * SR) as usize / 480 * 480;
+    let mut r = run_on(&s.samples[..cut], Activation::Flux);
+    r.analysis.set_activation(Activation::Model);
+    let before = r.analysis.snapshot().sources;
+    feed(&mut r, &s.samples[cut..cut + (0.05 * SR) as usize]);
+    let after = r.analysis.snapshot().sources;
+    let fired: Vec<u32> = (0..SOURCES - 1)
+        .map(|i| after[i].onsets - before[i].onsets)
+        .collect();
+    assert_eq!(
+        fired,
+        [0; SOURCES - 1],
+        "onsets in the 50 ms after the switch"
+    );
 }
 
 #[test]

@@ -1,12 +1,15 @@
 //! The analysis core: mono samples in, a [`Snapshot`] out. No threads, no
-//! audio device, no allocation after [`Analysis::new`], so tests, offline
+//! audio device, no allocation after [`Analysis::new`] (or
+//! [`Analysis::set_activation`], which loads the model), so tests, offline
 //! evaluation and the audio thread all drive the same code.
 //!
 //! Frames are 1024 samples (Hann) every `sample_rate / 100` samples, whatever
 //! the rate. Features are 80 log-mel bands, `ln(1 + mel(|X|))`, with the
 //! filterbank built for the actual rate. The beat activation is spectral flux
 //! (the rise in each band, summed): full-band plus the kick band, each over
-//! its own running mean, so it reads the same at any volume.
+//! its own running mean, so it reads the same at any volume. Or, with
+//! [`Activation::Model`], the learned model's heads ([`crate::model`]), each
+//! over its running mean too, so the tracker reads both in the same units.
 
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -14,6 +17,7 @@ use std::sync::Arc;
 use realfft::{RealFftPlanner, RealToComplex};
 use rustfft::num_complex::Complex;
 
+use crate::model::{HEADS, Head, Model};
 use crate::tracker::Tracker;
 pub use crate::tracker::{Command, FPS, Grid};
 
@@ -30,6 +34,8 @@ const FOLD_KEEP: f32 = 0.9975;
 ///
 /// From DSP these are frequency-band stand-ins: Kick ≤ 150 Hz, Snare 1–4 kHz,
 /// Hats ≥ 6 kHz, Bass ≤ 250 Hz, Other 250 Hz–6 kHz. Mix is the whole signal.
+/// With [`Activation::Model`], Kick, Snare (and clap), Hats and Bass onsets are
+/// the model's; levels stay the bands'.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Kick = 0,
@@ -112,6 +118,79 @@ impl Peaks {
     }
 }
 
+/// What turns the frames into the tracker's activations and the Kick, Snare,
+/// Hats and Bass onsets. Mix onsets and every level are DSP either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Activation {
+    /// Spectral flux in frequency bands. Bass has no onsets.
+    #[default]
+    Flux,
+    /// The learned model.
+    Model,
+}
+
+/// A head's running mean, under which nothing counts: a model's
+/// probabilities hover near zero between events, and in silence or noise.
+const HEAD_FLOOR: f32 = 0.05;
+
+/// A head's peaks as rustjay-audio-model's `train.py` picks them (and its
+/// thresholds were tuned): a row over the threshold, at least the row before
+/// and above the row after, `gap` or more rows after the last peak. Never the
+/// first row, which has no row before.
+#[derive(Clone, Copy)]
+struct HeadPeak {
+    prev2: f32,
+    prev: f32,
+    /// Rows from the last peak to the row being judged.
+    since: u32,
+    rows: u32,
+}
+
+impl HeadPeak {
+    const NEW: Self = Self {
+        prev2: 0.0,
+        prev: 0.0,
+        since: u32::MAX,
+        rows: 0,
+    };
+
+    /// Feed a row; whether the row before it was a peak.
+    fn step(&mut self, p: f32, threshold: f32, gap: u32) -> bool {
+        let c = self.prev;
+        let fire = self.rows >= 2 && c >= self.prev2 && c > p && c > threshold && self.since >= gap;
+        self.since = if fire {
+            1
+        } else {
+            self.since.saturating_add(1)
+        };
+        self.rows = self.rows.saturating_add(1);
+        (self.prev2, self.prev) = (c, p);
+        fire
+    }
+}
+
+/// The model, and what the analysis reads from it.
+struct Learned {
+    model: Model,
+    peaks: [HeadPeak; HEADS],
+    means: [f32; HEADS],
+}
+
+impl Learned {
+    /// One frame: each head over its running mean, and whether each head's
+    /// previous frame was a peak.
+    fn step(&mut self, log_mel: &[f32]) -> ([f32; HEADS], [bool; HEADS]) {
+        let p = self.model.step(log_mel);
+        let (mut norm, mut fired) = ([0.0; HEADS], [false; HEADS]);
+        for k in 0..HEADS {
+            fired[k] = self.peaks[k].step(p[k], self.model.thresholds[k], self.model.gaps[k]);
+            self.means[k] += (p[k] - self.means[k]) * 0.005;
+            norm[k] = p[k] / self.means[k].max(HEAD_FLOOR);
+        }
+        (norm, fired)
+    }
+}
+
 /// A group of mel bands.
 #[derive(Clone, Copy)]
 struct Group {
@@ -164,6 +243,7 @@ pub struct Analysis {
     kick_trust: f32,
     low_mean: f32,
     mix_peak: f32,
+    learned: Option<Learned>,
     tracker: Tracker,
     snapshot: Snapshot,
 }
@@ -224,6 +304,7 @@ impl Analysis {
             kick_trust: 1.0,
             low_mean: 0.0,
             mix_peak: 0.0,
+            learned: None,
             tracker: Tracker::new(),
             snapshot: Snapshot::default(),
         }
@@ -250,8 +331,39 @@ impl Analysis {
         self.snapshot.grid = self.tracker.grid();
     }
 
+    /// Switch what reads the frames. The tracker keeps its history: for a
+    /// few seconds it holds the other activation's frames, in the same units.
+    /// Loads the model (allocates) when it isn't loaded.
+    pub fn set_activation(&mut self, activation: Activation) {
+        self.learned = match activation {
+            Activation::Flux => None,
+            Activation::Model if self.learned.is_some() => self.learned.take(),
+            Activation::Model => Some(Learned {
+                model: Model::new(),
+                peaks: [HeadPeak::NEW; HEADS],
+                means: [0.0; HEADS],
+            }),
+        };
+    }
+
+    pub fn activation(&self) -> Activation {
+        if self.learned.is_some() {
+            Activation::Model
+        } else {
+            Activation::Flux
+        }
+    }
+
     pub fn snapshot(&self) -> &Snapshot {
         &self.snapshot
+    }
+
+    /// The latest frame's 80 log-mel bands, `ln(1 + mel(|X|))`: what a learned
+    /// activation reads (AUDIO_ML M2), and what rustjay-audio-model's
+    /// `features.py` has to match.
+    pub fn log_mel_frame(&self) -> &[f32] {
+        // Swapped into `prev_log_mel` at the end of each frame.
+        &self.prev_log_mel
     }
 
     fn analyse(&mut self) {
@@ -299,15 +411,30 @@ impl Analysis {
             flux(HATS, self),
             flux(all, self),
         ];
+        let learned = self.learned.as_mut().map(|l| l.step(&self.log_mel));
         std::mem::swap(&mut self.log_mel, &mut self.prev_log_mel);
 
         let n = &mut self.snapshot;
         let mut fired = [[false; 2]; 4];
         for (i, (p, f)) in self.peaks.iter_mut().zip(fluxes).enumerate() {
-            let source = [Source::Kick, Source::Snare, Source::Hats, Source::Mix][i] as usize;
+            let source = [Source::Kick, Source::Snare, Source::Hats, Source::Mix][i];
             fired[i] = p.step(f);
-            if fired[i][0] {
-                n.sources[source].onsets = n.sources[source].onsets.wrapping_add(1);
+            if fired[i][0] && (learned.is_none() || source == Source::Mix) {
+                let o = &mut n.sources[source as usize].onsets;
+                *o = o.wrapping_add(1);
+            }
+        }
+        if let Some((_, on)) = learned {
+            for (head, source) in [
+                (Head::Kick, Source::Kick),
+                (Head::Snare, Source::Snare),
+                (Head::Hats, Source::Hats),
+                (Head::Bass, Source::Bass),
+            ] {
+                if on[head as usize] {
+                    let o = &mut n.sources[source as usize].onsets;
+                    *o = o.wrapping_add(1);
+                }
             }
         }
 
@@ -386,12 +513,35 @@ impl Analysis {
         } else {
             0.0
         };
+        let (act, beat_act, pulse, onset) = match learned {
+            None => (
+                mix_n + kick_tempo,
+                w * kick_on + (1.0 - w) * mix_on,
+                if self.kick_level > 0.5 { kick_on } else { 0.0 },
+                fired[0][0] || fired[3][0],
+            ),
+            // The model's beat head is the beat (its tempo and phase), its
+            // kick the pulse. The bar's accent and the clear hits that start a
+            // grid stay DSP: the downbeat head found the 1 worse than the low
+            // end did (eval renders' downbeat F 0.11 against 0.30), and the
+            // kick and snare heads fire on steady white noise.
+            Some((h, on)) => {
+                let above = |k: Head| (h[k as usize] - 1.0).max(0.0);
+                let [_, _, kick, snare, hats, bass] = on;
+                (
+                    h[Head::Beat as usize],
+                    above(Head::Beat),
+                    above(Head::Kick),
+                    kick || snare || hats || bass,
+                )
+            }
+        };
         self.tracker.step(
-            mix_n + kick_tempo,
-            w * kick_on + (1.0 - w) * mix_on,
-            if self.kick_level > 0.5 { kick_on } else { 0.0 },
+            act,
+            beat_act,
+            pulse,
             low / self.low_mean.max(1e-6),
-            fired[0][0] || fired[3][0],
+            onset,
             // Not in the first second: the onset means start from nothing, so
             // the first second of noise is all hits.
             (fired[0][1] || fired[3][1]) && n.frame >= FPS as u64,
@@ -437,4 +587,38 @@ fn mel_bank(sample_rate: f32) -> (Vec<(usize, Vec<f32>)>, Vec<f32>) {
         })
         .collect();
     (filters, edges[1..=MEL_BANDS].to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HeadPeak;
+
+    fn pick(a: &[f32], threshold: f32, gap: u32) -> Vec<usize> {
+        let mut p = HeadPeak::NEW;
+        (0..a.len())
+            .filter(|&i| p.step(a[i], threshold, gap))
+            .map(|i| i - 1)
+            .collect()
+    }
+
+    fn rows(n: usize, at: &[(usize, f32)]) -> Vec<f32> {
+        let mut a = vec![0.0; n];
+        for &(i, v) in at {
+            a[i] = v;
+        }
+        a
+    }
+
+    /// The cases rustjay-audio-model's `train.py` keeps.
+    #[test]
+    fn head_peaks_as_train_py_picks_them() {
+        // train.py --check's: a smaller peak inside the gap goes.
+        let a = rows(100, &[(10, 0.9), (12, 0.8), (50, 0.6)]);
+        assert_eq!(pick(&a, 0.5, 5), [10, 50]);
+        // Exactly `gap` rows apart, both stay.
+        assert_eq!(pick(&rows(30, &[(10, 0.9), (13, 0.9)]), 0.5, 3), [10, 13]);
+        // Not the first row; a plateau's last row; nothing at the threshold.
+        let a = rows(40, &[(0, 0.9), (20, 0.9), (21, 0.9), (30, 0.5)]);
+        assert_eq!(pick(&a, 0.5, 3), [21]);
+    }
 }
