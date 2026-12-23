@@ -421,6 +421,46 @@ request. The run takes about 8 s.
     than with the flux.
   - The bar's accent is weaker than BeatNet's joint beat and downbeat filter.
 
+## The metrical level (2026-12-24, parked)
+
+Most of the model's Slakh gap is octave errors, not lost beats.
+
+- **How often each tracker picks the labelled level** (of the 151 Slakh test
+  tracks):
+
+  | | Labelled tempo | Double |
+  |---|---|---|
+  | DSP | 67% | 20% |
+  | Model | 61% | 25% |
+  | BeatNet online | 83% | 8% |
+
+- **Which songs get doubled:** those labelled about 74 BPM, which our trackers
+  read at about 146. 48% of Slakh test is labelled under 100 BPM.
+- **Why:** the tracker takes the fastest level its pulse (the kick) repeats at,
+  by the decision that tempo is the kick rate. Slow pop with eighth-note kicks
+  reads double.
+- **The beat head as the pulse, in Model mode:**
+  - It lifted Slakh beat F from 0.726 to 0.777, and the 4/4 one-tempo tracks
+    from 0.777 to 0.819.
+  - But it halved knife-inspired-basic01, a 130 BPM track, to 65 (beat F
+    0.986 → 0.556).
+  - On synthetic slow grooves with eighth-note kicks it got the level right on
+    17 of 24, against 13 with the kick.
+- **A guard didn't help:** letting the beat activation halve the kick's level
+  only when it repeats 1.5× better at half changed nothing (Slakh 0.726).
+- **The beat head doesn't know the level.** On Slakh validation, its comb at
+  half the kick's level over the comb at the level itself has a median of 1.009
+  on the 69 tracks that should halve and 1.003 on the 152 that shouldn't. The
+  beat pulse gives 1.018 against 1.007. No margin separates the two groups: the
+  best one that halves no dev render fixes 14 tracks and breaks 11.
+- **Tempo separates them, not the model.** Halving whenever the half is still
+  70 BPM or more (a kick level of 140 or more) fixes 46 of the 69 and breaks 12
+  of the 152, with no dev render halved. But it's a tempo rule, and it reads
+  drum and bass at 174 as 87.
+- **Parked:** tempo stays the kick rate. Slakh's slow songs reading double is
+  a known gap between its labels' convention and ours. A learned level needs a
+  training target for the beat period.
+
 ## Open
 
 - Decision 8 is tentative.
