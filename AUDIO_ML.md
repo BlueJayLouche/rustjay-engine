@@ -301,7 +301,7 @@ Decisions that came out of building it, each forced by a failing test in
   - `src/model.rs`, the forward pass. It matches PyTorch to 4.5e-7 on `model/golden.bin`.
   - `Activation::{Flux, Model}` on `Analysis`, with **Flux the default**.
   - `listen --file … --ml`.
-- **The model is run r3c of rustjay-audio-model.** It has no level heads yet, so levels stay the bands'.
+- **The model is run r4 of rustjay-audio-model.** It has no level heads yet, so levels stay the bands'.
 - **The model's outputs reach the tracker over their running means,** with a floor of 0.05, the same units as the flux. The beat head sets the tempo and the phase, and the kick head is the pulse.
 - **Two inputs stay DSP:**
   - The bar's accent stays the low end's: with the downbeat head, eval renders' downbeat F was 0.11.
@@ -309,28 +309,25 @@ Decisions that came out of building it, each forced by a failing test in
 - **Not yet built:** `cargo xtask beat-eval`, the BeatNet baseline, and the switch in the app (M3).
 - **Through the tracker, against the DSP:**
 
-| | DSP | Model |
-|---|---|---|
-| Eval renders, beat F | **0.773** | 0.695 |
-| Eval renders, downbeat F | **0.357** | 0.302 |
-| Slakh test, beat F | **0.763** | 0.734 |
-| Slakh test, 4/4 one-tempo tracks, beat F | 0.777 | **0.792** |
-| BlackHole real music, beats on onsets | 1.60 | **1.97** |
-| Onset F, Slakh test: kick | 0.28 | **0.76** |
-| Onset F, Slakh test: snare+clap | 0.34 | **0.66** |
-| Onset F, Slakh test: hats | 0.68 | **0.73** |
-| Onset F, eval renders: kick | 0.52 | **0.73** |
+| | DSP | r3c | r4 |
+|---|---|---|---|
+| Eval renders, beat F | 0.773 | 0.695 | **0.911** |
+| Eval renders, downbeat F | 0.357 | 0.302 | **0.396** |
+| Slakh test, beat F | **0.763** | 0.734 | 0.726 |
+| Slakh test, downbeat F | **0.478** | 0.467 | 0.459 |
+| Slakh test, 4/4 one-tempo tracks, beat F | 0.777 | **0.792** | 0.777 |
+| BlackHole real music, beats on onsets | 1.60 | **1.97** | 1.89 |
+| Onset F, Slakh test: kick | 0.28 | **0.76** | **0.76** |
+| Onset F, Slakh test: snare+clap | 0.34 | **0.66** | 0.64 |
+| Onset F, Slakh test: hats | 0.68 | **0.73** | **0.73** |
+| Onset F, eval renders: kick | 0.52 | 0.73 | **0.86** |
 
-- **The model loses on the CR78 eval kit.** It hears the off-beat bass as kicks there, so its beat lands on the "and" (F 0 on two renders).
-- **It hasn't seen input as loud as mastered music.** It trained 6 dB above Slakh's −20 dBFS at most.
-- **On the synthetic tests (`RUSTJAY_AUDIO_ML=1 cargo test --test beat`) 18 of 24 pass.** The 6 failures:
-  - 34 of the 198 tempo-sweep cases, among them 60 BPM sure of the "and";
-  - 160 BPM is read as 80;
+- **r3c lost on the CR78 eval kit.** It heard the off-beat bass as kicks there, so its beat landed on the "and" (F 0 on two renders). r4 trained at levels up to +18 dB (mastered music runs ~13 dB over Slakh's −20 dBFS) and on 120 more renders, from Bitwig's Classic Drum Machines (no CR-78): it locks those two at 0.97 and 0.99. The weakness was found on the eval set, so r4's eval numbers are optimistic; on validation the two runs tie (0.659 vs r3c's 0.664).
+- **On the synthetic tests (`RUSTJAY_AUDIO_ML=1 cargo test --test beat`) 21 of 24 pass** (r3c: 18). The 3 failures:
+  - 35 of the 198 tempo-sweep cases, among them 60 BPM sure of the "and", and no-kick songs from 105 to 127.5 BPM off the beat;
   - the breakdown drop lands 220 ms early;
-  - a manual unlock;
-  - the mix-led beat;
-  - the groove ratchet: two DnB two-steps the DSP fails now pass, which the ratchet counts as a failure.
-- **A synthetic bassline on 16ths over the kick locks the model at half tempo (64 for 128).**
+  - the groove ratchet: DnB two-steps, boom bap, breakbeat and waltzes the DSP fails now pass, which the ratchet counts as a failure; 12/8 at 66 and 80 is off the beat.
+- **A synthetic bassline on 16ths over the kick locked r3c at half tempo (64 for 128); r4 holds 128.**
 
 ## Open
 
