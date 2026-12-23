@@ -361,6 +361,22 @@ request. The run takes about 8 s.
 | DSP | 0.802 | 0.324 | 0.532 | **0.333** | 0.696 |
 | Model | **0.936** | **0.407** | **0.864** | 0.299 | **0.744** |
 
+- **knife-inspired was re-rendered at seed 8 (2026-12-24).**
+  - **Why:** seed 3's bass was noise, not a note: FM with the timbre at 91, a
+    median spectral flatness of 0.57 (white noise is 1). It was the loudest
+    track, 12 dB over the CR78 kick.
+  - **How the seed was chosen:** on the stems alone, before any scoring, as
+    the first from 6 whose synth stems all have a flatness under 0.3. Seeds 6
+    and 7 failed on a noisy Pulse.
+  - **Which numbers use which render:** the tables above and the means just
+    above used seed 3.
+- **The means with seed 8:**
+
+| | Beat F | Downbeat F | Kick F | Snare F | Hats F |
+|---|---|---|---|---|---|
+| DSP | 0.881 | **0.440** | 0.566 | **0.341** | 0.747 |
+| Model | **0.944** | 0.381 | **0.841** | 0.331 | **0.802** |
+
 ## The BeatNet baseline (2026-12-24)
 
 - **What ran:** BeatNet (M. Heydari, F. Cwitkowitz and Z. Duan, ISMIR 2021;
