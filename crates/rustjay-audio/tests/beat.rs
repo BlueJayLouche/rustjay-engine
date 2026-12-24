@@ -987,7 +987,10 @@ fn the_accented_beat_is_the_one() {
 fn tapped(s: &Song, at: f32, bpm: f32) -> Run {
     let cut = ((at * SR) as usize / 480) * 480;
     let mut r = run(&s.samples[..cut]);
-    r.analysis.command(Command::Tap(Some(bpm)));
+    r.analysis.command(Command::Tap {
+        tempo: Some(bpm),
+        frame: None,
+    });
     feed(&mut r, &s.samples[cut..]);
     r
 }
@@ -1036,7 +1039,10 @@ fn a_lock_by_hand_holds_and_unlock_follows_again() {
     // a hand lock (a long silence still stops it).
     let g = r.analysis.snapshot().grid;
     assert!(g.locked && !g.hand_locked, "the tracker's own hold: {g:?}");
-    r.analysis.command(Command::Tap(Some(100.0)));
+    r.analysis.command(Command::Tap {
+        tempo: Some(100.0),
+        frame: None,
+    });
     r.analysis.command(Command::Lock(true));
     feed(&mut r, &song(&[(128.0, 8, FULL)], 0.5).samples);
     let g = r.analysis.snapshot().grid;
@@ -1104,4 +1110,86 @@ fn kick_onsets_dont_depend_on_the_sample_rate() {
             "{rate} Hz: {last} kick onsets for {kicks} kicks, {off} off a kick"
         );
     }
+}
+
+/// The bar's 1 lands within a few bars of a grid starting, from a cold start
+/// or after a pause (#346): a new grid's first alignment needs two bars, not
+/// four. It took 13.4 s, with 4 downbeats off the 1, at 126 BPM.
+#[test]
+fn the_downbeat_lands_soon_after_a_start() {
+    let accent = Parts {
+        bass_on_one: true,
+        ..FULL
+    };
+    for silence in [0, 32] {
+        let s = if silence == 0 {
+            song(&[(126.0, 48, accent)], 0.5)
+        } else {
+            song(&[(126.0, silence, SILENCE), (126.0, 48, accent)], 0.5)
+        };
+        let r = run(&s.samples);
+        let start = *s.starts.last().unwrap();
+        let ones: Vec<f32> = s.kicks.iter().step_by(4).copied().collect();
+        let on_one = |d: &f32| ones.iter().any(|o| (o - d).abs() < 0.04);
+        let downs: Vec<f32> = r.downbeats.iter().copied().filter(|d| *d > start).collect();
+        let last_off = downs.iter().rposition(|d| !on_one(d));
+        let settled = last_off.map_or(0.0, |i| downs[i + 1] - start);
+        assert!(
+            settled < 11.0,
+            "{silence} bars of silence: the downbeat is on the 1 only from {settled:.1} s"
+        );
+    }
+}
+
+/// The first beats a grid is sure of are on the beat: confidence waits for
+/// a few supported beats while the phase settles (#347). The first sure beat
+/// was 38–140 ms off a kick from a cold start.
+#[test]
+fn the_first_sure_beats_are_on_the_beat() {
+    for bpm in [90.0, 100.0, 126.0, 140.0, 174.0] {
+        let s = song(&[(bpm, 16, FULL)], 0.5);
+        let r = run(&s.samples);
+        let sure = r
+            .beats
+            .iter()
+            .copied()
+            .filter(|b| grid_at(&r, *b).confidence >= rustjay_core::STABLE_CONFIDENCE)
+            .take(4);
+        for b in sure {
+            let off = s
+                .kicks
+                .iter()
+                .map(|k| (k - b).abs())
+                .fold(f32::MAX, f32::min);
+            assert!(
+                off < 0.03,
+                "{bpm} BPM: a sure beat at {b:.2} s is {:.0} ms off",
+                off * 1e3
+            );
+        }
+    }
+}
+
+/// A tap read after its audio lands where it was tapped (#337): the same
+/// tap, sent with the frame it fell on 20 frames back, puts the beat 20
+/// frames earlier than one taken as "now".
+#[test]
+fn a_tap_lands_where_it_was_tapped() {
+    let s = song(&[(120.0, 12, FULL)], 0.5);
+    let phase_after = |frame: Option<f64>| {
+        let mut r = run(&s.samples);
+        let now = r.analysis.snapshot().frame as f64;
+        r.analysis.command(Command::Tap {
+            tempo: Some(120.0),
+            frame: frame.map(|ago| now - ago),
+        });
+        feed(&mut r, &vec![0.0; 480]);
+        r.analysis.snapshot().grid.phase
+    };
+    let (now, late) = (phase_after(None), phase_after(Some(20.0)));
+    // 20 frames is 0.4 of a beat at 120 BPM.
+    assert!(
+        (late - now - 0.4).abs() < 0.03,
+        "tapped now {now:.2}, 20 frames back {late:.2}"
+    );
 }
