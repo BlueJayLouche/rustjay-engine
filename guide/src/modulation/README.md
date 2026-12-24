@@ -56,7 +56,7 @@ fn build_uniforms(&self, s: &MyState, engine: &EngineState) -> MyUniforms {
 
 To catch every beat, even if you don't read the state every frame, keep the last `beats` you saw and compare. The same goes for `downbeats` and `source_onsets`.
 
-`beat_phase` ramps from 0 to 1 across each beat, projected to the moment you read it, so it's smooth at any frame rate. `beat_in_bar` is 0 on the 1. `tempo_confidence` falls while the grid runs on without the music and reads 0 once the grid has stopped. `bpm` keeps the last tempo when the grid stops, so tempo-synced LFOs carry on.
+`beat_phase` ramps from 0 to 1 across each beat, projected to the moment you read it, so it's smooth at any frame rate. `beat_in_bar` is 0 on the 1. `tempo_confidence` stays under 0.6 for a new grid's first few beats while its phase settles, falls while the grid runs on without the music, and reads 0 once the grid has stopped. `bpm` keeps the last tempo when the grid stops, so tempo-synced LFOs carry on.
 
 ```rust
 let phase = engine.audio.beat_phase; // ramps 0→1 between beats

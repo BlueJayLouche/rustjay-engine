@@ -74,17 +74,30 @@ const SILENCE_FRAMES: u32 = 50;
 const PAUSE_FRAMES: u32 = 500;
 
 const BEATS_PER_BAR: u8 = 4;
+/// Supported beats a new grid places before it reports being sure (its
+/// confidence stays under `STABLE_CONFIDENCE`; 0 would read as stopped): its
+/// phase starts from "now" and settles onto the onsets over its first beats,
+/// so an LFO snapping to the first ones landed 38–140 ms off (#347).
+const START_BEATS: u32 = 4;
 const ACCENT_KEEP: f32 = 0.85;
 const ALIGN_MARGIN: f32 = 1.1;
 const ALIGN_BARS: u32 = 4;
+/// Bars a new grid's first alignment needs: it has no 1 of its own to keep
+/// yet, and four bars put the downbeat on it 13 s into the music (#346).
+const ALIGN_BARS_FIRST: u32 = 2;
 
 /// A user override, applied on the analysis thread.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
-    /// A tap marks a beat now; with a tempo (once there are enough taps) it also
+    /// A tap marks a beat; with a tempo (once there are enough taps) it also
     /// locks the grid's tempo and phase to the taps, through silence too, until
     /// the music drifts from it (a sloppy tap, the wrong tempo) or `Lock(false)`.
-    Tap(Option<f32>),
+    /// `frame` is the analysis frame the tap fell on, fractional and possibly
+    /// ahead of the latest one analysed; `None` is now.
+    Tap {
+        tempo: Option<f32>,
+        frame: Option<f64>,
+    },
     /// The beat is now.
     Resync,
     /// Double the tempo.
@@ -204,6 +217,11 @@ pub(crate) struct Tracker {
     accents: [f32; BEATS_PER_BAR as usize],
     beat_in_bar: u8,
     challenger: (usize, u32),
+    /// The bar has held or moved since the grid started: later moves need
+    /// `ALIGN_BARS`, the first `ALIGN_BARS_FIRST`.
+    aligned: bool,
+    /// Supported beats since the grid last started, to `START_BEATS`.
+    placed: u32,
     downbeats: u32,
 }
 
@@ -245,6 +263,8 @@ impl Tracker {
             accents: [0.0; BEATS_PER_BAR as usize],
             beat_in_bar: BEATS_PER_BAR - 1,
             challenger: (0, 0),
+            aligned: false,
+            placed: 0,
             downbeats: 0,
         }
     }
@@ -288,6 +308,9 @@ impl Tracker {
             self.act.clear();
             self.pulse.clear();
             self.hits = 0.0;
+            // The last track's bar out-voted the next track's 1 for bars (#346).
+            self.accents = [0.0; BEATS_PER_BAR as usize];
+            self.challenger = (0, 0);
         }
         self.accent.push(accent);
         if onset {
@@ -327,6 +350,8 @@ impl Tracker {
             .map_or(self.tau as f64, |nb| (nb - self.last_beat).max(1.0));
         let confidence = if self.manual {
             1.0
+        } else if self.placed < START_BEATS {
+            self.conf.min(rustjay_core::STABLE_CONFIDENCE / 2.0)
         } else {
             // The current run of unsupported beats, not the window's count:
             // the first beat a drop supports brings the confidence back.
@@ -356,7 +381,7 @@ impl Tracker {
             self.est_bpm
         };
         match cmd {
-            Command::Tap(tempo) => {
+            Command::Tap { tempo, frame } => {
                 if let Some(t) = tempo.filter(|t| t.is_finite() && *t > 0.0) {
                     self.manual = true;
                     self.tapped = true;
@@ -364,9 +389,13 @@ impl Tracker {
                     self.held = Some(t);
                     self.set_tau(t);
                 }
-                self.resync();
+                // A tap more than 2 s off the analysis says nothing about the
+                // beat now (`read_grid` drops older ones); take it as now.
+                let now = self.frame as f64;
+                let near = |f: &f64| (f - now).abs() <= 2.0 * FPS as f64;
+                self.resync_at(frame.filter(near).unwrap_or(now));
             }
-            Command::Resync => self.resync(),
+            Command::Resync => self.resync_at(self.frame as f64),
             Command::Double | Command::Half if bpm > 0.0 => {
                 let t = if cmd == Command::Double {
                     bpm * 2.0
@@ -398,6 +427,8 @@ impl Tracker {
                 self.beat_in_bar = if past_half { BEATS_PER_BAR - 1 } else { 0 };
                 self.accents = [0.0; BEATS_PER_BAR as usize];
                 self.challenger = (0, 0);
+                // The hand set the 1: later moves need the full ALIGN_BARS.
+                self.aligned = true;
             }
             Command::Double | Command::Half | Command::Lock(true) => {}
         }
@@ -405,6 +436,8 @@ impl Tracker {
 
     fn stop(&mut self) {
         self.tau = 0.0;
+        self.placed = 0;
+        self.aligned = false;
         self.held = None;
         self.conf = 0.0;
         self.next_beat = None;
@@ -415,19 +448,40 @@ impl Tracker {
         self.hist.fill(0.0);
     }
 
-    /// The beat is now: the score's history is replaced by a grid through now,
-    /// so the next predictions follow it rather than the old phase.
-    fn resync(&mut self) {
-        self.last_beat = self.frame as f64;
-        self.next_beat = None;
-        if self.tau > 0.0 {
-            let tau = self.tau.round().max(1.0) as usize;
-            for ago in 0..HIST {
-                let i = (self.score.head + HIST - ago) % HIST;
-                self.score.buf[i] = if ago % tau == 0 { 1.0 } else { 0.0 };
-            }
-            self.score.len = HIST;
+    /// A beat at frame `at`: the score's history is replaced by a grid through
+    /// it, so the next predictions follow it rather than the old phase. On a
+    /// tempo, `at` folds by whole beats to the grid beat nearest the last one
+    /// counted (#337). Within half a beat of it, the tap moves that beat, to
+    /// just ahead of the analysis if it was read before its audio, and fires
+    /// none; further on, it's a beat not counted yet, counted now. So a tap
+    /// never fires a beat twice, skips one, or bursts to catch up.
+    fn resync_at(&mut self, at: f64) {
+        let now = self.frame as f64;
+        let tau = self.tau as f64;
+        if tau <= 0.0 {
+            self.last_beat = at.min(now);
+            self.next_beat = None;
+            return;
         }
+        // The grid beat at or before now on the tap's phase, or the one after.
+        let mut beat = at - ((at - now) / tau).ceil() * tau;
+        if (beat + tau - self.last_beat).abs() < tau / 2.0 {
+            beat += tau;
+        } else if beat - self.last_beat >= tau / 2.0 {
+            self.beat(beat);
+        }
+        self.last_beat = beat;
+        self.next_beat = None;
+        let period = tau.round().max(1.0) as usize;
+        // The last grid beat at or before now.
+        let past = if beat > now { beat - tau } else { beat };
+        let since = (now - past).round().max(0.0) as usize;
+        for ago in 0..HIST {
+            let i = (self.score.head + HIST - ago) % HIST;
+            let on = ago >= since && (ago - since).is_multiple_of(period);
+            self.score.buf[i] = if on { 1.0 } else { 0.0 };
+        }
+        self.score.len = HIST;
     }
 
     fn estimate(&mut self) {
@@ -703,6 +757,7 @@ impl Tracker {
             .fold(0.0, f32::max);
         let supported = self.last_onset + 2 * CHECK_DELAY >= self.frame && self.conf >= FOLLOW_CONF;
         self.support = self.support << 1 | supported as u128;
+        self.placed = (self.placed + supported as u32).min(START_BEATS);
         if self.unsupported() > FLYWHEEL_BEATS && !self.manual {
             self.stop();
             return;
@@ -732,9 +787,21 @@ impl Tracker {
     /// After a full bar: if another position has clearly out-accented the 1
     /// for several bars running, it becomes the 1.
     fn align_bar(&mut self) {
+        let need = if self.aligned {
+            ALIGN_BARS
+        } else {
+            ALIGN_BARS_FIRST
+        };
         let best = argmax(&self.accents);
         if best == 0 || self.accents[best] <= self.accents[0] * ALIGN_MARGIN {
-            self.challenger = (0, 0);
+            // The 1 holds: counted as (0, bars) until it has held long enough.
+            let held = if self.challenger.0 == 0 {
+                self.challenger.1 + 1
+            } else {
+                1
+            };
+            self.aligned |= held >= need;
+            self.challenger = (0, held);
             return;
         }
         self.challenger = if self.challenger.0 == best {
@@ -742,11 +809,12 @@ impl Tracker {
         } else {
             (best, 1)
         };
-        if self.challenger.1 >= ALIGN_BARS {
+        if self.challenger.1 >= need {
             let n = BEATS_PER_BAR as usize;
             self.accents.rotate_left(best);
             self.beat_in_bar = ((self.beat_in_bar as usize + n - best) % n) as u8;
             self.challenger = (0, 0);
+            self.aligned = true;
         }
     }
 }

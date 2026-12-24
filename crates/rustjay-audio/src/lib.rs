@@ -14,7 +14,7 @@ mod tracker;
 pub use device::list_audio_devices;
 pub use fft::{DEFAULT_FFT_SIZE, FFT_SIZE_LABELS, FFT_SIZES};
 
-use crate::analysis::Command;
+use crate::analysis::{Command, FPS};
 use crate::device::{AnalysisThread, Published, STREAM_ERRORS, build_stream};
 use crate::fft::{AudioConfig, AudioOutput};
 
@@ -26,6 +26,17 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
+
+/// A tap older than this, in seconds, says nothing about the beat now.
+const TAP_STALE: f64 = 2.0;
+
+/// Seconds since the epoch, the clock `AudioState`'s taps are stamped with.
+fn epoch_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64()
+}
 
 /// Real-time audio analyser: FFT bands, a beat tracker, per-source signals.
 pub struct AudioAnalyzer {
@@ -268,13 +279,26 @@ impl AudioAnalyzer {
     /// reads as stopped. The counters carry across restarts, so they never go
     /// back.
     pub fn read_grid(&self, audio: &mut AudioState) {
+        let fresh = |p: &Published| p.stamped.elapsed() < STALE;
+        let published = self.published.lock().ok().and_then(|p| *p).filter(fresh);
         let tap = audio.last_tap_time.to_bits();
         if self.last_tap.swap(tap, Ordering::Relaxed) != tap {
-            let tempo = (audio.tap_times.len() >= rustjay_core::tap::MIN_TAPS).then_some(audio.bpm);
-            self.command(Command::Tap(tempo));
+            // A tap carries its own time, not this call's (#337): where it
+            // fell in the analysis's frames, from when the snapshot's audio
+            // was captured. One made while the analysis was off is stale.
+            let age = epoch_now() - audio.last_tap_time;
+            if age < TAP_STALE {
+                // A clock stepped back since the tap: take it as now.
+                let age = age.max(0.0);
+                let tempo =
+                    (audio.tap_times.len() >= rustjay_core::tap::MIN_TAPS).then_some(audio.bpm);
+                let frame = published.map(|p| {
+                    p.snapshot.frame as f64 + (p.at.elapsed().as_secs_f64() - age) * FPS as f64
+                });
+                self.command(Command::Tap { tempo, frame });
+            }
         }
-        let fresh = |p: &Published| p.stamped.elapsed() < STALE;
-        let Some(p) = self.published.lock().ok().and_then(|p| *p).filter(fresh) else {
+        let Some(p) = published else {
             // Stopped, not started yet, or the thread died: no beat, no grid;
             // the tempo stays. No bands either, as `stop` does (a dead thread
             // left them as they were).
@@ -523,6 +547,51 @@ mod tests {
         );
     }
 
+    /// A tap carries where it fell in the analysis's frames, not when
+    /// `read_grid` saw it; one made long before (analysis off) is dropped
+    /// (#337).
+    #[test]
+    fn a_tap_carries_its_own_time() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut a = AudioAnalyzer::new();
+        a.commands = Some(tx);
+        let mut audio = AudioState::default();
+        // Frame 1000's audio was captured 100 ms ago; the tap was 30 ms ago:
+        // 70 ms, 7 frames, after it.
+        let snapshot = Snapshot {
+            frame: 1000,
+            grid: Grid {
+                bpm: 120.0,
+                confidence: 0.9,
+                ..Grid::default()
+            },
+            ..Snapshot::default()
+        };
+        publish_at(&a, snapshot, Instant::now() - Duration::from_millis(100));
+        audio.tap(epoch_now() - 0.03);
+        a.read_grid(&mut audio);
+        let Ok(Command::Tap { frame: Some(f), .. }) = rx.try_recv() else {
+            panic!("no tap with a frame");
+        };
+        assert!((f - 1007.0).abs() < 1.0, "tap at frame {f}");
+
+        audio.tap(epoch_now() - 5.0);
+        a.read_grid(&mut audio);
+        assert!(rx.try_recv().is_err(), "a 5 s old tap is dropped");
+
+        // The clock stepped back a minute since the tap: it's now, 10 frames
+        // after frame 1000's audio.
+        audio.tap(epoch_now() + 60.0);
+        a.read_grid(&mut audio);
+        let Ok(Command::Tap { frame: Some(f), .. }) = rx.try_recv() else {
+            panic!("no tap with a frame");
+        };
+        assert!(
+            (f - 1010.0).abs() < 1.0,
+            "a tap from the future at frame {f}"
+        );
+    }
+
     #[test]
     fn only_a_listed_fft_size_is_taken() {
         // The REST API passes the size through unchecked; 0 never fills a frame.
@@ -543,16 +612,22 @@ mod tests {
         let mut audio = AudioState::default();
 
         // Taps go through the shared estimator, then to the tracker: the beat
-        // at once, the tempo once there are enough taps.
-        for (i, t) in [10.0, 10.5, 11.0, 11.5].into_iter().enumerate() {
-            audio.tap(t);
+        // at once, the tempo once there are enough taps. Nothing's published
+        // yet, so a tap is "now".
+        let now = epoch_now();
+        for (i, t) in [-1.5, -1.0, -0.5, 0.0].into_iter().enumerate() {
+            audio.tap(now + t);
             a.read_grid(&mut audio);
             let want = if i + 1 >= rustjay_core::tap::MIN_TAPS {
                 Some(120.0)
             } else {
                 None
             };
-            assert_eq!(rx.try_recv(), Ok(Command::Tap(want)), "tap {i}");
+            let tap = Command::Tap {
+                tempo: want,
+                frame: None,
+            };
+            assert_eq!(rx.try_recv(), Ok(tap), "tap {i}");
         }
         a.read_grid(&mut audio);
         assert!(rx.try_recv().is_err(), "no tap, no command");

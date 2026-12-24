@@ -987,7 +987,10 @@ fn the_accented_beat_is_the_one() {
 fn tapped(s: &Song, at: f32, bpm: f32) -> Run {
     let cut = ((at * SR) as usize / 480) * 480;
     let mut r = run(&s.samples[..cut]);
-    r.analysis.command(Command::Tap(Some(bpm)));
+    r.analysis.command(Command::Tap {
+        tempo: Some(bpm),
+        frame: None,
+    });
     feed(&mut r, &s.samples[cut..]);
     r
 }
@@ -1036,7 +1039,10 @@ fn a_lock_by_hand_holds_and_unlock_follows_again() {
     // a hand lock (a long silence still stops it).
     let g = r.analysis.snapshot().grid;
     assert!(g.locked && !g.hand_locked, "the tracker's own hold: {g:?}");
-    r.analysis.command(Command::Tap(Some(100.0)));
+    r.analysis.command(Command::Tap {
+        tempo: Some(100.0),
+        frame: None,
+    });
     r.analysis.command(Command::Lock(true));
     feed(&mut r, &song(&[(128.0, 8, FULL)], 0.5).samples);
     let g = r.analysis.snapshot().grid;
@@ -1102,6 +1108,231 @@ fn kick_onsets_dont_depend_on_the_sample_rate() {
         assert!(
             last.abs_diff(kicks) <= 2 && off <= 2,
             "{rate} Hz: {last} kick onsets for {kicks} kicks, {off} off a kick"
+        );
+    }
+}
+
+/// Seconds after `start` from which every downbeat is on one of `ones`.
+fn settled(r: &Run, ones: &[f32], start: f32) -> f32 {
+    let on_one = |d: &f32| ones.iter().any(|o| (o - d).abs() < 0.04);
+    let downs: Vec<f32> = r.downbeats.iter().copied().filter(|d| *d > start).collect();
+    match downs.iter().rposition(|d| !on_one(d)) {
+        None => 0.0,
+        Some(i) => downs.get(i + 1).map_or(f32::INFINITY, |d| d - start),
+    }
+}
+
+/// The bar's 1 lands within a few bars of a grid starting (#346): a new
+/// grid's first alignment needs two bars, not four, and a pause forgets the
+/// last track's bar, which out-voted the next track's 1. At 126 BPM it took
+/// 13.4 s from a cold start, and 30–38 s after a track and a pause; now
+/// 9.5–11.4 s.
+#[test]
+fn the_downbeat_lands_soon_after_a_start() {
+    let accent = Parts {
+        bass_on_one: true,
+        ..FULL
+    };
+    let (a, b) = (
+        song(&[(126.0, 16, accent)], 0.5),
+        song(&[(126.0, 32, accent)], 0.5),
+    );
+    let beat = 60.0 / 126.0;
+    let pause = vec![0.0; (6.0 * SR) as usize];
+    let mut cases = vec![("a cold start", vec![], 0), ("a pause", pause.clone(), 0)];
+    // The next track cut to put its 1 on each beat of the last one's bar.
+    for cut in 0..4 {
+        cases.push((
+            "a track and a pause",
+            [&a.samples[..], &pause].concat(),
+            cut,
+        ));
+    }
+    for (after, lead, cut) in cases {
+        let start = lead.len() as f32 / SR;
+        let skip = cut as f32 * beat;
+        let samples = [&lead[..], &b.samples[(skip * SR) as usize..]].concat();
+        let ones: Vec<f32> = b
+            .kicks
+            .iter()
+            .step_by(4)
+            .map(|k| start + k - skip)
+            .collect();
+        let settled = settled(&run(&samples), &ones, start);
+        assert!(
+            settled < 12.0,
+            "after {after}, cut {cut}: the downbeat is on the 1 only from {settled:.1} s"
+        );
+    }
+}
+
+/// The first beats a grid is sure of are on the beat: confidence waits for
+/// a few supported beats while the phase settles (#347). The first sure beat
+/// was 38–140 ms off a kick from a cold start.
+#[test]
+fn the_first_sure_beats_are_on_the_beat() {
+    for bpm in [90.0, 100.0, 126.0, 140.0, 174.0] {
+        let s = song(&[(bpm, 16, FULL)], 0.5);
+        let r = run(&s.samples);
+        let sure = r
+            .beats
+            .iter()
+            .copied()
+            .filter(|b| grid_at(&r, *b).confidence >= rustjay_core::STABLE_CONFIDENCE)
+            .take(4);
+        for b in sure {
+            let off = s
+                .kicks
+                .iter()
+                .map(|k| (k - b).abs())
+                .fold(f32::MAX, f32::min);
+            assert!(
+                off < 0.03,
+                "{bpm} BPM: a sure beat at {b:.2} s is {:.0} ms off",
+                off * 1e3
+            );
+        }
+        // Not sure yet isn't stopped: 0 hides the grid in the GUI and the remote.
+        let blank = r.beats.iter().find(|b| grid_at(&r, **b).confidence == 0.0);
+        assert!(
+            blank.is_none(),
+            "{bpm} BPM: a beat at {blank:?} s reads stopped"
+        );
+    }
+}
+
+/// A tap read after its audio lands where it was tapped (#337): the same
+/// tap, sent with the frame it fell on 20 frames back, puts the beat 20
+/// frames earlier than one taken as "now".
+#[test]
+fn a_tap_lands_where_it_was_tapped() {
+    let s = song(&[(120.0, 12, FULL)], 0.5);
+    let phase_after = |frame: Option<f64>| {
+        let mut r = run(&s.samples);
+        let now = r.analysis.snapshot().frame as f64;
+        r.analysis.command(Command::Tap {
+            tempo: Some(120.0),
+            frame: frame.map(|ago| now - ago),
+        });
+        feed(&mut r, &vec![0.0; 480]);
+        r.analysis.snapshot().grid.phase
+    };
+    let (now, late) = (phase_after(None), phase_after(Some(20.0)));
+    // 20 frames is 0.4 of a beat at 120 BPM.
+    assert!(
+        (late - now - 0.4).abs() < 0.03,
+        "tapped now {now:.2}, 20 frames back {late:.2}"
+    );
+}
+
+/// A tap moves the beat nearest it, and counts each beat once. Read just
+/// after a beat and ahead of the analysis (a key press before its audio is
+/// in), it fired that beat again and moved the 1 by a beat; read behind the
+/// analysis just before the grid's next beat, it skipped that beat.
+#[test]
+fn a_tap_counts_each_beat_once() {
+    let bpm = 126.0;
+    let accent = Parts {
+        bass_on_one: true,
+        ..FULL
+    };
+    let s = song(&[(bpm, 24, accent)], 0.5);
+    let tau = 60.0 * FPS / bpm;
+    let ones: Vec<f32> = s.kicks.iter().step_by(4).copied().collect();
+    for late in [true, false] {
+        let mut blocks = s.samples.chunks(480);
+        let mut r = run(&[]);
+        // 15 s in, a beat has just fired.
+        for block in blocks.by_ref() {
+            let before = r.beats.len();
+            feed(&mut r, block);
+            if r.beats.len() > before && *r.beats.last().unwrap() > 15.0 {
+                break;
+            }
+        }
+        if !late {
+            // Just before the next.
+            for block in blocks.by_ref().take(tau as usize - 5) {
+                feed(&mut r, block);
+            }
+        }
+        let now = r.analysis.snapshot().frame as f64;
+        let frame = if late { now + 0.5 } else { now - 1.0 };
+        r.analysis.command(Command::Tap {
+            tempo: Some(bpm),
+            frame: Some(frame),
+        });
+        for block in blocks.by_ref().take(400) {
+            feed(&mut r, block);
+        }
+        let t = now as f32 / FPS;
+        let near: Vec<f32> = r.beats.iter().copied().filter(|b| *b > t - 2.0).collect();
+        let gaps: Vec<f32> = near.windows(2).map(|w| (w[1] - w[0]) * FPS / tau).collect();
+        assert!(
+            gaps.iter().all(|g| (0.5..1.5).contains(g)),
+            "tapped {}: beat gaps (in beats) {gaps:.2?}",
+            if late { "ahead" } else { "behind" }
+        );
+        let downs = r.downbeats.iter().filter(|d| **d > t);
+        // On the 1, give or take what the tap moved it.
+        let on_one = |d: &&f32| ones.iter().any(|o| (o - **d).abs() < 0.25 * tau / FPS);
+        assert!(
+            downs.clone().all(|d| on_one(&d)),
+            "tapped {}: downbeats {:.2?}, ones near {:.2?}",
+            if late { "ahead" } else { "behind" },
+            downs.collect::<Vec<_>>(),
+            ones.iter().filter(|o| **o > t).take(3).collect::<Vec<_>>()
+        );
+    }
+}
+
+/// A tap from beats back folds onto the beat now: the same grid as one from
+/// less than a beat back, with no burst of beats to catch up. With no tempo
+/// the music's onsets steer the next beat, from a beat after the tap.
+#[test]
+fn a_tap_beats_back_folds_without_a_burst() {
+    let s = song(&[(120.0, 12, FULL)], 0.5);
+    let tau = 0.5 * FPS as f64;
+    let cut = 1510 * 480;
+    let after = |tempo: Option<f32>, ago: f64| {
+        let mut r = run(&s.samples[..cut]);
+        let tap = r.analysis.snapshot().frame as f64 - ago;
+        let beats = r.analysis.snapshot().grid.beats;
+        r.analysis.command(Command::Tap {
+            tempo,
+            frame: Some(tap),
+        });
+        let fired = r.beats.len();
+        feed(&mut r, &s.samples[cut..cut + 480 * 80]);
+        let g = r.analysis.snapshot().grid;
+        // The first beat after the tap, in frames from it.
+        let next = r.beats[fired..]
+            .first()
+            .map(|b| *b as f64 * FPS as f64 - tap);
+        (g.phase, g.beats.wrapping_sub(beats), next)
+    };
+    let (near, far) = (
+        after(Some(120.0), 20.0),
+        after(Some(120.0), 20.0 + 2.0 * tau),
+    );
+    assert!(
+        (near.0 - far.0).abs() < 0.03 && near.1 == far.1,
+        "20 frames back {near:?}, two beats more {far:?}"
+    );
+    // A frame far off the analysis (`Command` is public) is "now".
+    for ago in [1e20, -1e20, f64::MAX, -f64::MAX] {
+        let (_, beats, _) = after(Some(120.0), ago);
+        assert!(
+            (1..=2).contains(&beats),
+            "{beats} beats after a tap {ago} back"
+        );
+    }
+    // Read before its audio (ahead of the analysis) too.
+    for ago in [20.0, -10.0] {
+        let (_, _, next) = after(None, ago);
+        assert!(
+            next.is_some_and(|f| (f - tau).abs() <= 2.0),
+            "no tempo, {ago} frames back: the next beat {next:?} frames after the tap, not {tau}"
         );
     }
 }
