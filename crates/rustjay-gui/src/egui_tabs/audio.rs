@@ -2,7 +2,7 @@
 
 use crate::egui_control_gui::EguiControlGui;
 use crate::egui_theme::colors::*;
-use rustjay_core::{AudioCommand, SyncSource};
+use rustjay_core::{AudioCommand, SyncSource, TRACKER_BUTTONS};
 
 /// One labelled level bar (0–1) with its value, and an onset lamp before it
 /// when `lamp` is given (0 dark, 1 just hit).
@@ -341,7 +341,7 @@ impl EguiControlGui {
 
                     match sync_source {
                         SyncSource::Audio => {
-                            let (bpm, tap_info, confidence, hand_locked, mut model) = {
+                            let (bpm, tap_info, confidence, hand_locked, mut model, mapping) = {
                                 let state =
                                     self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
                                 (
@@ -350,8 +350,13 @@ impl EguiControlGui {
                                     state.audio.tempo_confidence,
                                     state.audio.tempo_hand_locked,
                                     state.audio.model,
+                                    // MIDI learn and OSC copy target the buttons
+                                    // (`TRACKER_BUTTONS`), which then don't act.
+                                    state.midi_learn_mode || state.osc_copy_mode,
                                 )
                             };
+                            // Each button's rect, in `TRACKER_BUTTONS` order.
+                            let mut rects = [egui::Rect::NOTHING; 6];
                             // Sure enough to snap LFOs to: green; running: amber.
                             let sure = if confidence >= rustjay_core::STABLE_CONFIDENCE {
                                 accent_green()
@@ -369,23 +374,28 @@ impl EguiControlGui {
                                 // Lit only for a hand lock: the tracker's own
                                 // hold ends in a long silence, and clicking it
                                 // would release it.
-                                if ui
-                                    .selectable_label(hand_locked, "LOCK")
-                                    .on_hover_text(
-                                        "Hold this tempo through breakdowns and silence, \
-                                         until you click again",
-                                    )
-                                    .clicked()
-                                {
+                                let lock = ui.selectable_label(hand_locked, "LOCK").on_hover_text(
+                                    "Hold this tempo through breakdowns and silence, until you \
+                                     click again",
+                                );
+                                rects[0] = lock.rect;
+                                if lock.clicked() && !mapping {
                                     command = Some(AudioCommand::Lock(!hand_locked));
                                 }
-                                for (label, cmd, tip) in [
-                                    ("×2", AudioCommand::DoubleTempo, "Double the tempo"),
-                                    ("÷2", AudioCommand::HalveTempo, "Halve the tempo"),
-                                    ("SYNC", AudioCommand::Resync, "The beat is now"),
-                                    ("1", AudioCommand::DownbeatNow, "The nearest beat is the 1"),
+                                for (i, label, cmd, tip) in [
+                                    (1, "×2", AudioCommand::DoubleTempo, "Double the tempo"),
+                                    (2, "÷2", AudioCommand::HalveTempo, "Halve the tempo"),
+                                    (3, "SYNC", AudioCommand::Resync, "The beat is now"),
+                                    (
+                                        4,
+                                        "1",
+                                        AudioCommand::DownbeatNow,
+                                        "The nearest beat is the 1",
+                                    ),
                                 ] {
-                                    if ui.button(label).on_hover_text(tip).clicked() {
+                                    let button = ui.button(label).on_hover_text(tip);
+                                    rects[i] = button.rect;
+                                    if button.clicked() && !mapping {
                                         command = Some(cmd);
                                     }
                                 }
@@ -407,10 +417,9 @@ impl EguiControlGui {
                                 }
                             }
                             ui.horizontal(|ui| {
-                                if ui
-                                    .button(egui::RichText::new("TAP").strong().size(16.0))
-                                    .clicked()
-                                {
+                                let tap = ui.button(egui::RichText::new("TAP").strong().size(16.0));
+                                rects[5] = tap.rect;
+                                if tap.clicked() && !mapping {
                                     self.handle_tap_tempo();
                                 }
                                 ui.label(
@@ -419,6 +428,15 @@ impl EguiControlGui {
                                         .color(text_secondary()),
                                 );
                             });
+                            if mapping {
+                                let mut state =
+                                    self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                                for (rect, (path, name)) in rects.into_iter().zip(TRACKER_BUTTONS) {
+                                    crate::apply_param_map_overlay(
+                                        ui, &mut state, rect, path, name, path, 0.0, 1.0,
+                                    );
+                                }
+                            }
                         }
 
                         #[cfg(feature = "link")]

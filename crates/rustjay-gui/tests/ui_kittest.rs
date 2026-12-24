@@ -533,7 +533,7 @@ fn a_trigger_fires_on_a_stem_onset_and_a_stem_source_is_added() {
     assert_eq!(kinds(&shared).len(), before + 2);
     let shown = |h: &Harness<'_>, label: &str| h.query_all_by_label(label).count() > 0;
     assert!(shown(&harness, "Threshold ×"), "a band trigger");
-    open_combo(&mut harness, "Band energy");
+    click_text(&mut harness, "Band energy");
     harness.get_by_label("Snare onset").click();
     harness.run_steps(3);
     assert!(matches!(
@@ -545,7 +545,7 @@ fn a_trigger_fires_on_a_stem_onset_and_a_stem_source_is_added() {
     ));
     assert!(!shown(&harness, "Threshold ×"), "the band's controls hide");
     assert!(shown(&harness, "Hold (s)"));
-    open_combo(&mut harness, "Snare onset");
+    click_text(&mut harness, "Snare onset");
     harness.get_by_label("Band energy").click();
     harness.run_steps(3);
     assert!(matches!(
@@ -555,12 +555,46 @@ fn a_trigger_fires_on_a_stem_onset_and_a_stem_source_is_added() {
     assert!(shown(&harness, "Threshold ×"), "back with the band");
 }
 
-/// A ComboBox's node isn't labelled with what it shows: open it by its
-/// painted text.
-fn open_combo(harness: &mut Harness<'_>, shows: &str) {
+/// Click painted text, stepping frames for tabs that repaint (a ComboBox's
+/// node isn't labelled with what it shows, so this opens one too).
+fn click_text(harness: &mut Harness<'_>, shows: &str) {
     let pos = painted_text_rects(harness, shows)[0].center();
     harness.hover_at(pos);
     harness.drag_at(pos);
     harness.drop_at(pos);
     harness.run_steps(3);
+}
+
+/// In MIDI learn mode the Audio tab's tracker buttons are learn targets:
+/// clicking one arms learning for its path, and doesn't press it.
+#[test]
+#[allow(deprecated)] // Context harness, as `control_harness`.
+fn the_tracker_buttons_are_midi_learn_targets() {
+    let mut engine = EngineState::default();
+    engine.audio.enabled = true;
+    engine.midi_learn_mode = true;
+    let shared = Arc::new(Mutex::new(engine));
+    let mut gui = EguiControlGui::new(Arc::clone(&shared)).expect("default engine state is valid");
+    let mut app_state = ();
+    let mut harness = Harness::builder()
+        .with_context_setup(rustjay_gui::egui_theme::install_fonts)
+        .with_size([800.0, 900.0])
+        .with_theme(egui::Theme::Dark)
+        .build_ui(move |ui| gui.build_ui(ui, &mut app_state));
+    harness.run_steps(3);
+    click_text(&mut harness, "AUDIO");
+    click_text(&mut harness, "×2");
+    // A keyboard press goes to the focused button itself, under the overlay:
+    // it mustn't act either.
+    harness.get_by_label("÷2").focus();
+    harness.run_steps(1);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(3);
+    let state = shared.lock().unwrap();
+    assert_eq!(state.audio_command, AudioCommand::None, "not pressed");
+    assert!(
+        matches!(&state.midi_command, rustjay_core::MidiCommand::StartLearn { param_path, .. } if param_path == "audio/tempo_double"),
+        "{:?}",
+        state.midi_command
+    );
 }

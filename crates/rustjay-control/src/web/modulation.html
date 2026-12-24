@@ -245,8 +245,15 @@
     </div>
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
       <button id="tap-btn" class="btn" style="min-width:72px;" onclick="tapTempo()">TAP</button>
-      <span id="bpm-display" style="font-family:var(--mono);color:var(--ink2);">-- BPM</span>
-      <span id="tap-info" style="font-size:11px;color:var(--ink3);"></span>
+      <span id="bpm-display" style="font-family:var(--mono);color:var(--ink-3);" title="Green: the tracker is sure. Amber: finding the beat.">-- BPM</span>
+      <span id="tap-info" style="font-size:11px;color:var(--ink-3);"></span>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;">
+      <button id="tempo-lock" class="btn" onclick="pressButton(this, 'audio/tempo_lock')" title="Hold this tempo through breakdowns and silence">LOCK</button>
+      <button class="btn" onclick="pressButton(this, 'audio/tempo_double')" title="Double the tempo">×2</button>
+      <button class="btn" onclick="pressButton(this, 'audio/tempo_half')" title="Halve the tempo">÷2</button>
+      <button class="btn" onclick="pressButton(this, 'audio/resync')" title="The beat is now">SYNC</button>
+      <button class="btn" onclick="pressButton(this, 'audio/downbeat_now')" title="The nearest beat is the 1">1</button>
     </div>
   </div>
 
@@ -293,6 +300,11 @@
       document.getElementById('bpm-display').textContent = bpm + ' BPM';
       const info = msg.tap_tempo_info || '';
       document.getElementById('tap-info').textContent = info;
+      // Green once the tracker is sure (STABLE_CONFIDENCE), amber finding it.
+      const conf = msg.tempo_confidence || 0;
+      document.getElementById('bpm-display').style.color =
+        conf >= 0.6 ? 'var(--signal)' : conf > 0 ? 'var(--amber)' : 'var(--ink-3)';
+      document.getElementById('tempo-lock').classList.toggle('primary', !!msg.tempo_hand_locked);
     } else if (msg.type === 'params') {
       params = msg.params || [];
       renderLfos();
@@ -300,7 +312,7 @@
   };
 
   function sendCmd(cmd) {
-    fetch('/' + appNameLower + '/cmd?token=' + encodeURIComponent(token), {
+    return fetch('/' + appNameLower + '/cmd?token=' + encodeURIComponent(token), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(cmd)
@@ -317,8 +329,15 @@
   function tapTempo() {
     sendCmd({ type: 'modulation', action: 'tap_tempo' });
     const btn = document.getElementById('tap-btn');
-    btn.style.background = 'var(--ink2)';
+    btn.style.background = 'var(--ink-2)';
     setTimeout(() => { btn.style.background = ''; }, 120);
+  }
+
+  // A tracker button presses on a rise past 0.5: 1, then 0 once the 1 is in.
+  function pressButton(btn, id) {
+    sendCmd({ type: 'set', id, value: 1 }).then(() => sendCmd({ type: 'set', id, value: 0 }));
+    btn.style.borderColor = 'var(--amber)';
+    setTimeout(() => { btn.style.borderColor = ''; }, 120);
   }
 
   function getTargetValue(lfo) {

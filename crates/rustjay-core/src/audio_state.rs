@@ -5,6 +5,29 @@
 /// to snap tempo-synced LFOs to (see [`crate::EngineState::stable_beat_phase`]).
 pub const STABLE_CONFIDENCE: f32 = 0.6;
 
+/// The beat tracker's buttons as parameter paths (and names), for MIDI learn,
+/// OSC (`/rustjay/<path>`) and the web remote. Each presses when its value
+/// rises past 0.5: a note-on, a CC crossing the middle, or 1 then 0 over OSC.
+/// Lock toggles the hand lock.
+pub const TRACKER_BUTTONS: [(&str, &str); 6] = [
+    ("audio/tempo_lock", "Tempo Lock"),
+    ("audio/tempo_double", "Tempo ×2"),
+    ("audio/tempo_half", "Tempo ÷2"),
+    ("audio/resync", "Beat Sync"),
+    ("audio/downbeat_now", "Downbeat Now"),
+    ("audio/tap", "Tap Tempo"),
+];
+
+/// The OSC address of each of [`TRACKER_BUTTONS`], in order.
+pub const TRACKER_BUTTON_OSC: [&str; 6] = [
+    "/rustjay/audio/tempo_lock",
+    "/rustjay/audio/tempo_double",
+    "/rustjay/audio/tempo_half",
+    "/rustjay/audio/resync",
+    "/rustjay/audio/downbeat_now",
+    "/rustjay/audio/tap",
+];
+
 /// Commands sent to the audio subsystem.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum AudioCommand {
@@ -39,6 +62,33 @@ impl crate::EngineState {
             _ => phase,
         };
         beat.is_finite().then_some(beat)
+    }
+
+    /// Takes `value` for `path` if it's one of [`TRACKER_BUTTONS`] (returns
+    /// whether it was), and presses the button when the value rises past
+    /// 0.5: queues its tracker command, or taps the tempo and aligns the LFOs
+    /// to the tap.
+    pub fn press_tracker_button(&mut self, path: &str, value: f32) -> bool {
+        let Some(i) = TRACKER_BUTTONS.iter().position(|(p, _)| *p == path) else {
+            return false;
+        };
+        let was = std::mem::replace(&mut self.audio.button_values[i], value);
+        if value > 0.5 && was <= 0.5 {
+            self.audio_command = match i {
+                0 => AudioCommand::Lock(!self.audio.tempo_hand_locked),
+                1 => AudioCommand::DoubleTempo,
+                2 => AudioCommand::HalveTempo,
+                3 => AudioCommand::Resync,
+                4 => AudioCommand::DownbeatNow,
+                _ => {
+                    let beat = self.audio.tap_now();
+                    let mut m = self.modulation.lock().unwrap_or_else(|e| e.into_inner());
+                    m.align_to_tap(beat);
+                    return true;
+                }
+            };
+        }
+        true
     }
 
     /// The audio tracker's downbeats so far, while it's the steady clock (as
@@ -86,6 +136,8 @@ pub struct AudioState {
     pub source_levels: [f32; 6],
     /// Per source, onsets so far; compare with the last value seen.
     pub source_onsets: [u32; 6],
+    /// Each of [`TRACKER_BUTTONS`]' last value, to press on its rising edge.
+    pub button_values: [f32; 6],
     /// The beat tracker runs on the learned activation (AUDIO_ML's model)
     /// instead of the DSP's flux. Saved in the config; off by default.
     pub model: bool,
@@ -133,6 +185,7 @@ impl Default for AudioState {
             source_levels: [0.0; 6],
             source_onsets: [0; 6],
             model: false,
+            button_values: [0.0; 6],
             enabled: true,
             amplitude: 1.0,
             smoothing: 0.5,
