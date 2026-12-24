@@ -41,7 +41,14 @@ If no source is selected, the input texture is solid black.
 
 ### Audio tab
 
-Shows the live audio input waveform and 8-band FFT spectrum, current BPM estimate, beat phase progress bar, and the Tempo & Sync section for [tempo source selection](../modulation/tempo-sync.md).
+Device selection and analysis settings, then these sections:
+- **Tempo & Sync:** [tempo source selection](../modulation/tempo-sync.md) and the beat tracker's controls.
+- **Beat & Sources:**
+  - a wheel that sweeps through each beat, green once the tracker is sure and amber while it's finding the beat;
+  - a dot per beat of the bar, red on the 1;
+  - a level meter per source (kick, snare, hats, bass, other, mix), whose lamp flashes on each onset.
+- **Frequency Monitor:** the 8-band FFT spectrum and the volume.
+- **Audio Routing:** the FFT bands mapped to parameters.
 
 ### LFO tab
 
