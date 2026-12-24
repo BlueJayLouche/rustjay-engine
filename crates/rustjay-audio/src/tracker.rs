@@ -207,8 +207,6 @@ pub(crate) struct Tracker {
     // Phase, in fractional frames: a flywheel at a tempo that isn't a whole
     // number of frames per beat mustn't round every beat the same way.
     last_beat: f64,
-    /// `last_beat` is where a tap put it: the next tap is the next beat.
-    tap_beat: bool,
     next_beat: Option<f64>,
     check_at: Option<u64>,
     beats: u32,
@@ -253,7 +251,6 @@ impl Tracker {
             held: None,
             manual: false,
             tapped: false,
-            tap_beat: false,
             drift: 0,
             lock_since: None,
             relock_since: None,
@@ -402,15 +399,9 @@ impl Tracker {
                     // The grid this tap starts has counted no beat: its start
                     // point isn't one, and the tap's is the last (#383).
                     self.seed(self.fold(at));
-                } else if self.tap_beat && at > self.last_beat {
-                    // After a tapped beat the next tap is the next beat, however
-                    // sloppy: the tapped tempo counts every tap (#383).
-                    self.beat(at);
-                    self.seed(at);
                 } else {
                     self.resync_at(at);
                 }
-                self.tap_beat = self.tau > 0.0;
             }
             Command::Resync => self.resync_at(self.frame as f64),
             Command::Double | Command::Half if bpm > 0.0 => {
@@ -453,7 +444,6 @@ impl Tracker {
 
     fn stop(&mut self) {
         self.tau = 0.0;
-        self.tap_beat = false;
         self.placed = 0;
         self.aligned = false;
         self.held = None;
@@ -501,7 +491,6 @@ impl Tracker {
     fn seed(&mut self, beat: f64) {
         let (now, tau) = (self.frame as f64, self.tau as f64);
         self.last_beat = beat;
-        self.tap_beat = false;
         self.next_beat = None;
         let period = tau.round().max(1.0) as usize;
         // The last grid beat at or before now.
@@ -769,7 +758,6 @@ impl Tracker {
     /// The beat predicted for `at` (fractional frames) has arrived.
     fn beat(&mut self, at: f64) {
         self.last_beat = at;
-        self.tap_beat = false;
         self.next_beat = None;
         self.beats = self.beats.wrapping_add(1);
         self.beat_in_bar = (self.beat_in_bar + 1) % BEATS_PER_BAR;

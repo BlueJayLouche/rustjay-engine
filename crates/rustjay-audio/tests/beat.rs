@@ -1361,29 +1361,50 @@ fn a_late_tap_that_starts_a_grid_beats_a_beat_on() {
     }
 }
 
-/// After a tapped beat the next tap is the next beat, however close: the
-/// tapped tempo counts every tap. A sloppy tap under half a beat after the
-/// last moved that beat instead, and the 1 slipped a beat (#383).
+/// A tap moves the beat nearest it, even right after another tap: a double
+/// tap (a pad that bounces, a double click) adds no beat, and a tap read a
+/// few frames before its audio fires its beat at the tap, not when it's
+/// read. Counting every tap after a tapped beat as a new one did both, and
+/// a double tap moved the 1 for as long as the lock held (#385's review).
 #[test]
-fn every_tap_after_a_tapped_beat_is_a_beat() {
-    let mut r = run(&vec![0.0; 480 * 100]);
-    let first = r.analysis.snapshot().frame as f64;
+fn a_double_tap_adds_no_beat_and_an_early_read_waits() {
     let tap = |r: &mut Run, frame: f64| {
         r.analysis.command(Command::Tap {
             tempo: Some(120.0),
             frame: Some(frame),
         })
     };
-    tap(&mut r, first);
-    feed(&mut r, &vec![0.0; 480 * 30]);
+    // A grid at 120 BPM, its last beat at `first`.
+    let start = |r: &mut Run| {
+        let first = r.analysis.snapshot().frame as f64;
+        tap(r, first);
+        first
+    };
+    let mut r = run(&vec![0.0; 480 * 100]);
+    let first = start(&mut r);
+    feed(&mut r, &vec![0.0; 480 * 5]);
     let beats = r.analysis.snapshot().grid.beats;
-    // 20 frames on, under half a 50-frame beat.
-    tap(&mut r, first + 20.0);
-    feed(&mut r, &vec![0.0; 480]);
+    tap(&mut r, first + 3.0);
+    feed(&mut r, &vec![0.0; 480 * 30]);
     assert_eq!(
         r.analysis.snapshot().grid.beats,
-        beats.wrapping_add(1),
-        "a tap 20 frames after a tapped beat"
+        beats,
+        "a tap 3 frames after a tapped beat"
+    );
+
+    let mut r = run(&vec![0.0; 480 * 100]);
+    let first = start(&mut r);
+    feed(&mut r, &vec![0.0; 480 * 45]);
+    // A beat on, 2 frames early, read 3 frames before the analysis gets there.
+    let fired = r.beats.len();
+    tap(&mut r, first + 48.0);
+    feed(&mut r, &vec![0.0; 480 * 10]);
+    let at = r.beats[fired..]
+        .first()
+        .map(|b| *b as f64 * FPS as f64 - first);
+    assert!(
+        at.is_some_and(|f| f >= 48.0),
+        "a tap 48 frames on, read at 45: its beat {at:?} frames on"
     );
 }
 
