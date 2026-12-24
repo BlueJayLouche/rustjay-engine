@@ -10,7 +10,7 @@ const BUDGET: usize = 1500;
 /// may not grow past its row; once it is at or under the budget (or gone),
 /// its row must be removed. Split by concern, never raise a row.
 const OVER_BUDGET: &[(&str, usize)] = &[
-    ("crates/rustjay-core/src/modulation.rs", 3392),
+    ("crates/rustjay-core/src/modulation.rs", 3192),
     ("crates/rustjay-mixer/src/lib.rs", 2776),
     ("crates/rustjay-gui/src/egui_control_gui.rs", 2054),
     ("crates/rustjay-isf/src/effect.rs", 1813),

@@ -1241,46 +1241,15 @@ impl ModulationEngine {
         let order = self.cached_evaluation_order.as_ref().unwrap();
         for &i in order {
             let value = if self.has_mod_on_mod {
-                let mut effective = self.apply_mod_on_mod(i, &self.sources[i].source);
+                let base = &self.sources[i].source;
+                let mut effective = self.apply_mod_on_mod(i, base);
                 let value =
                     effective.calculate(time, dt, bpm, beat_phase, audio, self.prev_values[i]);
-                // Copy back mutable state changes (ADSR stage progression, LFO phase)
-                match (&mut self.sources[i].source, &effective) {
-                    (
-                        ModulationSource::ADSR {
-                            stage,
-                            stage_time,
-                            current_level,
-                            ..
-                        },
-                        ModulationSource::ADSR {
-                            stage: eff_stage,
-                            stage_time: eff_st,
-                            current_level: eff_cl,
-                            ..
-                        },
-                    ) => {
-                        *stage = *eff_stage;
-                        *stage_time = *eff_st;
-                        *current_level = *eff_cl;
-                    }
-                    (
-                        ModulationSource::LFO {
-                            phase,
-                            last_beat_phase,
-                            ..
-                        },
-                        ModulationSource::LFO {
-                            phase: eff_phase,
-                            last_beat_phase: eff_lbp,
-                            ..
-                        },
-                    ) => {
-                        *phase = *eff_phase;
-                        *last_beat_phase = *eff_lbp;
-                    }
-                    _ => {}
-                }
+                // Keep the copy, with whatever run-time state it moved on (an
+                // ADSR's stage, an LFO's phase, a trigger's arming, #372), and
+                // put back the parameters mod-on-mod offset.
+                restore_mod_params(&mut effective, base);
+                self.sources[i].source = effective;
                 value
             } else {
                 // Fast path: mutate source in place, no clone (S4).
@@ -1473,6 +1442,64 @@ impl ModulationEngine {
 }
 
 // ─── Tests ─────────────────────────────────────────────────────────────────
+
+/// The parameters `apply_mod_on_mod` offsets, put back from `base`: the
+/// evaluated copy keeps everything else. Lists the same fields it does.
+fn restore_mod_params(effective: &mut ModulationSource, base: &ModulationSource) {
+    use ModulationSource as M;
+    match (effective, base) {
+        (
+            M::LFO {
+                frequency,
+                amplitude,
+                ..
+            },
+            M::LFO {
+                frequency: f,
+                amplitude: a,
+                ..
+            },
+        ) => (*frequency, *amplitude) = (*f, *a),
+        (
+            M::AudioBand {
+                gain, smoothing, ..
+            },
+            M::AudioBand {
+                gain: g,
+                smoothing: s,
+                ..
+            },
+        )
+        | (
+            M::AudioStem {
+                gain, smoothing, ..
+            },
+            M::AudioStem {
+                gain: g,
+                smoothing: s,
+                ..
+            },
+        ) => (*gain, *smoothing) = (*g, *s),
+        (
+            M::ADSR {
+                attack,
+                decay,
+                sustain,
+                release,
+                ..
+            },
+            M::ADSR {
+                attack: a,
+                decay: d,
+                sustain: s,
+                release: r,
+                ..
+            },
+        ) => (*attack, *decay, *sustain, *release) = (*a, *d, *s, *r),
+        (M::StepSequencer { rate, .. }, M::StepSequencer { rate: r, .. }) => *rate = *r,
+        _ => {}
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -2018,6 +2045,63 @@ mod tests {
         engine.assign_mod_on_mod(&lfo0, "frequency", &lfo1, 0.5);
         engine.update(1.0, 120.0, 0.0, &empty_audio());
         assert!(engine.current_values().len() == 2);
+    }
+
+    /// Mod-on-mod offsets a copy each frame and never stores the offset: every
+    /// parameter it offsets, on every source, reads as saved after a few
+    /// seconds (#372).
+    #[test]
+    fn mod_on_mod_leaves_every_saved_parameter_alone() {
+        let mut engine = ModulationEngine::new();
+        let by = engine.add_source(ModulationSource::sine_lfo(0.7));
+        let targets = [
+            (
+                ModulationSource::sine_lfo(1.0),
+                &["frequency", "amplitude"][..],
+            ),
+            (
+                ModulationSource::audio_from_band(crate::routing::FftBand::Bass),
+                &["gain", "smoothing"],
+            ),
+            (
+                ModulationSource::AudioStem {
+                    stem: Stem::Kick,
+                    gain: 1.0,
+                    smoothing: 0.5,
+                    attack: 0.0,
+                    enabled: true,
+                },
+                &["gain", "smoothing"],
+            ),
+            (
+                ModulationSource::adsr(0.1, 0.2, 0.5, 0.3),
+                &["attack", "decay", "sustain", "release"],
+            ),
+            (ModulationSource::step_sequencer(4, 2.0), &["rate"]),
+        ];
+        let saved = |s: &ModulationSource, params: &[&str]| {
+            let v = serde_json::to_value(s).unwrap();
+            let fields = v.as_object().unwrap().values().next().unwrap().clone();
+            params
+                .iter()
+                .map(|p| fields[*p].clone())
+                .collect::<Vec<_>>()
+        };
+        let mut before = Vec::new();
+        for (source, params) in targets {
+            before.push((saved(&source, params), params));
+            let uuid = engine.add_source(source);
+            for p in params {
+                engine.assign_mod_on_mod(&uuid, p, &by, 0.5);
+            }
+        }
+        for f in 1..=200 {
+            engine.update(f as f32 * 0.016, 120.0, 0.0, &empty_audio());
+        }
+        for (i, (values, params)) in before.iter().enumerate() {
+            let after = saved(&engine.sources[i + 1].source, params);
+            assert_eq!(&after, values, "the offset stuck on {params:?}");
+        }
     }
 
     #[test]
@@ -2973,284 +3057,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod trigger_tests {
-    use super::*;
-    use crate::routing::FftBand;
-
-    fn trigger(hold: f32) -> ModulationSource {
-        ModulationSource::AudioTrigger {
-            band: FftBand::Bass,
-            threshold: 1.3,
-            hysteresis: 0.3,
-            min_interval: 0.05,
-            hold,
-            floor: 0.0,
-            source: None,
-            armed: true,
-            since_fire: 10.0,
-            hold_left: 0.0,
-            average: 0.0,
-            count_seen: None,
-            phase_seen: None,
-        }
-    }
-
-    /// `energy_in_range` reads the spectrum, so a loud low band means a loud
-    /// first bin.
-    fn audio(level: f32) -> (Vec<f32>, f32) {
-        (vec![level; 64], level)
-    }
-
-    fn tick(src: &mut ModulationSource, level: f32, dt: f32) -> f32 {
-        let (spectrum, level) = audio(level);
-        let vals = AudioSourceValues {
-            fft: &spectrum,
-            level,
-            sample_rate: 44100.0,
-            ..Default::default()
-        };
-        let mut sources = HashMap::new();
-        sources.insert(0u32, vals);
-        let audio = AudioValues::from(sources);
-        src.calculate(0.0, dt, 120.0, 0.0, &audio, 0.0)
-    }
-
-    #[test]
-    fn a_jump_in_energy_opens_the_gate_for_the_hold() {
-        let mut t = trigger(0.2);
-        // Settle the running average low.
-        for _ in 0..50 {
-            tick(&mut t, 0.05, 0.016);
-        }
-        assert_eq!(tick(&mut t, 1.0, 0.016), 1.0, "a hit fires");
-        // Gate stays open across the hold, then closes.
-        assert_eq!(tick(&mut t, 0.05, 0.1), 1.0, "still held");
-        assert_eq!(tick(&mut t, 0.05, 0.2), 0.0, "released after the hold");
-    }
-
-    /// Without hysteresis a single hit refires all the way down its own decay.
-    #[test]
-    fn it_does_not_refire_before_re_arming() {
-        let mut t = trigger(0.01);
-        for _ in 0..50 {
-            tick(&mut t, 0.05, 0.016);
-        }
-        assert_eq!(tick(&mut t, 1.0, 0.016), 1.0);
-        // Energy still high: no second fire, and the hold has expired.
-        let mut fired_again = false;
-        for _ in 0..10 {
-            if tick(&mut t, 1.0, 0.05) == 1.0 {
-                fired_again = true;
-            }
-        }
-        assert!(
-            !fired_again,
-            "stayed disarmed while the band was still loud"
-        );
-    }
-
-    #[test]
-    fn a_gated_adsr_follows_its_trigger() {
-        let mut engine = ModulationEngine::new();
-        let trig = engine.add_source(trigger(0.2));
-        let adsr = engine.add_source(ModulationSource::ADSR {
-            gate_source: Some(trig.clone()),
-            attack: 0.01,
-            decay: 0.01,
-            sustain: 1.0,
-            release: 0.01,
-            stage: ADSRStage::Idle,
-            stage_time: 0.0,
-            gate: false,
-            current_level: 0.0,
-        });
-        engine.assign("spin", &adsr, 1.0, None);
-
-        let quiet = |e: &mut ModulationEngine, t: f32| {
-            let vals = AudioSourceValues {
-                fft: &[0.05; 64],
-                level: 0.05,
-                sample_rate: 44100.0,
-                ..Default::default()
-            };
-            let mut sources = HashMap::new();
-            sources.insert(0u32, vals);
-            e.update(t, 120.0, 0.0, &AudioValues::from(sources));
-        };
-        let loud = |e: &mut ModulationEngine, t: f32| {
-            let vals = AudioSourceValues {
-                fft: &[1.0; 64],
-                level: 1.0,
-                sample_rate: 44100.0,
-                ..Default::default()
-            };
-            let mut sources = HashMap::new();
-            sources.insert(0u32, vals);
-            e.update(t, 120.0, 0.0, &AudioValues::from(sources));
-        };
-
-        let mut t = 0.0;
-        for _ in 0..60 {
-            t += 0.016;
-            quiet(&mut engine, t);
-        }
-        assert_eq!(engine.get_modulation("spin"), 0.0, "silent before the hit");
-
-        t += 0.016;
-        loud(&mut engine, t);
-        // One more frame: the gate is applied from the trigger's value.
-        t += 0.016;
-        quiet(&mut engine, t);
-        for _ in 0..3 {
-            t += 0.016;
-            quiet(&mut engine, t);
-        }
-        assert!(
-            engine.get_modulation("spin") > 0.0,
-            "the hit opened the envelope"
-        );
-    }
-}
-
-#[cfg(test)]
-mod trigger_serde_tests {
-    use super::*;
-    use crate::routing::FftBand;
-
-    /// A scene carrying a trigger and a gated envelope has to come back with
-    /// both, and with the gate still pointing at the trigger.
-    #[test]
-    fn a_trigger_and_its_envelope_round_trip() {
-        let mut engine = ModulationEngine::new();
-        let trig = engine.add_source(ModulationSource::AudioTrigger {
-            band: FftBand::Bass,
-            threshold: 1.4,
-            hysteresis: 0.25,
-            min_interval: 0.06,
-            hold: 0.15,
-            floor: 0.02,
-            source: None,
-            armed: true,
-            since_fire: 0.0,
-            hold_left: 0.0,
-            average: 0.0,
-            count_seen: None,
-            phase_seen: None,
-        });
-        engine.add_source(ModulationSource::ADSR {
-            gate_source: Some(trig.clone()),
-            attack: 0.05,
-            decay: 0.1,
-            sustain: 0.6,
-            release: 0.2,
-            stage: ADSRStage::Idle,
-            stage_time: 0.0,
-            gate: false,
-            current_level: 0.0,
-        });
-
-        let json = serde_json::to_string(&engine).expect("serialise");
-        let back: ModulationEngine = serde_json::from_str(&json).expect("deserialise");
-
-        let kinds: Vec<&str> = back
-            .sources
-            .iter()
-            .map(|e| match e.source {
-                ModulationSource::AudioTrigger { .. } => "trigger",
-                ModulationSource::ADSR { .. } => "adsr",
-                _ => "other",
-            })
-            .collect();
-        assert!(kinds.contains(&"trigger"), "{kinds:?}");
-
-        let gate = back.sources.iter().find_map(|e| match &e.source {
-            ModulationSource::ADSR { gate_source, .. } => gate_source.clone(),
-            _ => None,
-        });
-        assert_eq!(gate.as_deref(), Some(trig.as_str()), "the gate survived");
-
-        // Band and hold are settings, not runtime state, so they must persist.
-        let held = back.sources.iter().find_map(|e| match &e.source {
-            ModulationSource::AudioTrigger { hold, band, .. } => Some((*hold, *band)),
-            _ => None,
-        });
-        assert_eq!(held, Some((0.15, FftBand::Bass)));
-    }
-}
-
-#[cfg(test)]
-mod trigger_floor_tests {
-    use super::*;
-    use crate::routing::FftBand;
-
-    fn tick(src: &mut ModulationSource, level: f32, dt: f32) -> f32 {
-        let spectrum = vec![level; 64];
-        let vals = AudioSourceValues {
-            fft: &spectrum,
-            level,
-            sample_rate: 44100.0,
-            ..Default::default()
-        };
-        let mut sources = HashMap::new();
-        sources.insert(0u32, vals);
-        src.calculate(0.0, dt, 120.0, 0.0, &AudioValues::from(sources), 0.0)
-    }
-
-    fn trigger(floor: f32) -> ModulationSource {
-        ModulationSource::AudioTrigger {
-            band: FftBand::Bass,
-            threshold: 1.3,
-            hysteresis: 0.3,
-            min_interval: 0.0,
-            hold: 0.05,
-            floor,
-            source: None,
-            armed: true,
-            since_fire: 10.0,
-            hold_left: 0.0,
-            average: 0.0,
-            count_seen: None,
-            phase_seen: None,
-        }
-    }
-
-    /// `threshold` is a ratio of a rolling average, so in a quiet band it scales
-    /// down with the material and a modest rise clears it. The floor is the
-    /// absolute level that says "that was not a hit".
-    ///
-    /// Levels here are what `energy_in_range` reports — dB-normalised into
-    /// 0..1, the same scale the frequency monitor draws — so an amplitude of
-    /// 0.05 reads as roughly 0.57, not 0.05.
-    #[test]
-    fn the_floor_holds_back_a_quiet_band() {
-        let mut with_floor = trigger(0.7);
-        let mut without = trigger(0.0);
-        for _ in 0..120 {
-            tick(&mut with_floor, 0.01, 0.016);
-            tick(&mut without, 0.01, 0.016);
-        }
-        // Beats the rolling average several times over, but is not loud.
-        assert_eq!(
-            tick(&mut without, 0.05, 0.016),
-            1.0,
-            "without a floor, a quiet rise fires"
-        );
-        assert_eq!(
-            tick(&mut with_floor, 0.05, 0.016),
-            0.0,
-            "with a floor, the same rise does not"
-        );
-    }
-
-    #[test]
-    fn a_loud_hit_still_clears_the_floor() {
-        let mut t = trigger(0.7);
-        for _ in 0..120 {
-            tick(&mut t, 0.01, 0.016);
-        }
-        assert_eq!(tick(&mut t, 0.9, 0.016), 1.0, "a real hit fires");
-    }
-}
+mod trigger_tests;
 
 #[cfg(test)]
 mod manual_gate_tests {
