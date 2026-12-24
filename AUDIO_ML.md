@@ -310,6 +310,7 @@ Decisions that came out of building it, each forced by a failing test in
 - **M3's first slice:** the egui Audio tab's tracker controls (Lock, ×2, ÷2, Sync, 1) as `AudioCommand`s, and the Beat model switch (`AudioState::model`, saved as `audio_model`, off by default). LOCK is lit only for a hand lock (`Grid::hand_locked`, `AudioState::tempo_hand_locked`): the tracker's own hold ends in a long silence.
 - **M3's second slice:** the tab's Beat & Sources section: a beat wheel and bar dots from the grid, and a meter per source with a lamp lit by its onsets.
 - **M3's third slice:** decision 8 in the Modulation tab: a trigger's **Fires on** (band energy, a stem's onset, Beat, Downbeat) and a **Stem** source.
+- **M3's fourth slice:** the tracker's buttons as edge-triggered parameters (`TRACKER_BUTTONS`: `audio/tempo_lock`, `tempo_double`, `tempo_half`, `resync`, `downbeat_now`, `tap`) for MIDI learn, OSC and the web remote, whose Modulation panel gets the buttons and a confidence-coloured BPM.
 - **Through the tracker, against the DSP:**
 
 | | DSP | r3c | r4 |

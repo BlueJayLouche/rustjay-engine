@@ -1,7 +1,7 @@
 use super::App;
 #[allow(unused_imports)] // used only by the macOS/Windows input paths
 use rustjay_core::InputType;
-use rustjay_core::{EffectPlugin, EngineState};
+use rustjay_core::{EffectPlugin, EngineState, TRACKER_BUTTON_OSC, TRACKER_BUTTONS};
 use std::sync::Arc;
 
 /// Minimum interval between device-enumeration polls (audio/MIDI/input lists).
@@ -27,6 +27,8 @@ pub(super) struct WebModulationUpdate {
     audio_routing_enabled: bool,
     bpm: f32,
     tap_tempo_info: String,
+    tempo_confidence: f32,
+    tempo_hand_locked: bool,
 }
 
 fn should_refresh_preview(show_preview: bool, show_stage_preview: bool) -> bool {
@@ -478,6 +480,7 @@ impl<P: EffectPlugin> App<P> {
                     "color/brightness" => state.hsb_params.brightness = value.clamp(0.0, 2.0),
                     "audio/amplitude" => state.audio.amplitude = value.clamp(0.0, 5.0),
                     "audio/smoothing" => state.audio.smoothing = value.clamp(0.0, 1.0),
+                    p if state.press_tracker_button(p, *value) => {}
                     _ => {
                         // Try app-specific param resolver first (hierarchical paths).
                         let resolved = state
@@ -516,6 +519,11 @@ impl<P: EffectPlugin> App<P> {
             }
             if let Some(v) = osc_state.get_value_if_dirty("/rustjay/audio/smoothing") {
                 shared.audio.smoothing = v.clamp(0.0, 1.0);
+            }
+            for (address, (path, _)) in TRACKER_BUTTON_OSC.iter().zip(TRACKER_BUTTONS) {
+                if let Some(v) = osc_state.get_value_if_dirty(address) {
+                    shared.press_tracker_button(path, v);
+                }
             }
 
             let descriptors = Arc::clone(&shared.param_descriptors);
@@ -694,6 +702,8 @@ impl<P: EffectPlugin> App<P> {
                 });
                 server.control_dirty = false;
             }
+            let a = &state.audio;
+            server.note_tempo(a.bpm, a.tempo_confidence, a.tempo_hand_locked);
             if server.modulation_dirty {
                 return Some(WebModulationUpdate {
                     modulation: Arc::clone(&state.modulation),
@@ -701,6 +711,8 @@ impl<P: EffectPlugin> App<P> {
                     audio_routing_enabled: state.audio_routing.enabled,
                     bpm: state.audio.bpm,
                     tap_tempo_info: state.audio.tap_tempo_info.clone(),
+                    tempo_confidence: state.audio.tempo_confidence,
+                    tempo_hand_locked: state.audio.tempo_hand_locked,
                 });
             }
         }
@@ -723,6 +735,8 @@ impl<P: EffectPlugin> App<P> {
                 audio_routing_enabled: update.audio_routing_enabled,
                 bpm: update.bpm,
                 tap_tempo_info: update.tap_tempo_info,
+                tempo_confidence: update.tempo_confidence,
+                tempo_hand_locked: update.tempo_hand_locked,
             });
             server.modulation_dirty = false;
         }

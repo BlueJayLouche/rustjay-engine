@@ -332,6 +332,10 @@ pub struct ModulationStateJson {
     pub audio_routing_enabled: bool,
     pub bpm: f32,
     pub tap_tempo_info: String,
+    /// The beat tracker's confidence, 0–1 (`STABLE_CONFIDENCE` and up: sure).
+    pub tempo_confidence: f32,
+    /// The tempo is held by hand (the remote's LOCK is lit).
+    pub tempo_hand_locked: bool,
 }
 
 /// Single preset info for web clients.
@@ -363,6 +367,8 @@ pub struct WebServer {
     pub control_dirty: bool,
     pub modulation_dirty: bool,
     pub preset_dirty: bool,
+    /// The tempo the remote last showed (see `note_tempo`).
+    tempo_seen: Option<(i32, u8, bool)>,
     /// Optional additional router (e.g. REST/OpenAPI) merged under the same
     /// auth layer and listener.
     api_router: Option<Router<Arc<Mutex<WebServerState>>>>,
@@ -405,6 +411,7 @@ impl WebServer {
             input_dirty: false,
             control_dirty: false,
             modulation_dirty: false,
+            tempo_seen: None,
             preset_dirty: false,
             api_router: None,
         };
@@ -533,6 +540,11 @@ impl WebServer {
             0.0,
             1.0,
         );
+
+        // The beat tracker's buttons: each presses on a rise past 0.5.
+        for (id, name) in rustjay_core::TRACKER_BUTTONS {
+            self.register_parameter(id, name, "Audio", 0.0, 1.0, 0.0, 1.0);
+        }
 
         // Output parameters
         self.register_parameter(
@@ -802,6 +814,22 @@ impl WebServer {
     }
 
     /// Broadcast modulation state (LFOs + audio routes) to all connected clients.
+    /// Marks the modulation state dirty when the tempo the remote shows
+    /// changes: the BPM to 0.1, sure / finding the beat / stopped, the hand
+    /// lock. Call it every frame.
+    pub fn note_tempo(&mut self, bpm: f32, confidence: f32, hand_locked: bool) {
+        let band = if confidence >= rustjay_core::STABLE_CONFIDENCE {
+            2
+        } else {
+            u8::from(confidence > 0.0)
+        };
+        let seen = Some(((bpm * 10.0).round() as i32, band, hand_locked));
+        if self.tempo_seen != seen {
+            self.tempo_seen = seen;
+            self.modulation_dirty = true;
+        }
+    }
+
     pub fn send_modulation_state(&self, state: &ModulationStateJson) {
         let msg = WebMessage::ModulationState(state.clone());
         if let Ok(mut s) = self.state.lock() {
@@ -1407,5 +1435,27 @@ mod auth_merge_tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+    }
+}
+
+#[cfg(test)]
+mod tempo_tests {
+    use super::*;
+
+    /// The remote's tempo updates when what it shows changes, not every frame.
+    #[test]
+    fn the_tempo_marks_the_state_dirty_only_when_it_changes() {
+        let (mut server, _tx) = WebServer::new(WebConfig::default());
+        let mut changed = |bpm, conf, lock| {
+            server.modulation_dirty = false;
+            server.note_tempo(bpm, conf, lock);
+            server.modulation_dirty
+        };
+        assert!(changed(128.0, 0.3, false), "first sight");
+        assert!(!changed(128.01, 0.35, false), "same to 0.1, still finding");
+        assert!(changed(128.0, 0.7, false), "now sure");
+        assert!(changed(128.0, 0.7, true), "locked by hand");
+        assert!(changed(127.9, 0.7, true), "the BPM moved");
+        assert!(changed(127.9, 0.0, true), "stopped");
     }
 }

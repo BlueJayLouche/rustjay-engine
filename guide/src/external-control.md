@@ -43,7 +43,7 @@ Five panels are available from the toolbar on the main page:
 | Main | `/<app>` | Parameter sliders — all declared parameters |
 | Input | `/<app>/input` | V4L2 webcam selection, resolution, restart |
 | Control | `/<app>/control` | OSC enable/port, MIDI device connect, MIDI learn, mapping list |
-| Modulation | `/<app>/modulation` | LFO configuration, tap tempo, audio reactivity display |
+| Modulation | `/<app>/modulation` | LFO configuration, tap tempo and the beat tracker's buttons, audio reactivity display |
 | Presets | `/<app>/presets` | Save / load / delete named presets |
 
 Each panel opens in its own tab. All panels share a single WebSocket connection and receive live state updates.
@@ -100,7 +100,7 @@ The WebSocket pushes JSON messages to all connected panels. The `type` field ide
 | `update` | `id, value` | Each time a parameter value changes |
 | `input_state` | `devices, active_index, active_name, width, height, fps` | After any input command |
 | `control_state` | `osc_enabled, osc_port, midi_enabled, midi_selected_device, midi_devices, midi_mappings, midi_learn_active` | After any control change or MIDI mapping update |
-| `modulation_state` | `lfos, audio_routes, audio_routing_enabled, bpm, tap_tempo_info` | After any LFO or audio routing change |
+| `modulation_state` | `lfos, audio_routes, audio_routing_enabled, bpm, tap_tempo_info, tempo_confidence, tempo_hand_locked` | After any LFO or audio routing change, and when the BPM (to 0.1), the tracker's sureness or the hand lock changes |
 | `preset_state` | `presets: [{index, name}]` | After save/load/delete, and on connect |
 
 ---
@@ -124,6 +124,25 @@ Alternatively, connect from the GUI MIDI tab (desktop) or the web Control panel 
 4. Move a CC on the controller — the mapping appears immediately
 
 The **LEARNING…** badge at the top of the Parameters section shows when learn mode is active. Click **Cancel** to abort.
+
+### The beat tracker's buttons
+
+The Audio tab's tracker buttons are parameters too, so MIDI, OSC and the web remote can press them:
+
+| Path | Button |
+|---|---|
+| `audio/tempo_lock` | LOCK: toggles the hand lock |
+| `audio/tempo_double` | ×2 |
+| `audio/tempo_half` | ÷2 |
+| `audio/resync` | SYNC: the beat is now |
+| `audio/downbeat_now` | 1: the nearest beat is the 1 |
+| `audio/tap` | TAP |
+
+- **What presses one:** its value rising past 0.5, such as a pad's note-on or a CC crossing the middle. A held value presses once.
+- **Learning one:** turn on **MIDI MAP** and click the button in the Audio tab, or click **Learn** next to it in the web Control panel.
+- **Over OSC:** send `1`, then `0`, to `/rustjay/audio/tempo_double` and so on.
+- **The Modulation panel** has LOCK, ×2, ÷2, SYNC and 1 beside TAP. Its BPM is green once the tracker is sure, and amber while it's finding the beat.
+- **The Pi:** it has no Audio tab and runs none of the tracker's commands, so only TAP acts there, from MIDI or the web remote (its OSC takes only shader parameters).
 
 ### Persistence
 

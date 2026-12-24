@@ -887,6 +887,7 @@ impl<P: EffectPlugin> App<P> {
                                 "audio/normalize" => state.audio.normalize = value > 0.5,
                                 "audio/pink_noise" => state.audio.pink_noise_shaping = value > 0.5,
                                 "output/fullscreen" => state.output_fullscreen = value > 0.5,
+                                p if state.press_tracker_button(p, value) => {}
                                 _ => {
                                     // App-specific param resolver (e.g. Kovvboj's hierarchical paths).
                                     let resolved = state

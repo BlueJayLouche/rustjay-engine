@@ -688,6 +688,8 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
             audio_routing_enabled: s.audio_routing.enabled,
             bpm: s.audio.bpm,
             tap_tempo_info: s.audio.tap_tempo_info.clone(),
+            tempo_confidence: s.audio.tempo_confidence,
+            tempo_hand_locked: s.audio.tempo_hand_locked,
         });
         let mut input_state =
             gles2
@@ -812,6 +814,7 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
                         "audio/smoothing" => {
                             state.audio.smoothing = value.clamp(0.0, 1.0);
                         }
+                        p if state.press_tracker_button(p, value) => {}
                         _ => {
                             if let Some(id) = path.split('/').last() {
                                 if state.param_descriptors.iter().any(|d| d.id == id) {
@@ -981,6 +984,7 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
                                 "audio/normalize" => state.audio.normalize = value > 0.5,
                                 "audio/pink_noise" => state.audio.pink_noise_shaping = value > 0.5,
                                 "output/fullscreen" => state.output_fullscreen = value > 0.5,
+                                p if state.press_tracker_button(p, value) => {}
                                 _ => {
                                     if let Some(desc) = state.param_descriptors.iter().find(|d| {
                                         format!("{}/{}", d.category.name().to_lowercase(), d.id)
@@ -1486,6 +1490,10 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
                 });
                 web_server.control_dirty = false;
             }
+            if let Ok(s) = shared_state.lock() {
+                let a = &s.audio;
+                web_server.note_tempo(a.bpm, a.tempo_confidence, a.tempo_hand_locked);
+            }
             if web_server.modulation_dirty {
                 if let Ok(state) = shared_state.lock() {
                     let mod_eng = state.modulation.lock().unwrap_or_else(|e| e.into_inner());
@@ -1495,6 +1503,8 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
                         audio_routing_enabled: state.audio_routing.enabled,
                         bpm: state.audio.bpm,
                         tap_tempo_info: state.audio.tap_tempo_info.clone(),
+                        tempo_confidence: state.audio.tempo_confidence,
+                        tempo_hand_locked: state.audio.tempo_hand_locked,
                     });
                 }
                 web_server.modulation_dirty = false;

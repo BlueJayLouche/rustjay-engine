@@ -20,6 +20,7 @@ The Audio tab's **Tempo & Sync** section steers the beat tracker when it gets th
 - **×2** and **÷2** move the tempo up or down an octave.
 - **SYNC** puts the beat now.
 - **1** makes the nearest beat the downbeat.
+- With **MIDI MAP** on, clicking one of these buttons, or TAP, learns it to a pad or knob instead of pressing it. OSC and the web remote reach them too ([External Control](../external-control.md#the-beat-trackers-buttons)).
 - **Beat model** tracks the beat with the learned model instead of the spectral flux. It's off by default, and the choice is saved with the app's settings.
   - It's better on steady four-on-the-floor dance music, and worse on tempo changes and odd meters.
   - Both trackers read some slow songs at double tempo when their kick plays eighth notes, and the model does so a little more often. **÷2** fixes it.

@@ -174,6 +174,10 @@ impl OscState {
         self.register_parameter("/audio/enabled", "Audio Enabled", "audio", 0.0, 1.0);
         self.register_parameter("/audio/normalize", "Normalize", "audio", 0.0, 1.0);
         self.register_parameter("/audio/pink_noise", "Pink Noise", "audio", 0.0, 1.0);
+        // The beat tracker's buttons: each presses on a rise past 0.5.
+        for (id, name) in rustjay_core::TRACKER_BUTTONS {
+            self.register_parameter(&format!("/{id}"), name, "audio", 0.0, 1.0);
+        }
 
         // Output parameters
         self.register_parameter("/output/width", "Output Width", "output", 320.0, 4096.0);
@@ -593,6 +597,20 @@ mod feedback_tests {
 mod tests {
     use super::*;
     use rustjay_core::{ParamCategory, ParameterDescriptor};
+
+    /// The tracker's buttons are at the addresses the engine reads, and a
+    /// press, 1 then 0, comes through as both values.
+    #[test]
+    fn the_tracker_buttons_take_a_press() {
+        let mut state = OscState::new("127.0.0.1", 0, "/rustjay");
+        state.register_default_parameters();
+        for address in rustjay_core::TRACKER_BUTTON_OSC {
+            state.update_parameter(address, 1.0);
+            assert_eq!(state.get_value_if_dirty(address), Some(1.0), "{address}");
+            state.update_parameter(address, 0.0);
+            assert_eq!(state.get_value_if_dirty(address), Some(0.0), "{address}");
+        }
+    }
 
     #[test]
     fn parameter_added_after_startup_accepts_messages() {

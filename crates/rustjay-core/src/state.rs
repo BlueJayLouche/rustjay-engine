@@ -3,7 +3,9 @@
 //! [`EngineState`] is the central mutable state that the engine manages and
 //! that app plugins read from (via [`EffectPlugin::build_uniforms`](crate::EffectPlugin::build_uniforms)).
 
-pub use crate::audio_state::{AudioCommand, AudioState, STABLE_CONFIDENCE};
+pub use crate::audio_state::{
+    AudioCommand, AudioState, STABLE_CONFIDENCE, TRACKER_BUTTON_OSC, TRACKER_BUTTONS,
+};
 use crate::modulation::ModulationEngine;
 use crate::params::{ParamCategory, ParameterDescriptor};
 use crate::routing::AudioRoutingState;

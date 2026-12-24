@@ -174,3 +174,50 @@ fn a_confident_audio_grid_reaches_the_lfo_snap_and_an_unsure_one_doesnt() {
     assert_eq!(state.stable_beat_phase(), 0.3);
     assert!((state.stable_beat().unwrap() - 0.2).abs() < 1e-6);
 }
+
+/// MIDI, OSC and the web remote press the tracker's buttons through their
+/// paths: on a rise past 0.5, once until released, Lock toggling the hand lock.
+#[test]
+fn a_tracker_button_presses_on_its_rising_edge() {
+    use rustjay_core::AudioCommand;
+    let mut state = rustjay_core::EngineState::new();
+    assert!(
+        !state.press_tracker_button("color/brightness", 1.0),
+        "not a button"
+    );
+
+    assert!(state.press_tracker_button("audio/tempo_double", 1.0));
+    assert_eq!(state.audio_command, AudioCommand::DoubleTempo);
+    state.audio_command = AudioCommand::None;
+    state.press_tracker_button("audio/tempo_double", 0.8);
+    assert_eq!(
+        state.audio_command,
+        AudioCommand::None,
+        "held: no second press"
+    );
+    state.press_tracker_button("audio/tempo_double", 0.2);
+    state.press_tracker_button("audio/tempo_double", 0.6);
+    assert_eq!(
+        state.audio_command,
+        AudioCommand::DoubleTempo,
+        "released, pressed"
+    );
+
+    state.press_tracker_button("audio/tempo_lock", 1.0);
+    assert_eq!(state.audio_command, AudioCommand::Lock(true));
+    state.audio.tempo_hand_locked = true;
+    state.press_tracker_button("audio/tempo_lock", 0.0);
+    state.press_tracker_button("audio/tempo_lock", 1.0);
+    assert_eq!(
+        state.audio_command,
+        AudioCommand::Lock(false),
+        "toggles the hand lock"
+    );
+
+    let taps = state.audio.tap_times.len();
+    state.press_tracker_button("audio/tap", 1.0);
+    assert_eq!(state.audio.tap_times.len(), taps + 1);
+    for (path, _) in rustjay_core::TRACKER_BUTTONS {
+        assert!(state.press_tracker_button(path, 0.0), "{path}");
+    }
+}
