@@ -772,6 +772,11 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
             // Taking it logs it; the Pi doesn't reconnect.
             let _ = analyzer.take_stream_error();
             analyzer.set_model(state.audio.model);
+            // ponytail: the Pi's onsets stay on the bands, so the model only
+            // runs when the Beat model asks for it (about 2% of an M-series
+            // core, unmeasured on a Pi). Measure it there before following
+            // the Onset model switch.
+            analyzer.set_onset_model(false);
             if state.audio.enabled {
                 state.audio.fft = fft;
                 std::mem::swap(&mut state.audio.spectrum, &mut spectrum_scratch);

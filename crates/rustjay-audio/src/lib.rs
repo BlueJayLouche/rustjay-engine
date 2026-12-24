@@ -391,6 +391,13 @@ impl AudioAnalyzer {
     pub fn set_model(&self, on: bool) {
         self.config.model.store(on, Ordering::Relaxed);
     }
+    /// Take the Kick, Snare, Hats and Bass onsets from the learned model's
+    /// heads (`analysis::Analysis::set_onset_model`), whatever the tracker
+    /// reads. Kept across restarts; the analysis thread loads the model when
+    /// either is on (about 2% of a core on an M-series Mac).
+    pub fn set_onset_model(&self, on: bool) {
+        self.config.onset_model.store(on, Ordering::Relaxed);
+    }
 }
 
 impl Default for AudioAnalyzer {

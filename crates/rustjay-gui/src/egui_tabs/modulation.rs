@@ -625,7 +625,7 @@ impl EguiControlGui {
             .response
             .on_hover_text(
                 "An onset of one instrument, from the beat tracker's analysis (Bass \
-                 onsets need the Beat model); the beat of the steady clock (Link, \
+                 onsets need the Onset model); the beat of the steady clock (Link, \
                  ProDJ, or the audio tracker once sure); or the audio tracker's \
                  downbeat, with the Audio sync source, once it's sure",
             );

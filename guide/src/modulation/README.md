@@ -64,7 +64,7 @@ let phase = engine.audio.beat_phase; // ramps 0→1 between beats
 
 ### Sources
 
-`source_levels` and `source_onsets` cover Kick, Snare, Hats, Bass, Other and Mix, in that order. A source's level is its loudness relative to the whole mix (−30 dB reads 0, the whole mix reads 1), so it doesn't depend on volume. Mix's level is relative to its recent peak. The levels are frequency bands: Kick is below 150 Hz, Snare 1–4 kHz, Hats above 6 kHz, Bass below 250 Hz, and Other 250 Hz–6 kHz. Kick, Snare, Hats and Mix count onsets from those bands. With the Audio tab's **Beat model** on, Kick, Snare and Hats onsets come from the model instead, and Bass counts onsets too, also from the model. Other never counts onsets. A band's onsets include its fluctuations on steady noise, such as room tone between tracks ([#355](https://github.com/BlueJayLouche/rustjay-engine/issues/355)).
+`source_levels` and `source_onsets` cover Kick, Snare, Hats, Bass, Other and Mix, in that order. A source's level is its loudness relative to the whole mix (−30 dB reads 0, the whole mix reads 1), so it doesn't depend on volume. Mix's level is relative to its recent peak. The levels are frequency bands: Kick is below 150 Hz, Snare 1–4 kHz, Hats above 6 kHz, Bass below 250 Hz, and Other 250 Hz–6 kHz. With the Audio tab's **Onset model** on, Kick, Snare, Hats and Bass onsets come from the learned model. On two hours of house, 67% of its Kick onsets fell on the beat against the band's 32%, because the band also fires on bass notes, but it found fewer of the kicks: 68% against 84%. On other music it can miss most kicks, so it's off by default. With it off, Kick, Snare and Hats count onsets from their bands, and Bass counts none. Mix counts onsets from the whole signal either way, and Other never counts onsets. **Beat model** only chooses what the beat tracker reads. The Pi (GLES2) build keeps the onsets on the bands. A band's onsets include its fluctuations on steady noise, such as room tone between tracks ([#355](https://github.com/BlueJayLouche/rustjay-engine/issues/355)).
 
 ## Using audio in your effect
 
@@ -88,7 +88,7 @@ fn build_uniforms(&self, s: &MyState, engine: &EngineState) -> MyUniforms {
 - **+ Stem** adds a source that follows one source's level, with attack, release and gain, like an audio band. A band mixes every instrument in its range; a stem is one instrument.
 - A **Trigger**'s **Fires on** picks what opens its gate for **Hold** seconds:
   - **Band energy:** the band's jump above its average, as before.
-  - **A stem's onset:** Kick, Snare, Hats or Mix, and Bass with the Beat model on.
+  - **A stem's onset:** Kick, Snare, Hats or Mix, and Bass with the Onset model on.
   - **Beat:** the steady clock that tempo-synced LFOs snap to. That's Link, ProDJ, or the audio tracker once it's sure; with no steady clock, nothing fires.
   - **Downbeat:** the audio tracker's 1, with the Audio sync source and once the tracker is sure of its tempo.
 

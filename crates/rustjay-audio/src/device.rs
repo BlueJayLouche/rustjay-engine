@@ -168,6 +168,10 @@ impl AnalysisThread {
             if analysis.activation() != want {
                 analysis.set_activation(want);
             }
+            let onsets = self.config.onset_model.load(Ordering::Relaxed);
+            if analysis.onset_model() != onsets {
+                analysis.set_onset_model(onsets);
+            }
             block.clear();
             while block.len() < block.capacity() {
                 match self.queue.pop() {
@@ -310,15 +314,114 @@ mod tests {
     }
 
     /// `AudioAnalyzer::set_model`, flipped while the analysis thread runs,
-    /// switches it, both ways. On 3 s of fresh white noise the DSP's kick band
+    /// moves the tracker, both ways: after 8 s of kicks its grid is an
+    /// offline `Analysis`'s switched at the same point, not one left on the
+    /// old activation.
+    #[test]
+    fn the_beat_model_switch_reaches_the_running_analysis_thread() {
+        use crate::analysis::{Activation, Analysis};
+        let rate = 48_000;
+        let lead = rate / 100;
+        // A kick every half second: a decaying 55 Hz sine.
+        let kicks: Vec<f32> = (0..rate * 8)
+            .map(|i| {
+                let t = (i % (rate / 2)) as f32 / rate as f32;
+                0.5 * (std::f32::consts::TAU * 55.0 * t).sin() * (-t / 0.1).exp()
+            })
+            .collect();
+        let act = |model| {
+            if model {
+                Activation::Model
+            } else {
+                Activation::Flux
+            }
+        };
+        // A frame of silence on `from`, one on `early`, then the kicks on `to`.
+        let offline = |from, early, to| {
+            let mut a = Analysis::new(rate as f32);
+            a.set_activation(act(from));
+            a.push(&vec![0.0; lead]);
+            a.set_activation(act(early));
+            a.push(&vec![0.0; lead]);
+            a.set_activation(act(to));
+            a.push(&kicks);
+            a.snapshot().grid
+        };
+        for (from, to) in [(false, true), (true, false)] {
+            let analyzer = crate::AudioAnalyzer::new();
+            analyzer.set_model(from);
+            let queue = Arc::new(ArrayQueue::new(rate * 4));
+            let published = Arc::new(Mutex::new(None::<Published>));
+            let running = Arc::new(AtomicBool::new(true));
+            let (_commands, rx) = std::sync::mpsc::channel();
+            let thread = AnalysisThread {
+                sample_rate: rate as f32,
+                fft_size: 1024,
+                queue: Arc::clone(&queue),
+                running: Arc::clone(&running),
+                output: Arc::new(AudioOutput::new(1024)),
+                config: Arc::clone(&analyzer.config),
+                published: Arc::clone(&published),
+                commands: rx,
+            }
+            .spawn()
+            .unwrap();
+            let frame = || published.lock().unwrap().map(|p| p.snapshot.frame);
+            let alive = || assert!(!thread.is_finished(), "the analysis thread died");
+            let wait_past = |f: Option<u64>| {
+                while frame() <= f {
+                    alive();
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            };
+            for _ in 0..lead {
+                let _ = queue.push(0.0);
+            }
+            wait_past(None);
+            let first = frame();
+            analyzer.set_model(to);
+            // The thread reads the switch at the top of each pass: the pass
+            // after this frame's publish started after the switch.
+            for _ in 0..lead {
+                let _ = queue.push(0.0);
+            }
+            wait_past(first);
+            for &s in &kicks {
+                while queue.push(s).is_err() {
+                    alive();
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+            while !queue.is_empty() {
+                alive();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            running.store(false, Ordering::Release);
+            thread.join().unwrap();
+            let grid = published.lock().unwrap().expect("published").snapshot.grid;
+            let stayed = offline(from, from, from);
+            let switched = [offline(from, from, to), offline(from, to, to)];
+            assert!(
+                !switched.contains(&stayed),
+                "the kicks don't tell the trackers apart"
+            );
+            assert!(
+                switched.contains(&grid),
+                "switched {from} -> {to}: {grid:?}, left on {from}: {stayed:?}"
+            );
+        }
+    }
+
+    /// `AudioAnalyzer::set_onset_model`, flipped while the analysis thread
+    /// runs, switches it, both ways. On 3 s of fresh white noise the DSP's kick band
     /// fires while its means settle (22 times), and the model's kick head,
     /// which then makes the Kick onsets, hardly does (once).
     #[test]
-    fn the_model_switch_reaches_the_running_analysis_thread() {
+    fn the_onset_model_switch_reaches_the_running_analysis_thread() {
         let kicks = |from: bool, to: bool| {
             let rate = 48_000;
             let analyzer = crate::AudioAnalyzer::new();
-            analyzer.set_model(from);
+            analyzer.set_onset_model(from);
             let queue = Arc::new(ArrayQueue::new(rate * 4));
             let published = Arc::new(Mutex::new(None));
             let running = Arc::new(AtomicBool::new(true));
@@ -342,7 +445,7 @@ mod tests {
             while published.lock().unwrap().is_none() {
                 std::thread::sleep(Duration::from_millis(1));
             }
-            analyzer.set_model(to);
+            analyzer.set_onset_model(to);
             let mut seed = 1u32;
             for _ in 0..rate * 3 {
                 seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);

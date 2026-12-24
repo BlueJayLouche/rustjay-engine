@@ -64,7 +64,7 @@ impl EguiControlGui {
     /// The beat tracker's grid (a wheel through the beat, a dot per beat of
     /// the bar), and each source's level with a lamp lit by its onsets.
     fn build_beat_and_sources(&mut self, ui: &mut egui::Ui) {
-        let (levels, onsets, phase, beat_in_bar, confidence) = {
+        let (levels, onsets, phase, beat_in_bar, confidence, mut onset_model) = {
             let state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
             let a = &state.audio;
             (
@@ -73,6 +73,7 @@ impl EguiControlGui {
                 a.beat_phase,
                 a.beat_in_bar,
                 a.tempo_confidence,
+                a.onset_model,
             )
         };
         let running = confidence > 0.0;
@@ -119,6 +120,18 @@ impl EguiControlGui {
         ];
         for (i, (name, color)) in sources.into_iter().enumerate() {
             meter_row(ui, name, color, levels[i], Some(lit[i]));
+        }
+        let switched = ui
+            .checkbox(&mut onset_model, "Onset model")
+            .on_hover_text(
+                "Kick, Snare, Hats and Bass onsets from the learned model instead of the \
+                 frequency bands. On house its Kick fires on bass notes far less; on other \
+                 music it can miss most kicks.",
+            )
+            .changed();
+        if switched {
+            let mut state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+            state.audio.onset_model = onset_model;
         }
     }
 

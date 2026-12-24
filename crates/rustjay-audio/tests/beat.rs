@@ -254,7 +254,9 @@ fn run_on(samples: &[f32], activation: Activation) -> Run {
         downbeats: Vec::new(),
         analysis: Analysis::new(SR),
     };
+    // On the model, its onsets too, as the suite was written before they split.
     r.analysis.set_activation(activation);
+    r.analysis.set_onset_model(activation == Activation::Model);
     feed(&mut r, samples);
     r
 }
@@ -784,15 +786,15 @@ fn the_model_holds_a_steady_beat_and_noise_starts_no_grid() {
     }
 }
 
-/// Switched on mid-song, the model's first frame reads the whole spectrum as
-/// its rise; as the first row, it's never a peak, so nothing fires before the
-/// next hit.
+/// The onset model switched on mid-song: its first frame reads the whole
+/// spectrum as its rise; as the first row, it's never a peak, so nothing
+/// fires before the next hit.
 #[test]
 fn the_model_switched_on_mid_song_fires_nothing_before_a_hit() {
     let s = song(&[(128.0, 24, FULL)], 0.5);
     let cut = ((s.kicks[19] + 0.083) * SR) as usize / 480 * 480;
     let mut r = run_on(&s.samples[..cut], Activation::Flux);
-    r.analysis.set_activation(Activation::Model);
+    r.analysis.set_onset_model(true);
     let before = r.analysis.snapshot().sources;
     feed(&mut r, &s.samples[cut..cut + (0.05 * SR) as usize]);
     let after = r.analysis.snapshot().sources;
@@ -1431,4 +1433,54 @@ fn after_a_flat_intro_the_1_lands_soon() {
             "cut {cut}: the 1 is right only {settled:.1} s after the accent comes in"
         );
     }
+}
+
+/// The tracker and the source onsets take the model apart: the onset switch
+/// doesn't move the flux tracker's beats, and the beat model doesn't move
+/// the bands' onsets.
+#[test]
+fn the_tracker_and_the_onsets_take_the_model_apart() {
+    let bassline = Parts {
+        bassline: true,
+        ..FULL
+    };
+    let s = song(&[(128.0, 16, bassline)], 0.5);
+    let go = |activation, onsets: bool| {
+        let mut analysis = Analysis::new(SR);
+        analysis.set_activation(activation);
+        analysis.set_onset_model(onsets);
+        let mut r = Run {
+            grids: Vec::new(),
+            beats: Vec::new(),
+            downbeats: Vec::new(),
+            analysis,
+        };
+        feed(&mut r, &s.samples);
+        (r.beats, r.analysis.snapshot().sources.map(|x| x.onsets))
+    };
+    let (flux_beats, bands) = go(Activation::Flux, false);
+    let (beats, heads) = go(Activation::Flux, true);
+    assert_eq!(
+        beats, flux_beats,
+        "the onset model moved the flux tracker's beats"
+    );
+    let bass = Source::Bass as usize;
+    assert!(
+        heads[bass] > 0 && bands[bass] == 0,
+        "bass onsets: {} from the heads, {} from the bands",
+        heads[bass],
+        bands[bass]
+    );
+    let (model_alone, onsets) = go(Activation::Model, false);
+    assert_eq!(onsets, bands, "the beat model moved the bands' onsets");
+    // The beat model on its own still tracks on the model.
+    let (model_both, _) = go(Activation::Model, true);
+    assert_eq!(
+        model_alone, model_both,
+        "the onset switch moved the model tracker"
+    );
+    assert_ne!(
+        model_alone, flux_beats,
+        "the beat model alone tracked on the flux"
+    );
 }

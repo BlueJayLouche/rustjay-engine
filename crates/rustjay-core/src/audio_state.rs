@@ -141,6 +141,10 @@ pub struct AudioState {
     /// The beat tracker runs on the learned activation (AUDIO_ML's model)
     /// instead of the DSP's flux. Saved in the config; off by default.
     pub model: bool,
+    /// Kick, Snare, Hats and Bass onsets from the learned model's heads
+    /// instead of the bands' flux, whatever the tracker reads. Saved in the
+    /// config; off by default (the GLES2 path keeps it off).
+    pub onset_model: bool,
     /// Whether audio analysis is active.
     pub enabled: bool,
     /// Input gain applied before FFT.
@@ -185,6 +189,7 @@ impl Default for AudioState {
             source_levels: [0.0; 6],
             source_onsets: [0; 6],
             model: false,
+            onset_model: false,
             button_values: [0.0; 6],
             enabled: true,
             amplitude: 1.0,
