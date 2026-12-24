@@ -89,6 +89,9 @@ pub(crate) struct AppSettings {
     /// The beat tracker on the learned activation; configs from before it load as off.
     #[serde(default)]
     pub audio_model: bool,
+    /// Onsets from the learned model; configs from before it load as off.
+    #[serde(default)]
+    pub audio_onset_model: bool,
     #[serde(default = "default_fft_size")]
     pub audio_fft_size: usize,
     pub audio_device: Option<String>,
@@ -147,6 +150,7 @@ impl Default for AppSettings {
             audio_normalize: true,
             audio_pink_noise: false,
             audio_model: false,
+            audio_onset_model: false,
             audio_fft_size: rustjay_audio::DEFAULT_FFT_SIZE,
             audio_device: None,
             #[cfg(feature = "ndi")]
@@ -292,6 +296,7 @@ impl AppSettings {
         state.audio.normalize = self.audio_normalize;
         state.audio.pink_noise_shaping = self.audio_pink_noise;
         state.audio.model = self.audio_model;
+        state.audio.onset_model = self.audio_onset_model;
         state.audio.fft_size = self.audio_fft_size;
         state.audio.selected_device = self.audio_device.clone();
         #[cfg(feature = "ndi")]
@@ -383,6 +388,7 @@ impl AppSettings {
             audio_normalize: state.audio.normalize,
             audio_pink_noise: state.audio.pink_noise_shaping,
             audio_model: state.audio.model,
+            audio_onset_model: state.audio.onset_model,
             audio_fft_size: state.audio.fft_size,
             audio_device: state.audio.selected_device.clone(),
             #[cfg(feature = "ndi")]
@@ -464,23 +470,28 @@ mod tests {
     use super::{AppSettings, resolve_hide_main_output};
     use rustjay_core::EngineState;
 
-    /// The beat model switch: a config from before it loads with it off, and
-    /// a saved choice comes back.
+    /// The model switches: a config from before them loads with both off,
+    /// and a saved choice comes back.
     #[test]
-    fn the_beat_model_switch_is_saved_and_old_configs_load_without_it() {
+    fn the_model_switches_are_saved_and_old_configs_load_without_them() {
         let mut json = serde_json::to_value(AppSettings::default()).unwrap();
-        json.as_object_mut().unwrap().remove("audio_model");
+        let fields = json.as_object_mut().unwrap();
+        fields.remove("audio_model");
+        fields.remove("audio_onset_model");
         let old: AppSettings = serde_json::from_value(json).unwrap();
         assert!(!old.audio_model);
+        assert!(!old.audio_onset_model);
 
         let mut state = EngineState::new();
         state.audio.model = true;
+        state.audio.onset_model = true;
         let saved = serde_json::to_string(&AppSettings::from_state(&state)).unwrap();
         let mut loaded = EngineState::new();
         serde_json::from_str::<AppSettings>(&saved)
             .unwrap()
             .apply_to_state(&mut loaded, false);
         assert!(loaded.audio.model);
+        assert!(loaded.audio.onset_model);
     }
 
     #[test]

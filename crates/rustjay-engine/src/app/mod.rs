@@ -280,6 +280,7 @@ pub(crate) struct App<P: EffectPlugin> {
     pub(crate) cached_audio_normalize: bool,
     pub(crate) cached_audio_pink_noise: bool,
     pub(crate) cached_audio_model: bool,
+    pub(crate) cached_audio_onset_model: bool,
     /// Reusable FFT scratch buffer (S1) — avoids per-frame allocation.
     pub(crate) cached_fft: Vec<f32>,
     /// Reusable spectrum scratch buffer (S4) — avoids per-frame allocation.
@@ -608,6 +609,7 @@ impl<P: EffectPlugin> App<P> {
             cached_audio_normalize: true,
             cached_audio_pink_noise: false,
             cached_audio_model: false,
+            cached_audio_onset_model: false,
             cached_fft: Vec::new(),
             cached_spectrum: Vec::new(),
             last_broadcast_mappings: Vec::new(),

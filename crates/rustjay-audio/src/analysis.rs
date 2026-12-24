@@ -1,6 +1,7 @@
 //! The analysis core: mono samples in, a [`Snapshot`] out. No threads, no
 //! audio device, no allocation after [`Analysis::new`] (or
-//! [`Analysis::set_activation`], which loads the model), so tests, offline
+//! [`Analysis::set_activation`] or [`Analysis::set_onset_model`], which load
+//! the model), so tests, offline
 //! evaluation and the audio thread all drive the same code.
 //!
 //! Frames are 21–32 ms (Hann; 1024 samples at 44.1 and 48 kHz) every
@@ -48,8 +49,8 @@ const FOLD_KEEP: f32 = 0.9975;
 ///
 /// From DSP these are frequency-band stand-ins: Kick ≤ 150 Hz, Snare 1–4 kHz,
 /// Hats ≥ 6 kHz, Bass ≤ 250 Hz, Other 250 Hz–6 kHz. Mix is the whole signal.
-/// With [`Activation::Model`], Kick, Snare (and clap), Hats and Bass onsets are
-/// the model's; levels stay the bands'.
+/// With [`Analysis::set_onset_model`], Kick, Snare (and clap), Hats and Bass
+/// onsets are the model's; levels stay the bands'.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Kick = 0,
@@ -132,8 +133,8 @@ impl Peaks {
     }
 }
 
-/// What turns the frames into the tracker's activations and the Kick, Snare,
-/// Hats and Bass onsets. Mix onsets and every level are DSP either way.
+/// What turns the frames into the tracker's activations. The source onsets
+/// choose apart ([`Analysis::set_onset_model`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Activation {
     /// Spectral flux in frequency bands. Bass has no onsets.
@@ -261,7 +262,10 @@ pub struct Analysis {
     kick_trust: f32,
     low_mean: f32,
     mix_peak: f32,
+    /// Loaded while the tracker or the onsets read it.
     learned: Option<Learned>,
+    activation: Activation,
+    onset_model: bool,
     tracker: Tracker,
     snapshot: Snapshot,
 }
@@ -326,6 +330,8 @@ impl Analysis {
             low_mean: 0.0,
             mix_peak: 0.0,
             learned: None,
+            activation: Activation::Flux,
+            onset_model: false,
             tracker: Tracker::new(),
             snapshot: Snapshot::default(),
         }
@@ -352,26 +358,41 @@ impl Analysis {
         self.snapshot.grid = self.tracker.grid();
     }
 
-    /// Switch what reads the frames. The tracker keeps its history: for a
-    /// few seconds it holds the other activation's frames, in the same units.
+    /// Switch what the tracker reads. It keeps its history: for a few
+    /// seconds it holds the other activation's frames, in the same units.
     /// Loads the model (allocates) when it isn't loaded.
     pub fn set_activation(&mut self, activation: Activation) {
-        self.learned = match activation {
-            Activation::Flux => None,
-            Activation::Model if self.learned.is_some() => self.learned.take(),
-            Activation::Model => Some(Learned {
-                model: Model::new(),
-                peaks: [HeadPeak::NEW; HEADS],
-                means: [0.0; HEADS],
-            }),
-        };
+        self.activation = activation;
+        self.load_model();
     }
 
     pub fn activation(&self) -> Activation {
-        if self.learned.is_some() {
-            Activation::Model
-        } else {
-            Activation::Flux
+        self.activation
+    }
+
+    /// Kick, Snare, Hats and Bass onsets from the model's heads rather than
+    /// the bands' flux, whatever the tracker reads. On held-out songs the
+    /// model's Kick fired on bass notes far less (F1 0.53 to 0.82 against
+    /// the kick stems). Loads the model (allocates) when it isn't loaded.
+    pub fn set_onset_model(&mut self, on: bool) {
+        self.onset_model = on;
+        self.load_model();
+    }
+
+    pub fn onset_model(&self) -> bool {
+        self.onset_model
+    }
+
+    /// The model, loaded while anything reads it.
+    fn load_model(&mut self) {
+        if self.activation == Activation::Flux && !self.onset_model {
+            self.learned = None;
+        } else if self.learned.is_none() {
+            self.learned = Some(Learned {
+                model: Model::new(),
+                peaks: [HeadPeak::NEW; HEADS],
+                means: [0.0; HEADS],
+            });
         }
     }
 
@@ -436,17 +457,18 @@ impl Analysis {
         let learned = self.learned.as_mut().map(|l| l.step(&self.log_mel));
         std::mem::swap(&mut self.log_mel, &mut self.prev_log_mel);
 
+        let heads_onsets = learned.filter(|_| self.onset_model);
         let n = &mut self.snapshot;
         let mut fired = [[false; 2]; 4];
         for (i, (p, f)) in self.peaks.iter_mut().zip(fluxes).enumerate() {
             let source = [Source::Kick, Source::Snare, Source::Hats, Source::Mix][i];
             fired[i] = p.step(f);
-            if fired[i][0] && (learned.is_none() || source == Source::Mix) {
+            if fired[i][0] && (heads_onsets.is_none() || source == Source::Mix) {
                 let o = &mut n.sources[source as usize].onsets;
                 *o = o.wrapping_add(1);
             }
         }
-        if let Some((_, on)) = learned {
+        if let Some((_, on)) = heads_onsets {
             for (head, source) in [
                 (Head::Kick, Source::Kick),
                 (Head::Snare, Source::Snare),
@@ -535,29 +557,30 @@ impl Analysis {
         } else {
             0.0
         };
-        let (act, beat_act, pulse, onset) = match learned {
-            None => (
-                mix_n + kick_tempo,
-                w * kick_on + (1.0 - w) * mix_on,
-                if self.kick_level > 0.5 { kick_on } else { 0.0 },
-                fired[0][0] || fired[3][0],
-            ),
-            // The model's beat head is the beat (its tempo and phase), its
-            // kick the pulse. The bar's accent and the clear hits that start a
-            // grid stay DSP: r3c's downbeat head found the 1 worse than the low
-            // end did (eval renders' downbeat F 0.11 against 0.30), and the
-            // kick and snare heads fire on steady white noise.
-            Some((h, on)) => {
-                let above = |k: Head| (h[k as usize] - 1.0).max(0.0);
-                let [_, _, kick, snare, hats, bass] = on;
-                (
-                    h[Head::Beat as usize],
-                    above(Head::Beat),
-                    above(Head::Kick),
-                    kick || snare || hats || bass,
-                )
-            }
-        };
+        let (act, beat_act, pulse, onset) =
+            match learned.filter(|_| self.activation == Activation::Model) {
+                None => (
+                    mix_n + kick_tempo,
+                    w * kick_on + (1.0 - w) * mix_on,
+                    if self.kick_level > 0.5 { kick_on } else { 0.0 },
+                    fired[0][0] || fired[3][0],
+                ),
+                // The model's beat head is the beat (its tempo and phase), its
+                // kick the pulse. The bar's accent and the clear hits that start a
+                // grid stay DSP: r3c's downbeat head found the 1 worse than the low
+                // end did (eval renders' downbeat F 0.11 against 0.30), and the
+                // kick and snare heads fire on steady white noise.
+                Some((h, on)) => {
+                    let above = |k: Head| (h[k as usize] - 1.0).max(0.0);
+                    let [_, _, kick, snare, hats, bass] = on;
+                    (
+                        h[Head::Beat as usize],
+                        above(Head::Beat),
+                        above(Head::Kick),
+                        kick || snare || hats || bass,
+                    )
+                }
+            };
         self.tracker.step(
             act,
             beat_act,

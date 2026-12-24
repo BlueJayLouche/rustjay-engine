@@ -10,7 +10,7 @@
 //! as it's seen. A file is raw mono f32le (`ffmpeg -i x -f f32le -ac 1 -ar
 //! 48000 take.f32`), or a mono 16-bit WAV, whose own rate wins; it prints CSV:
 //! each beat, and each Kick, Snare, Hats and Bass onset, by time; `--ml` runs
-//! the learned activation instead of the DSP's. `--mel` writes each frame's 80
+//! the learned model for both, the tracker's activation and the onsets. `--mel` writes each frame's 80
 //! log-mel bands as f32le.
 
 use rustjay_audio::AudioAnalyzer;
@@ -104,6 +104,7 @@ fn file(path: &str, sample_rate: f32, ml: bool) -> anyhow::Result<()> {
     let mut analysis = Analysis::new(sample_rate);
     if ml {
         analysis.set_activation(Activation::Model);
+        analysis.set_onset_model(true);
     }
     let mut last = *analysis.snapshot();
     println!("kind,t,beats,beat_in_bar,bpm,confidence,locked");

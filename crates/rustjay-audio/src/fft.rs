@@ -55,6 +55,8 @@ pub(crate) struct AudioConfig {
     pub pink_noise_shaping: AtomicBool,
     /// The beat tracker runs on the learned activation, not the flux.
     pub model: AtomicBool,
+    /// The source onsets come from the learned model's heads.
+    pub onset_model: AtomicBool,
 }
 
 impl AudioConfig {
@@ -65,6 +67,7 @@ impl AudioConfig {
             normalize: AtomicBool::new(true),
             pink_noise_shaping: AtomicBool::new(false),
             model: AtomicBool::new(false),
+            onset_model: AtomicBool::new(false),
         }
     }
 

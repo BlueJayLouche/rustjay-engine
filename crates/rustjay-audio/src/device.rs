@@ -168,6 +168,10 @@ impl AnalysisThread {
             if analysis.activation() != want {
                 analysis.set_activation(want);
             }
+            let onsets = self.config.onset_model.load(Ordering::Relaxed);
+            if analysis.onset_model() != onsets {
+                analysis.set_onset_model(onsets);
+            }
             block.clear();
             while block.len() < block.capacity() {
                 match self.queue.pop() {
@@ -309,16 +313,16 @@ mod tests {
         assert!((1.8..=2.0).contains(&behind), "at is {behind} s behind");
     }
 
-    /// `AudioAnalyzer::set_model`, flipped while the analysis thread runs,
-    /// switches it, both ways. On 3 s of fresh white noise the DSP's kick band
+    /// `AudioAnalyzer::set_onset_model`, flipped while the analysis thread
+    /// runs, switches it, both ways. On 3 s of fresh white noise the DSP's kick band
     /// fires while its means settle (22 times), and the model's kick head,
     /// which then makes the Kick onsets, hardly does (once).
     #[test]
-    fn the_model_switch_reaches_the_running_analysis_thread() {
+    fn the_onset_model_switch_reaches_the_running_analysis_thread() {
         let kicks = |from: bool, to: bool| {
             let rate = 48_000;
             let analyzer = crate::AudioAnalyzer::new();
-            analyzer.set_model(from);
+            analyzer.set_onset_model(from);
             let queue = Arc::new(ArrayQueue::new(rate * 4));
             let published = Arc::new(Mutex::new(None));
             let running = Arc::new(AtomicBool::new(true));
@@ -342,7 +346,7 @@ mod tests {
             while published.lock().unwrap().is_none() {
                 std::thread::sleep(Duration::from_millis(1));
             }
-            analyzer.set_model(to);
+            analyzer.set_onset_model(to);
             let mut seed = 1u32;
             for _ in 0..rate * 3 {
                 seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
