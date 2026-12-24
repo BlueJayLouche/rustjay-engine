@@ -249,6 +249,8 @@ pub struct Analysis {
     prev_log_mel: Vec<f32>,
     /// Kick, snare, hats, mix: flux onsets.
     peaks: [Peaks; 4],
+    /// The Kick onsets reported, on the widened kick flux.
+    kick_onsets: Peaks,
     mix_flux_mean: f32,
     kick_flux_mean: f32,
     /// Kick and mix onsets folded onto the beat period: each leaky sum of
@@ -297,6 +299,7 @@ impl Analysis {
                 3.0,
             ),
         ];
+        let kick_onsets = Peaks::new(0.10, floor(KICK), 6.0);
         Self {
             hop: ((sample_rate / FPS).round() as usize).max(1),
             win,
@@ -317,6 +320,7 @@ impl Analysis {
             log_mel: vec![0.0; MEL_BANDS],
             prev_log_mel: vec![0.0; MEL_BANDS],
             peaks,
+            kick_onsets,
             mix_flux_mean: 0.0,
             kick_flux_mean: 0.0,
             folds: [(Complex::new(0.0, 0.0), 0.0); 2],
@@ -415,12 +419,25 @@ impl Analysis {
             self.log_mel[b] = e.ln_1p();
         }
 
-        let flux = |g: Group, a: &Self| -> f32 {
-            a.centers
-                .iter()
-                .zip(a.log_mel.iter().zip(&a.prev_log_mel))
-                .filter(|(c, _)| (g.lo..g.hi).contains(*c))
-                .map(|(_, (now, before))| (now - before).max(0.0))
+        // `widen`: each band against the most it or a neighbour held a frame
+        // ago (SuperFlux, Böck & Widmer 2013). A kick cut off mid-tone
+        // splatters into the bands beside its pitch, which read as a second
+        // onset, depending on where its pitch fell among the bins (#339).
+        let flux = |g: Group, widen: bool, a: &Self| -> f32 {
+            let before = &a.prev_log_mel;
+            let last = before.len() - 1;
+            (0..=last)
+                .filter(|&b| (g.lo..g.hi).contains(&a.centers[b]))
+                .map(|b| {
+                    let was = if widen {
+                        before[b.saturating_sub(1)..=(b + 1).min(last)]
+                            .iter()
+                            .fold(before[b], |m, v| m.max(*v))
+                    } else {
+                        before[b]
+                    };
+                    (a.log_mel[b] - was).max(0.0)
+                })
                 .sum()
         };
         let all = Group {
@@ -428,11 +445,17 @@ impl Analysis {
             hi: f32::MAX,
         };
         let fluxes = [
-            flux(KICK, self),
-            flux(SNARE, self),
-            flux(HATS, self),
-            flux(all, self),
+            flux(KICK, false, self),
+            flux(SNARE, false, self),
+            flux(HATS, false, self),
+            flux(all, false, self),
         ];
+        // ponytail: only the reported Kick onsets read the widened flux
+        // (against the rendered kick stems, F1 0.466 -> 0.503 on 30 training
+        // renders). The tracker's thresholds were tuned on the plain one, and
+        // the widened flux broke them (a 12/8 groove, a tempo case, steady
+        // noise starting a grid); moving the tracker to it is a retune.
+        let kick_onset = self.kick_onsets.step(flux(KICK, true, self))[0];
         let learned = self.learned.as_mut().map(|l| l.step(&self.log_mel));
         std::mem::swap(&mut self.log_mel, &mut self.prev_log_mel);
 
@@ -441,7 +464,8 @@ impl Analysis {
         for (i, (p, f)) in self.peaks.iter_mut().zip(fluxes).enumerate() {
             let source = [Source::Kick, Source::Snare, Source::Hats, Source::Mix][i];
             fired[i] = p.step(f);
-            if fired[i][0] && (learned.is_none() || source == Source::Mix) {
+            let on = if i == 0 { kick_onset } else { fired[i][0] };
+            if on && (learned.is_none() || source == Source::Mix) {
                 let o = &mut n.sources[source as usize].onsets;
                 *o = o.wrapping_add(1);
             }

@@ -1112,6 +1112,40 @@ fn kick_onsets_dont_depend_on_the_sample_rate() {
     }
 }
 
+/// A kick cut off mid-tone, as a gated or truncated one-shot is, gives one
+/// Kick onset at any pitch and either common rate: the cut splattered into
+/// the bands beside its pitch and fired again, 144–192 onsets for 96 kicks
+/// at 44.1 kHz depending on the pitch (#339).
+#[test]
+fn a_kick_cut_off_mid_tone_fires_once() {
+    for rate in [44_100.0, 48_000.0] {
+        for end in [40.0, 45.0, 50.0, 60.0] {
+            for cut in [0.15, 0.2] {
+                let (period, kicks) = (60.0 / 128.0, 96);
+                let mut samples = vec![0.0f32; ((kicks as f32 * period + 1.0) * rate) as usize];
+                for k in 0..kicks {
+                    let at = (k as f32 * period * rate) as usize;
+                    let mut ph = 0.0f32;
+                    for i in 0..(cut * rate) as usize {
+                        let tt = i as f32 / rate;
+                        ph += std::f32::consts::TAU * (end + 75.0 * (-tt / 0.03).exp()) / rate;
+                        samples[at + i] += 0.8 * ph.sin() * (-tt / 0.08).exp();
+                    }
+                }
+                let mut analysis = Analysis::new(rate);
+                for block in samples.chunks((rate / FPS) as usize) {
+                    analysis.push(block);
+                }
+                let n = analysis.snapshot().sources[Source::Kick as usize].onsets;
+                assert!(
+                    n.abs_diff(kicks) <= 2,
+                    "{rate} Hz, {end} Hz cut at {cut} s: {n} kick onsets for {kicks} kicks"
+                );
+            }
+        }
+    }
+}
+
 /// Seconds after `start` from which every downbeat is on one of `ones`.
 fn settled(r: &Run, ones: &[f32], start: f32) -> f32 {
     let on_one = |d: &f32| ones.iter().any(|o| (o - d).abs() < 0.04);
