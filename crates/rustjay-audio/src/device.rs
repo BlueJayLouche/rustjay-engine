@@ -271,6 +271,44 @@ mod tests {
         assert!(levels[Source::Mix as usize] > 0.1, "Mix level {levels:?}");
     }
 
+    /// A frame's audio was captured as long before it was published as the
+    /// queue still held then: the backlog puts `at` behind `stamped` (#338).
+    #[test]
+    fn a_backlog_puts_at_behind_stamped() {
+        let rate = 48_000;
+        let queue = Arc::new(ArrayQueue::new(rate * 2));
+        for _ in 0..rate * 2 {
+            let _ = queue.push(0.0);
+        }
+        let published = Arc::new(Mutex::new(None));
+        let running = Arc::new(AtomicBool::new(true));
+        let (_commands, rx) = std::sync::mpsc::channel();
+        // Held, so the thread publishes its first block and then stops.
+        let hold = published.lock().unwrap();
+        let thread = AnalysisThread {
+            sample_rate: rate as f32,
+            fft_size: 1024,
+            queue: Arc::clone(&queue),
+            running: Arc::clone(&running),
+            output: Arc::new(AudioOutput::new(1024)),
+            config: Arc::new(AudioConfig::new()),
+            published: Arc::clone(&published),
+            commands: rx,
+        }
+        .spawn()
+        .unwrap();
+        while queue.len() == rate * 2 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        running.store(false, Ordering::Release);
+        drop(hold);
+        thread.join().unwrap();
+        let p = published.lock().unwrap().expect("published");
+        let behind = (p.stamped - p.at).as_secs_f32();
+        // 2 s queued, less the first block (4096 samples, 85 ms).
+        assert!((1.8..=2.0).contains(&behind), "at is {behind} s behind");
+    }
+
     /// `AudioAnalyzer::set_model`, flipped while the analysis thread runs,
     /// switches it, both ways. On 3 s of fresh white noise the DSP's kick band
     /// fires while its means settle (22 times), and the model's kick head,
