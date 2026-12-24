@@ -15,13 +15,13 @@ pub use device::list_audio_devices;
 pub use fft::{DEFAULT_FFT_SIZE, FFT_SIZE_LABELS, FFT_SIZES};
 
 use crate::analysis::Command;
-use crate::device::{AnalysisThread, Published, build_stream};
+use crate::device::{AnalysisThread, Published, STREAM_ERRORS, build_stream};
 use crate::fft::{AudioConfig, AudioOutput};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crossbeam::queue::ArrayQueue;
 use rustjay_core::AudioState;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -31,7 +31,8 @@ use std::time::Duration;
 pub struct AudioAnalyzer {
     stream: Option<cpal::Stream>,
     running: Arc<AtomicBool>,
-    stream_error: Arc<AtomicBool>,
+    /// The input stream's last error, as a `device::STREAM_ERRORS` code (0: none).
+    stream_error: Arc<AtomicU8>,
     output: Arc<AudioOutput>,
     config: Arc<AudioConfig>,
     fft_size: usize,
@@ -55,11 +56,9 @@ struct Counters {
     onsets: [u32; 6],
 }
 
-/// A snapshot whose audio is older than this is a dead or stalled analysis
-/// thread's, and reads as stopped.
-///
-/// ponytail: the queue holds ~1 s, so a thread merely behind stays under it;
-/// a dead one's grid shows for up to a second.
+/// A snapshot published longer ago than this is a dead or stalled analysis
+/// thread's, and reads as stopped. A busy one publishes every frame, however
+/// far behind its audio (a full queue is a second behind).
 const STALE: Duration = Duration::from_secs(1);
 
 impl AudioAnalyzer {
@@ -67,7 +66,7 @@ impl AudioAnalyzer {
         Self {
             stream: None,
             running: Arc::new(AtomicBool::new(false)),
-            stream_error: Arc::new(AtomicBool::new(false)),
+            stream_error: Arc::new(AtomicU8::new(0)),
             output: Arc::new(AudioOutput::new(DEFAULT_FFT_SIZE)),
             config: Arc::new(AudioConfig::new()),
             fft_size: DEFAULT_FFT_SIZE,
@@ -82,8 +81,19 @@ impl AudioAnalyzer {
     }
 
     /// Returns `true` if the audio callback errored since last call; clears the flag.
+    /// Whether the input stream reported an error since the last call (and
+    /// clears it). It's logged here, on the caller's thread: the stream's
+    /// callback runs on the OS audio thread, where it can't (#342).
     pub fn take_stream_error(&self) -> bool {
-        self.stream_error.swap(false, Ordering::Relaxed)
+        let code = self.stream_error.swap(0, Ordering::Relaxed);
+        if code == 0 {
+            return false;
+        }
+        match STREAM_ERRORS.get(code as usize - 1) {
+            Some(kind) => log::warn!("[Audio] the input stream reported {kind:?}"),
+            None => log::warn!("[Audio] the input stream reported an unknown error"),
+        }
+        true
     }
 
     pub fn fft_size(&self) -> usize {
@@ -117,7 +127,7 @@ impl AudioAnalyzer {
         self.halt();
         self.running = Arc::new(AtomicBool::new(false));
         self.output = Arc::new(AudioOutput::new(self.fft_size));
-        self.stream_error = Arc::new(AtomicBool::new(false));
+        self.stream_error = Arc::new(AtomicU8::new(0));
         self.published = Arc::new(Mutex::new(None));
 
         let host = cpal::default_host();
@@ -263,10 +273,12 @@ impl AudioAnalyzer {
             let tempo = (audio.tap_times.len() >= rustjay_core::tap::MIN_TAPS).then_some(audio.bpm);
             self.command(Command::Tap(tempo));
         }
-        let fresh = |p: &Published| p.at.elapsed() < STALE;
+        let fresh = |p: &Published| p.stamped.elapsed() < STALE;
         let Some(p) = self.published.lock().ok().and_then(|p| *p).filter(fresh) else {
             // Stopped, not started yet, or the thread died: no beat, no grid;
-            // the tempo stays.
+            // the tempo stays. No bands either, as `stop` does (a dead thread
+            // left them as they were).
+            self.output.reset();
             // No level either, as `stop` zeroes the bands (the onset counts
             // stay: they only ever count up).
             audio.beat = false;
@@ -385,11 +397,18 @@ mod tests {
         *a.published.lock().unwrap() = Some(Published {
             snapshot,
             at: Instant::now(),
+            stamped: Instant::now(),
         });
     }
 
+    /// Published now, its audio captured at `at`.
     fn publish_at(a: &AudioAnalyzer, snapshot: Snapshot, at: Instant) {
-        *a.published.lock().unwrap() = Some(Published { snapshot, at });
+        let stamped = Instant::now();
+        *a.published.lock().unwrap() = Some(Published {
+            snapshot,
+            at,
+            stamped,
+        });
     }
 
     /// The phase is projected from when the frame's audio was captured to
@@ -435,7 +454,9 @@ mod tests {
             },
             ..Snapshot::default()
         };
-        snapshot.sources[0].onsets = 900;
+        for (i, s) in snapshot.sources.iter_mut().enumerate() {
+            s.onsets = 900 + i as u32;
+        }
         publish_at(&a, snapshot, Instant::now());
         a.read_grid(&mut audio);
         assert_eq!((audio.beats, audio.source_onsets[0]), (500, 900));
@@ -452,10 +473,8 @@ mod tests {
         publish_at(&a, fresh, Instant::now());
         a.read_grid(&mut audio);
         assert!(!audio.beat, "a restart isn't a beat");
-        assert_eq!(
-            (audio.beats, audio.downbeats, audio.source_onsets[0]),
-            (500, 125, 900)
-        );
+        assert_eq!((audio.beats, audio.downbeats), (500, 125));
+        assert_eq!(audio.source_onsets, [900, 901, 902, 903, 904, 905]);
         fresh.grid.beats = 1;
         fresh.sources[0].onsets = 1;
         publish_at(&a, fresh, Instant::now());
@@ -463,14 +482,44 @@ mod tests {
         assert!(audio.beat);
         assert_eq!((audio.beats, audio.source_onsets[0]), (501, 901));
 
+        // A busy thread: its audio a full queue (a second) behind, but
+        // published now. It's alive.
         fresh.grid.beats = 2;
-        publish_at(&a, fresh, Instant::now() - 2 * STALE);
+        publish_at(&a, fresh, Instant::now() - STALE);
+        a.read_grid(&mut audio);
+        assert!(audio.beat && audio.tempo_confidence > 0.0, "a busy thread");
+
+        // A dead one: nothing published for longer than STALE. Its bands go too.
+        a.output.fft[0].store(0.5f32.to_bits(), Ordering::Relaxed);
+        let long_ago = Instant::now() - 2 * STALE;
+        fresh.grid.beats = 3;
+        *a.published.lock().unwrap() = Some(Published {
+            snapshot: fresh,
+            at: long_ago,
+            stamped: long_ago,
+        });
         a.read_grid(&mut audio);
         assert!(
             !audio.beat && audio.tempo_confidence == 0.0,
             "a dead thread's snapshot: {} {}",
             audio.beat,
             audio.tempo_confidence
+        );
+        assert_eq!(a.get_fft()[0], 0.0, "a dead thread's bands");
+    }
+
+    /// The stream's error is taken once, with its kind (logged there).
+    #[test]
+    fn a_stream_error_is_taken_once() {
+        let a = AudioAnalyzer::new();
+        assert!(!a.take_stream_error());
+        a.stream_error
+            .store(device::error_code(cpal::ErrorKind::Xrun), Ordering::Relaxed);
+        assert!(a.take_stream_error());
+        assert!(!a.take_stream_error(), "taken");
+        assert_eq!(
+            STREAM_ERRORS[device::error_code(cpal::ErrorKind::Xrun) as usize - 1],
+            cpal::ErrorKind::Xrun
         );
     }
 

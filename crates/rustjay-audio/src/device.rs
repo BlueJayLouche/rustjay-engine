@@ -12,7 +12,7 @@ use cpal::{FromSample, SizedSample};
 use crossbeam::queue::ArrayQueue;
 use realfft::RealFftPlanner;
 use rustfft::num_complex::Complex;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -28,12 +28,43 @@ pub fn list_audio_devices() -> Vec<String> {
     }
 }
 
-/// The analysis's latest snapshot, and when the audio of its last frame was
-/// captured, so a reader can project the beat phase to now.
+/// The analysis's latest snapshot, when the audio of its last frame was
+/// captured (so a reader can project the beat phase to now), and when it was
+/// published (so a reader can tell a dead thread's from a busy one's).
 #[derive(Clone, Copy)]
 pub(crate) struct Published {
     pub snapshot: Snapshot,
     pub at: Instant,
+    pub stamped: Instant,
+}
+
+/// cpal's error kinds, by code: the error callback stores one's index + 1
+/// (0 is none), with no lock or allocation on the OS audio thread.
+pub(crate) const STREAM_ERRORS: [cpal::ErrorKind; 14] = {
+    use cpal::ErrorKind as K;
+    [
+        K::DeviceBusy,
+        K::DeviceChanged,
+        K::DeviceNotAvailable,
+        K::HostUnavailable,
+        K::InvalidInput,
+        K::PermissionDenied,
+        K::RealtimeDenied,
+        K::ResourceExhausted,
+        K::StreamInvalidated,
+        K::UnsupportedConfig,
+        K::UnsupportedOperation,
+        K::Xrun,
+        K::BackendError,
+        K::Other,
+    ]
+};
+
+pub(crate) fn error_code(kind: cpal::ErrorKind) -> u8 {
+    STREAM_ERRORS
+        .iter()
+        .position(|k| *k == kind)
+        .map_or(u8::MAX, |i| i as u8 + 1)
 }
 
 /// The input stream: downmix to mono and queue. A full queue drops the
@@ -44,7 +75,7 @@ pub(crate) fn build_stream<T>(
     queue: Arc<ArrayQueue<f32>>,
     dropped: Arc<AtomicU32>,
     running: Arc<AtomicBool>,
-    stream_error: Arc<AtomicBool>,
+    stream_error: Arc<AtomicU8>,
 ) -> anyhow::Result<cpal::Stream>
 where
     T: SizedSample,
@@ -65,9 +96,10 @@ where
                 }
             }
         },
-        // Only the flag: cpal can call this on the OS audio thread (CoreAudio's
-        // IO thread), where logging can lock and allocate. The reader logs.
-        move |_| stream_error.store(true, Ordering::Relaxed),
+        // Only the kind's code: cpal can call this on the OS audio thread
+        // (CoreAudio's IO thread), where logging can lock and allocate.
+        // `AudioAnalyzer::take_stream_error` logs it.
+        move |err| stream_error.store(error_code(err.kind()), Ordering::Relaxed),
         None,
     )?;
     Ok(stream)
@@ -178,6 +210,7 @@ impl AnalysisThread {
                 let published = Published {
                     snapshot: *analysis.snapshot(),
                     at: now.checked_sub(behind).unwrap_or(now),
+                    stamped: now,
                 };
                 if let Ok(mut p) = self.published.lock() {
                     *p = Some(published);

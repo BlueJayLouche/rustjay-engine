@@ -85,10 +85,12 @@ impl<P: EffectPlugin> App<P> {
         let Some(analyzer) = self.audio_analyzer.as_ref() else {
             return;
         };
-        if !analyzer.take_stream_error()
-            || self
-                .last_audio_reconnect_attempt
-                .is_some_and(|t| t.elapsed() < AUDIO_RECONNECT_INTERVAL)
+        // The interval first: taking the error inside it would drop it, with
+        // no retry once the interval is over.
+        if self
+            .last_audio_reconnect_attempt
+            .is_some_and(|t| t.elapsed() < AUDIO_RECONNECT_INTERVAL)
+            || !analyzer.take_stream_error()
         {
             return;
         }
