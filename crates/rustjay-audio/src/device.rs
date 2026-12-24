@@ -263,6 +263,7 @@ mod tests {
         .spawn()
         .unwrap();
         while !queue.is_empty() {
+            assert!(!thread.is_finished(), "the analysis thread died");
             std::thread::sleep(Duration::from_millis(5));
         }
         running.store(false, Ordering::Release);
@@ -302,6 +303,7 @@ mod tests {
         .spawn()
         .unwrap();
         while queue.len() == rate * 2 {
+            assert!(!thread.is_finished(), "the analysis thread died");
             std::thread::sleep(Duration::from_millis(1));
         }
         running.store(false, Ordering::Release);
@@ -443,6 +445,7 @@ mod tests {
                 let _ = queue.push(0.0);
             }
             while published.lock().unwrap().is_none() {
+                assert!(!thread.is_finished(), "the analysis thread died");
                 std::thread::sleep(Duration::from_millis(1));
             }
             analyzer.set_onset_model(to);
@@ -452,6 +455,7 @@ mod tests {
                 let _ = queue.push(0.1 * ((seed >> 8) as f32 / (1 << 23) as f32 - 1.0));
             }
             while !queue.is_empty() {
+                assert!(!thread.is_finished(), "the analysis thread died");
                 std::thread::sleep(Duration::from_millis(5));
             }
             running.store(false, Ordering::Release);
