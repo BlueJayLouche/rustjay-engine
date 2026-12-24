@@ -769,6 +769,8 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
             let mut state = shared_state.lock().unwrap_or_else(|e| e.into_inner());
             analyzer.set_amplitude(state.audio.amplitude);
             analyzer.set_smoothing(state.audio.smoothing);
+            // Taking it logs it; the Pi doesn't reconnect.
+            let _ = analyzer.take_stream_error();
             analyzer.set_model(state.audio.model);
             if state.audio.enabled {
                 state.audio.fft = fft;

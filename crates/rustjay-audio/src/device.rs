@@ -12,7 +12,7 @@ use cpal::{FromSample, SizedSample};
 use crossbeam::queue::ArrayQueue;
 use realfft::RealFftPlanner;
 use rustfft::num_complex::Complex;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -28,12 +28,43 @@ pub fn list_audio_devices() -> Vec<String> {
     }
 }
 
-/// The analysis's latest snapshot, and when the audio of its last frame was
-/// captured, so a reader can project the beat phase to now.
+/// The analysis's latest snapshot, when the audio of its last frame was
+/// captured (so a reader can project the beat phase to now), and when it was
+/// published (so a reader can tell a dead thread's from a busy one's).
 #[derive(Clone, Copy)]
 pub(crate) struct Published {
     pub snapshot: Snapshot,
     pub at: Instant,
+    pub stamped: Instant,
+}
+
+/// cpal's error kinds, by code: the error callback stores one's index + 1
+/// (0 is none), with no lock or allocation on the OS audio thread.
+pub(crate) const STREAM_ERRORS: [cpal::ErrorKind; 14] = {
+    use cpal::ErrorKind as K;
+    [
+        K::DeviceBusy,
+        K::DeviceChanged,
+        K::DeviceNotAvailable,
+        K::HostUnavailable,
+        K::InvalidInput,
+        K::PermissionDenied,
+        K::RealtimeDenied,
+        K::ResourceExhausted,
+        K::StreamInvalidated,
+        K::UnsupportedConfig,
+        K::UnsupportedOperation,
+        K::Xrun,
+        K::BackendError,
+        K::Other,
+    ]
+};
+
+pub(crate) fn error_code(kind: cpal::ErrorKind) -> u8 {
+    STREAM_ERRORS
+        .iter()
+        .position(|k| *k == kind)
+        .map_or(u8::MAX, |i| i as u8 + 1)
 }
 
 /// The input stream: downmix to mono and queue. A full queue drops the
@@ -44,7 +75,7 @@ pub(crate) fn build_stream<T>(
     queue: Arc<ArrayQueue<f32>>,
     dropped: Arc<AtomicU32>,
     running: Arc<AtomicBool>,
-    stream_error: Arc<AtomicBool>,
+    stream_error: Arc<AtomicU8>,
 ) -> anyhow::Result<cpal::Stream>
 where
     T: SizedSample,
@@ -65,13 +96,27 @@ where
                 }
             }
         },
-        move |err| {
-            log::error!("Audio stream error: {}", err);
-            stream_error.store(true, Ordering::Relaxed);
-        },
+        // Only the kind's code: cpal can call this on the OS audio thread
+        // (CoreAudio's IO thread), where logging can lock and allocate.
+        // `AudioAnalyzer::take_stream_error` logs it.
+        move |err| stream_error.store(error_code(err.kind()), Ordering::Relaxed),
         None,
     )?;
     Ok(stream)
+}
+
+/// A sample the analysis can take: a driver glitch or a broken virtual device
+/// can send NaN, inf or huge values, which latched the bands' smoothing and
+/// the levels' running peak (#341).
+///
+/// ponytail: ±16 is 24 dB over full scale, more than any real input reaches;
+/// louder is clipped there, not rejected.
+fn sane(s: f32) -> f32 {
+    if s.is_finite() {
+        s.clamp(-16.0, 16.0)
+    } else {
+        0.0
+    }
 }
 
 /// Everything the analysis thread owns, moved onto it.
@@ -126,7 +171,7 @@ impl AnalysisThread {
             block.clear();
             while block.len() < block.capacity() {
                 match self.queue.pop() {
-                    Some(s) => block.push(s),
+                    Some(s) => block.push(sane(s)),
                     None => break,
                 }
             }
@@ -165,6 +210,7 @@ impl AnalysisThread {
                 let published = Published {
                     snapshot: *analysis.snapshot(),
                     at: now.checked_sub(behind).unwrap_or(now),
+                    stamped: now,
                 };
                 if let Ok(mut p) = self.published.lock() {
                     *p = Some(published);
@@ -178,6 +224,52 @@ impl AnalysisThread {
 mod tests {
     use super::*;
     use crate::analysis::Source;
+
+    /// One NaN, inf or ~1e20 sample from a broken driver: the bands, the
+    /// volume and the levels stay finite, and the Mix level comes back (#341).
+    #[test]
+    fn hostile_samples_dont_latch_the_analysis() {
+        let rate = 48_000;
+        let queue = Arc::new(ArrayQueue::new(rate * 4));
+        let output = Arc::new(AudioOutput::new(1024));
+        let published = Arc::new(Mutex::new(None));
+        let running = Arc::new(AtomicBool::new(true));
+        let (_commands, rx) = std::sync::mpsc::channel();
+        let mut seed = 1u32;
+        for i in 0..rate * 4 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let noise = 0.1 * ((seed >> 8) as f32 / (1 << 23) as f32 - 1.0);
+            let _ = queue.push(match i {
+                48_000 => f32::NAN,
+                72_000 => f32::INFINITY,
+                96_000 => 1e20,
+                _ => noise,
+            });
+        }
+        let thread = AnalysisThread {
+            sample_rate: rate as f32,
+            fft_size: 1024,
+            queue: Arc::clone(&queue),
+            running: Arc::clone(&running),
+            output: Arc::clone(&output),
+            config: Arc::new(AudioConfig::new()),
+            published: Arc::clone(&published),
+            commands: rx,
+        }
+        .spawn()
+        .unwrap();
+        while !queue.is_empty() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        running.store(false, Ordering::Release);
+        thread.join().unwrap();
+        let volume = f32::from_bits(output.volume.load(Ordering::Relaxed));
+        assert!(volume.is_finite(), "volume {volume}");
+        let p = published.lock().unwrap().expect("published");
+        let levels = p.snapshot.sources.map(|s| s.level);
+        assert!(levels.iter().all(|l| l.is_finite()), "{levels:?}");
+        assert!(levels[Source::Mix as usize] > 0.1, "Mix level {levels:?}");
+    }
 
     /// `AudioAnalyzer::set_model`, flipped while the analysis thread runs,
     /// switches it, both ways. On 3 s of fresh white noise the DSP's kick band
