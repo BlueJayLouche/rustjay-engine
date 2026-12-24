@@ -367,8 +367,10 @@ mod tests {
             .spawn()
             .unwrap();
             let frame = || published.lock().unwrap().map(|p| p.snapshot.frame);
+            let alive = || assert!(!thread.is_finished(), "the analysis thread died");
             let wait_past = |f: Option<u64>| {
                 while frame() <= f {
+                    alive();
                     std::thread::sleep(Duration::from_millis(1));
                 }
             };
@@ -386,10 +388,12 @@ mod tests {
             wait_past(first);
             for &s in &kicks {
                 while queue.push(s).is_err() {
+                    alive();
                     std::thread::sleep(Duration::from_millis(1));
                 }
             }
             while !queue.is_empty() {
+                alive();
                 std::thread::sleep(Duration::from_millis(5));
             }
             running.store(false, Ordering::Release);
@@ -397,8 +401,8 @@ mod tests {
             let grid = published.lock().unwrap().expect("published").snapshot.grid;
             let stayed = offline(from, from, from);
             let switched = [offline(from, from, to), offline(from, to, to)];
-            assert_ne!(
-                switched[0], stayed,
+            assert!(
+                !switched.contains(&stayed),
                 "the kicks don't tell the trackers apart"
             );
             assert!(

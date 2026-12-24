@@ -91,7 +91,8 @@ pub(crate) struct AppSettings {
     pub audio_model: bool,
     /// Onsets from the learned model. Configs from before it load as
     /// `audio_model` was: the beat model used to switch the onsets too.
-    #[serde(default)]
+    /// Never written as `null`, which a plain bool can't read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_onset_model: Option<bool>,
     #[serde(default = "default_fft_size")]
     pub audio_fft_size: usize,
@@ -498,16 +499,24 @@ mod tests {
             "the beat model's onsets carry over"
         );
 
-        let mut state = EngineState::new();
-        state.audio.model = true;
-        state.audio.onset_model = true;
-        let saved = serde_json::to_string(&AppSettings::from_state(&state)).unwrap();
-        let mut loaded = EngineState::new();
-        serde_json::from_str::<AppSettings>(&saved)
-            .unwrap()
-            .apply_to_state(&mut loaded, false);
-        assert!(loaded.audio.model);
-        assert!(loaded.audio.onset_model);
+        for (model, onset_model) in [(true, true), (true, false), (false, true)] {
+            let mut state = EngineState::new();
+            state.audio.model = model;
+            state.audio.onset_model = onset_model;
+            let saved = serde_json::to_string(&AppSettings::from_state(&state)).unwrap();
+            let mut loaded = EngineState::new();
+            serde_json::from_str::<AppSettings>(&saved)
+                .unwrap()
+                .apply_to_state(&mut loaded, false);
+            assert_eq!(
+                (loaded.audio.model, loaded.audio.onset_model),
+                (model, onset_model),
+                "saved and loaded"
+            );
+        }
+        // Never `null`: the field's first form, a plain bool, can't read it.
+        let unsaved = serde_json::to_value(AppSettings::default()).unwrap();
+        assert!(unsaved.get("audio_onset_model").is_none(), "{unsaved}");
     }
 
     #[test]
