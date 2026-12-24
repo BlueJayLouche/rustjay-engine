@@ -195,6 +195,8 @@ pub(crate) struct Tracker {
     conf: f32,
     held: Option<f32>,
     manual: bool,
+    /// The held tempo's octave came from ×2 / ÷2: the music can't undo it.
+    octave_by_hand: bool,
     /// The lock came from a tap: it lets go when the music drifts from it.
     tapped: bool,
     /// The last eight beats of a tapped lock, newest in bit 0: 1 where the
@@ -250,6 +252,7 @@ impl Tracker {
             conf: 0.0,
             held: None,
             manual: false,
+            octave_by_hand: false,
             tapped: false,
             drift: 0,
             lock_since: None,
@@ -411,6 +414,7 @@ impl Tracker {
                     bpm / 2.0
                 };
                 if (BPM_MIN / 2.0..=BPM_MAX * 2.0).contains(&t) {
+                    self.octave_by_hand = true;
                     self.held = Some(t);
                     self.set_tau(t);
                 }
@@ -609,7 +613,12 @@ impl Tracker {
         match self.held {
             Some(h) => {
                 let (folded, ratio) = fold(est, h);
-                if (folded / h - 1.0).abs() < AGREE {
+                // Twice the tracker's own hold is a disagreement: a half-time
+                // intro locks 63, and the drop's 126 folds onto it until the
+                // next track (#387). Not half: a breakdown reads slow, and
+                // would drag 120 to 60. Nor twice one halved by hand.
+                let octave = ratio == 2.0 && !self.octave_by_hand;
+                if (folded / h - 1.0).abs() < AGREE && !octave {
                     self.relock_since = None;
                     if ratio == 1.0 {
                         self.held = Some(h + (est - h) * 0.05);
@@ -617,6 +626,7 @@ impl Tracker {
                 } else if self.conf >= LOCK_CONF {
                     let since = *self.relock_since.get_or_insert(now);
                     if now - since >= RELOCK_FRAMES {
+                        self.octave_by_hand = false;
                         self.held = Some(est);
                         self.relock_since = None;
                     }
@@ -627,6 +637,7 @@ impl Tracker {
             None if self.conf >= LOCK_CONF => {
                 let since = *self.lock_since.get_or_insert(now);
                 if now - since >= LOCK_FRAMES {
+                    self.octave_by_hand = false;
                     self.held = Some(est);
                     self.lock_since = None;
                 }

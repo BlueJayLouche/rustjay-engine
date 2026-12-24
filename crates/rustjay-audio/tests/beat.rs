@@ -388,8 +388,8 @@ fn every_tempo_from_60_to_200_on_every_pattern() {
     // A ratchet: these fail today (#344: the busy bassline repeats as well
     // at a wrong level as the claps at the beat), nothing else may, and one
     // that passes comes off the list.
-    const KNOWN: [f32; 13] = [
-        120.0, 130.0, 137.5, 170.0, 175.0, 180.0, 182.5, 185.0, 190.0, 192.5, 195.0, 197.5, 200.0,
+    const KNOWN: [f32; 9] = [
+        175.0, 180.0, 182.5, 185.0, 190.0, 192.5, 195.0, 197.5, 200.0,
     ];
     let results: Vec<_> = std::thread::scope(|scope| {
         let runs: Vec<_> = cases
@@ -1057,6 +1057,33 @@ fn a_lock_by_hand_holds_and_unlock_follows_again() {
         (g.bpm - 128.0).abs() < 1.0 && !g.hand_locked,
         "unlocked, back to the music: {g:?}"
     );
+}
+
+#[test]
+fn a_tempo_held_an_octave_off_moves_and_a_halving_by_hand_stays() {
+    // A half-time intro locks the grid at 63. The drop's kick on every beat
+    // at 126 moves it, not folds onto the hold until the next track (#387).
+    let s = song(&[(63.0, 8, FULL), (126.0, 32, FULL)], 0.5);
+    let r = run(&s.samples);
+    let intro = grid_at(&r, s.starts[1] - 0.5);
+    assert!(
+        intro.locked && (intro.bpm - 63.0).abs() < 1.0,
+        "the intro holds 63: {intro:?}"
+    );
+    let drop = grid_at(&r, s.starts[1] + 20.0);
+    assert!(
+        (drop.bpm - 126.0).abs() < 1.0,
+        "20 s into the drop {}",
+        drop.bpm
+    );
+    // Halved by hand, the same music stays halved.
+    let s = song(&[(126.0, 48, FULL)], 0.5);
+    let cut = (16.0 * 4.0 * 60.0 / 126.0 * SR) as usize;
+    let mut r = run(&s.samples[..cut]);
+    r.analysis.command(Command::Half);
+    feed(&mut r, &s.samples[cut..]);
+    let g = r.analysis.snapshot().grid;
+    assert!((g.bpm - 63.0).abs() < 1.0, "a ÷2 by hand holds: {g:?}");
 }
 
 #[test]
