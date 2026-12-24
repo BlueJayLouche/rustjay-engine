@@ -3,9 +3,9 @@
 //! [`Analysis::set_activation`], which loads the model), so tests, offline
 //! evaluation and the audio thread all drive the same code.
 //!
-//! Frames are 1024 samples (Hann) every `sample_rate / 100` samples, whatever
-//! the rate. Features are 80 log-mel bands, `ln(1 + mel(|X|))`, with the
-//! filterbank built for the actual rate. The beat activation is spectral flux
+//! Frames are 21–32 ms (Hann; 1024 samples at 44.1 and 48 kHz) every
+//! `sample_rate / 100` samples, whatever the rate. Features are 80 log-mel
+//! bands, `ln(1 + mel(|X|))`, with the filterbank built for the actual rate. The beat activation is spectral flux
 //! (the rise in each band, summed): full-band plus the kick band, each over
 //! its own running mean, so it reads the same at any volume. Or, with
 //! [`Activation::Model`], the learned model's heads ([`crate::model`]), each
@@ -21,7 +21,21 @@ use crate::model::{HEADS, Head, Model};
 use crate::tracker::Tracker;
 pub use crate::tracker::{Command, FPS, Grid};
 
-const WIN: usize = 1024;
+/// The frame at 44.1 and 48 kHz, what the model was trained on; the mel
+/// magnitudes are scaled as if every frame were this long.
+const WIN_48K: usize = 1024;
+
+/// The frame length for `sample_rate`: 1024 samples scaled to the rate, up
+/// to a power of two, so 21–32 ms (1024 at 44.1 and 48 kHz, as before; 4096
+/// at 176.4 and 192). A fixed 1024 was 5.3 ms at 192 kHz, shorter than a
+/// cycle of a kick, so the kick band followed the waveform and fired through
+/// its tail (#363).
+fn window_len(sample_rate: f32) -> usize {
+    let samples = WIN_48K as f32 * sample_rate / 48_000.0;
+    // Clamped first: an infinite or huge rate mustn't overflow the shift.
+    let exp = samples.clamp(64.0, 8192.0).log2().ceil() as u32;
+    1 << exp.min(13)
+}
 const MEL_BANDS: usize = 80;
 const MEL_LO: f32 = 30.0;
 const MEL_HI: f32 = 17_000.0;
@@ -215,6 +229,10 @@ const OTHER: Group = Group {
 
 pub struct Analysis {
     hop: usize,
+    /// The frame length ([`window_len`]).
+    win: usize,
+    /// Scales the spectrum's magnitudes to what a `WIN_48K` frame gives.
+    norm: f32,
     ring: Vec<f32>,
     pos: usize,
     since_hop: usize,
@@ -251,9 +269,10 @@ pub struct Analysis {
 impl Analysis {
     pub fn new(sample_rate: f32) -> Self {
         let mut planner = RealFftPlanner::<f32>::new();
-        let fft = planner.plan_fft_forward(WIN);
+        let win = window_len(sample_rate);
+        let fft = planner.plan_fft_forward(win);
         let scratch = fft.make_scratch_vec();
-        let (mel, centers) = mel_bank(sample_rate);
+        let (mel, centers) = mel_bank(sample_rate, win);
         let floor = |g: Group| {
             0.05 * centers
                 .iter()
@@ -280,15 +299,17 @@ impl Analysis {
         ];
         Self {
             hop: ((sample_rate / FPS).round() as usize).max(1),
-            ring: vec![0.0; WIN],
+            win,
+            norm: WIN_48K as f32 / win as f32,
+            ring: vec![0.0; win],
             pos: 0,
             since_hop: 0,
-            window: (0..WIN)
-                .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / WIN as f32).cos())
+            window: (0..win)
+                .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / win as f32).cos())
                 .collect(),
             fft,
-            frame_buf: vec![0.0; WIN],
-            spectrum: vec![Complex::new(0.0, 0.0); WIN / 2 + 1],
+            frame_buf: vec![0.0; win],
+            spectrum: vec![Complex::new(0.0, 0.0); win / 2 + 1],
             scratch,
             mel,
             centers,
@@ -315,7 +336,7 @@ impl Analysis {
         let mut frames = 0;
         for &s in samples {
             self.ring[self.pos] = s;
-            self.pos = (self.pos + 1) % WIN;
+            self.pos = (self.pos + 1) % self.win;
             self.since_hop += 1;
             if self.since_hop == self.hop {
                 self.since_hop = 0;
@@ -369,12 +390,12 @@ impl Analysis {
     fn analyse(&mut self) {
         // `pos` is the oldest sample.
         let mut energy = 0.0;
-        for i in 0..WIN {
-            let s = self.ring[(self.pos + i) % WIN];
+        for i in 0..self.win {
+            let s = self.ring[(self.pos + i) % self.win];
             energy += s * s;
             self.frame_buf[i] = s * self.window[i];
         }
-        let rms = (energy / WIN as f32).sqrt();
+        let rms = (energy / self.win as f32).sqrt();
         let silent = rms < SILENCE_RMS;
         if self
             .fft
@@ -388,7 +409,8 @@ impl Analysis {
                 .iter()
                 .zip(&self.spectrum[*start..])
                 .map(|(w, c)| w * c.norm())
-                .sum();
+                .sum::<f32>()
+                * self.norm;
             self.mel_lin[b] = e;
             self.log_mel[b] = e.ln_1p();
         }
@@ -555,19 +577,19 @@ impl Analysis {
 
 /// Triangular mel filters over the FFT bins for this sample rate, and their
 /// centre frequencies. A band narrower than a bin takes its nearest bin.
-fn mel_bank(sample_rate: f32) -> (Vec<(usize, Vec<f32>)>, Vec<f32>) {
+fn mel_bank(sample_rate: f32, win: usize) -> (Vec<(usize, Vec<f32>)>, Vec<f32>) {
     let to_mel = |f: f32| 2595.0 * (1.0 + f / 700.0).log10();
     let to_hz = |m: f32| 700.0 * (10f32.powf(m / 2595.0) - 1.0);
     let (lo, hi) = (to_mel(MEL_LO), to_mel(MEL_HI.min(sample_rate / 2.0)));
     let edges: Vec<f32> = (0..MEL_BANDS + 2)
         .map(|i| to_hz(lo + (hi - lo) * i as f32 / (MEL_BANDS + 1) as f32))
         .collect();
-    let bin_hz = sample_rate / WIN as f32;
+    let bin_hz = sample_rate / win as f32;
     let filters = (0..MEL_BANDS)
         .map(|b| {
             let (l, c, r) = (edges[b], edges[b + 1], edges[b + 2]);
             let first = (l / bin_hz).ceil() as usize;
-            let last = ((r / bin_hz).floor() as usize).min(WIN / 2);
+            let last = ((r / bin_hz).floor() as usize).min(win / 2);
             let w: Vec<f32> = (first..=last)
                 .map(|k| {
                     let f = k as f32 * bin_hz;
@@ -582,7 +604,7 @@ fn mel_bank(sample_rate: f32) -> (Vec<(usize, Vec<f32>)>, Vec<f32>) {
             if w.iter().any(|&x| x > 0.0) {
                 (first, w)
             } else {
-                (((c / bin_hz).round() as usize).min(WIN / 2), vec![1.0])
+                (((c / bin_hz).round() as usize).min(win / 2), vec![1.0])
             }
         })
         .collect();
