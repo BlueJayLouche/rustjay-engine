@@ -1327,9 +1327,12 @@ fn a_tap_beats_back_folds_without_a_burst() {
             "{beats} beats after a tap {ago} back"
         );
     }
-    let (_, _, next) = after(None, 20.0);
-    assert!(
-        next.is_some_and(|f| (f - tau).abs() <= 2.0),
-        "no tempo: the next beat {next:?} frames after the tap, not {tau}"
-    );
+    // Read before its audio (ahead of the analysis) too.
+    for ago in [20.0, -10.0] {
+        let (_, _, next) = after(None, ago);
+        assert!(
+            next.is_some_and(|f| (f - tau).abs() <= 2.0),
+            "no tempo, {ago} frames back: the next beat {next:?} frames after the tap, not {tau}"
+        );
+    }
 }
