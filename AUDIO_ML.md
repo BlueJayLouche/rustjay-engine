@@ -37,7 +37,7 @@ algorithm here is reimplemented from the published papers.
 | 8 | New signals reach shows through `AudioTrigger.source` (a stem's onset; the steady clock's beat; the audio tracker's downbeat while it's the clock), a new `ModulationSource::AudioStem`, and `stable_beat_phase()` (decided 2026-12-24; a preset using `AudioStem` doesn't load on releases before it) | Smallest change to the existing modulation surface |
 | 9 | Eval on renders with exact labels + a few real tracks by eye | A beatgrid is approximate; notes are exact |
 | 10 | Renders train **and** eval, with a strict hold-out | Targets the Slakh dance-music gap without grading our own homework |
-| 11 | A ~21 ms window (1024 samples at 44.1 and 48 kHz, scaled to the nearest power of two elsewhere: #339), 100 fps at any rate, mel bank built per rate, no resampler; `visual_latency_ms` shifts predictions only | ~15 ms onset latency instead of ~30 ms; a fixed 1024 was 5 ms at 192 kHz, shorter than a kick's cycle |
+| 11 | A 21–32 ms window (1024 samples at 44.1 and 48 kHz, scaled to the rate and up to a power of two elsewhere: #363), 100 fps at any rate, mel bank built per rate, no resampler; `visual_latency_ms` shifts predictions only | ~15 ms onset latency instead of ~30 ms; a fixed 1024 was 5 ms at 192 kHz, shorter than a kick's cycle |
 | 12 | Heads and layers as in [Model](#model) | Fixes the Rust layer vocabulary before training |
 | 13 | New repo `rustjay-audio-model`; the engine gets two artefacts | Keeps Python and 150 GB out of engine CI |
 | 14 | M0 (DSP core) ships alone, before ML | Fixes today's detector and sets the baseline |
@@ -52,7 +52,7 @@ algorithm here is reimplemented from the published papers.
 ```
 cpal callback ── downmix → ArrayQueue<f32> (~1 s; full = drop + count) ──▶ analysis thread
   core (pure, &[f32] in, no threads, no cpal):
-    frames: ~21 ms Hann (1024 at 44.1/48 kHz), hop = sr/100
+    frames: 21–32 ms Hann (1024 at 44.1/48 kHz), hop = sr/100
     → features: 80 log-mel (bank built for the device rate) + positive diff
     → activation: Model (default once it wins) | Flux (DSP)
     → tracker: ACF tempo + harmonic histogram → CBSS phase → bar/downbeat → lock/flywheel

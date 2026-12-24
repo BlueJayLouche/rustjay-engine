@@ -1062,13 +1062,15 @@ fn a_tap_keeps_running_through_silence() {
     assert!(g.bpm == 120.0 && g.confidence == 1.0, "{g:?}");
 }
 
-/// A kick's onsets don't depend on the device's rate (#339): one per kick,
-/// on the kick, at every common rate. The kick decays to silence; the suite's
-/// own is cut off at 150 ms, and that cut is a click the band rightly hears.
+/// A kick that decays to silence gives one onset, on the kick, at every
+/// common rate: the frame is 21–32 ms at each, where a fixed 1024 samples was
+/// 5 ms at 192 kHz and fired through the kick's tail (#363). A kick cut off
+/// mid-tone still double-fires on some pitches at any rate (#339).
 #[test]
 fn kick_onsets_dont_depend_on_the_sample_rate() {
     for rate in [
-        22_050.0, 44_100.0, 48_000.0, 88_200.0, 96_000.0, 176_400.0, 192_000.0,
+        8_000.0, 16_000.0, 22_050.0, 32_000.0, 44_100.0, 48_000.0, 88_200.0, 96_000.0, 176_400.0,
+        192_000.0,
     ] {
         let (period, kicks) = (60.0 / 128.0, 96);
         let mut samples = vec![0.0f32; ((kicks as f32 * period + 1.0) * rate) as usize];

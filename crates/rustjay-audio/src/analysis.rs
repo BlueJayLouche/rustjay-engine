@@ -3,9 +3,9 @@
 //! [`Analysis::set_activation`], which loads the model), so tests, offline
 //! evaluation and the audio thread all drive the same code.
 //!
-//! Frames are about 21 ms (Hann; 1024 samples at 44.1 and 48 kHz, see
-//! [`window_len`]) every `sample_rate / 100` samples, whatever the rate. Features are 80 log-mel bands, `ln(1 + mel(|X|))`, with the
-//! filterbank built for the actual rate. The beat activation is spectral flux
+//! Frames are 21–32 ms (Hann; 1024 samples at 44.1 and 48 kHz) every
+//! `sample_rate / 100` samples, whatever the rate. Features are 80 log-mel
+//! bands, `ln(1 + mel(|X|))`, with the filterbank built for the actual rate. The beat activation is spectral flux
 //! (the rise in each band, summed): full-band plus the kick band, each over
 //! its own running mean, so it reads the same at any volume. Or, with
 //! [`Activation::Model`], the learned model's heads ([`crate::model`]), each
@@ -25,13 +25,16 @@ pub use crate::tracker::{Command, FPS, Grid};
 /// magnitudes are scaled as if every frame were this long.
 const WIN_48K: usize = 1024;
 
-/// The frame length for `sample_rate`: about 21 ms, a power of two. A fixed
-/// 1024 samples was 5.3 ms at 192 kHz, shorter than a cycle of a kick, so the
-/// kick band followed the waveform and fired through its tail, and 46 ms at
-/// 22.05 kHz (#339). 1024 at 44.1 and 48 kHz, as before.
-pub fn window_len(sample_rate: f32) -> usize {
+/// The frame length for `sample_rate`: 1024 samples scaled to the rate, up
+/// to a power of two, so 21–32 ms (1024 at 44.1 and 48 kHz, as before; 4096
+/// at 176.4 and 192). A fixed 1024 was 5.3 ms at 192 kHz, shorter than a
+/// cycle of a kick, so the kick band followed the waveform and fired through
+/// its tail (#363).
+fn window_len(sample_rate: f32) -> usize {
     let samples = WIN_48K as f32 * sample_rate / 48_000.0;
-    (1usize << samples.max(64.0).log2().round() as u32).min(8192)
+    // Clamped first: an infinite or huge rate mustn't overflow the shift.
+    let exp = samples.clamp(64.0, 8192.0).log2().ceil() as u32;
+    1 << exp.min(13)
 }
 const MEL_BANDS: usize = 80;
 const MEL_LO: f32 = 30.0;
