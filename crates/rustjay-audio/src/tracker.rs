@@ -382,6 +382,7 @@ impl Tracker {
         };
         match cmd {
             Command::Tap { tempo, frame } => {
+                let fresh = self.tau <= 0.0;
                 if let Some(t) = tempo.filter(|t| t.is_finite() && *t > 0.0) {
                     self.manual = true;
                     self.tapped = true;
@@ -393,7 +394,14 @@ impl Tracker {
                 // beat now (`read_grid` drops older ones); take it as now.
                 let now = self.frame as f64;
                 let near = |f: &f64| (f - now).abs() <= 2.0 * FPS as f64;
-                self.resync_at(frame.filter(near).unwrap_or(now));
+                let at = frame.filter(near).unwrap_or(now);
+                if fresh && self.tau > 0.0 {
+                    // The grid this tap starts has counted no beat: its start
+                    // point isn't one, and the tap's is the last (#383).
+                    self.seed(self.fold(at));
+                } else {
+                    self.resync_at(at);
+                }
             }
             Command::Resync => self.resync_at(self.frame as f64),
             Command::Double | Command::Half if bpm > 0.0 => {
@@ -463,13 +471,25 @@ impl Tracker {
             self.next_beat = None;
             return;
         }
-        // The grid beat at or before now on the tap's phase, or the one after.
-        let mut beat = at - ((at - now) / tau).ceil() * tau;
+        let mut beat = self.fold(at);
         if (beat + tau - self.last_beat).abs() < tau / 2.0 {
             beat += tau;
         } else if beat - self.last_beat >= tau / 2.0 {
             self.beat(beat);
         }
+        self.seed(beat);
+    }
+
+    /// The grid beat at or before now on `at`'s phase. Needs a tempo.
+    fn fold(&self, at: f64) -> f64 {
+        let now = self.frame as f64;
+        at - ((at - now) / self.tau as f64).ceil() * self.tau as f64
+    }
+
+    /// The last beat is `beat`, perhaps just ahead of now, and the score's
+    /// history a grid through it. Needs a tempo.
+    fn seed(&mut self, beat: f64) {
+        let (now, tau) = (self.frame as f64, self.tau as f64);
         self.last_beat = beat;
         self.next_beat = None;
         let period = tau.round().max(1.0) as usize;
@@ -794,11 +814,15 @@ impl Tracker {
         };
         let best = argmax(&self.accents);
         if best == 0 || self.accents[best] <= self.accents[0] * ALIGN_MARGIN {
-            // The 1 holds: counted as (0, bars) until it has held long enough.
+            // The 1 holds: counted as (0, bars) until it has held long enough,
+            // but only bars it out-accents the rest in. A flat bar (an intro
+            // with no bar accent) says nothing about where the 1 is (#382).
+            let sure =
+                (1..self.accents.len()).all(|i| self.accents[0] > self.accents[i] * ALIGN_MARGIN);
             let held = if self.challenger.0 == 0 {
-                self.challenger.1 + 1
+                self.challenger.1 + sure as u32
             } else {
-                1
+                sure as u32
             };
             self.aligned |= held >= need;
             self.challenger = (0, held);

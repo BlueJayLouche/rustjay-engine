@@ -1336,3 +1336,99 @@ fn a_tap_beats_back_folds_without_a_burst() {
         );
     }
 }
+
+/// A tap that starts a stopped grid, read a while after it was made, puts
+/// the first beat a beat after the tap: the grid's start point isn't a beat
+/// counted. Read over half a beat late, the first came two beats on (#383).
+#[test]
+fn a_late_tap_that_starts_a_grid_beats_a_beat_on() {
+    for ago in [10.0, 30.0, 45.0] {
+        let mut r = run(&vec![0.0; 480 * 100]);
+        let tap = r.analysis.snapshot().frame as f64 - ago;
+        r.analysis.command(Command::Tap {
+            tempo: Some(120.0),
+            frame: Some(tap),
+        });
+        let fired = r.beats.len();
+        feed(&mut r, &vec![0.0; 480 * 120]);
+        let next = r.beats[fired..]
+            .first()
+            .map(|b| *b as f64 * FPS as f64 - tap);
+        assert!(
+            next.is_some_and(|f| (f - 50.0).abs() <= 1.5),
+            "read {ago} frames late: the first beat {next:?} frames after the tap"
+        );
+    }
+}
+
+/// A tap moves the beat nearest it, even right after another tap: a double
+/// tap (a pad that bounces, a double click) adds no beat, and a tap read a
+/// few frames before its audio fires its beat at the tap, not when it's
+/// read. Counting every tap after a tapped beat as a new one did both, and
+/// a double tap moved the 1 for as long as the lock held (#385's review).
+#[test]
+fn a_double_tap_adds_no_beat_and_an_early_read_waits() {
+    let tap = |r: &mut Run, frame: f64| {
+        r.analysis.command(Command::Tap {
+            tempo: Some(120.0),
+            frame: Some(frame),
+        })
+    };
+    // A grid at 120 BPM, its last beat at `first`.
+    let start = |r: &mut Run| {
+        let first = r.analysis.snapshot().frame as f64;
+        tap(r, first);
+        first
+    };
+    let mut r = run(&vec![0.0; 480 * 100]);
+    let first = start(&mut r);
+    feed(&mut r, &vec![0.0; 480 * 5]);
+    let beats = r.analysis.snapshot().grid.beats;
+    tap(&mut r, first + 3.0);
+    feed(&mut r, &vec![0.0; 480 * 30]);
+    assert_eq!(
+        r.analysis.snapshot().grid.beats,
+        beats,
+        "a tap 3 frames after a tapped beat"
+    );
+
+    let mut r = run(&vec![0.0; 480 * 100]);
+    let first = start(&mut r);
+    feed(&mut r, &vec![0.0; 480 * 45]);
+    // A beat on, 2 frames early, read 3 frames before the analysis gets there.
+    let fired = r.beats.len();
+    tap(&mut r, first + 48.0);
+    feed(&mut r, &vec![0.0; 480 * 10]);
+    let at = r.beats[fired..]
+        .first()
+        .map(|b| *b as f64 * FPS as f64 - first);
+    assert!(
+        at.is_some_and(|f| f >= 48.0),
+        "a tap 48 frames on, read at 45: its beat {at:?} frames on"
+    );
+}
+
+/// After an intro with no bar accent, the 1 lands soon after the accent
+/// comes in, wherever the grid's own count put it: the intro's flat bars
+/// don't count as the 1 holding, which made the first move need 4 bars
+/// rather than 2 (#382). At 120 BPM it took up to 18 s; now 14.
+#[test]
+fn after_a_flat_intro_the_1_lands_soon() {
+    let accent = Parts {
+        bass_on_one: true,
+        ..FULL
+    };
+    let s = song(&[(120.0, 4, FULL), (120.0, 32, accent)], 0.5);
+    let beat = 0.5;
+    for cut in 0..4 {
+        let skip = cut as f32 * beat;
+        let r = run(&s.samples[(skip * SR) as usize..]);
+        let start = s.starts[1] - skip;
+        let ones: Vec<f32> = s.kicks.iter().step_by(4).map(|k| k - skip).collect();
+        let settled = settled(&r, &ones, start);
+        assert!(
+            settled < 15.0,
+            "cut {cut}: the 1 is right only {settled:.1} s after the accent comes in"
+        );
+    }
+}
