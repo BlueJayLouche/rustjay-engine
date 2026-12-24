@@ -85,72 +85,9 @@ pub enum StepInterpolation {
 
 // ─── Audio analysis values ─────────────────────────────────────────────────
 
-/// Audio analysis values for a single source, passed to the modulation engine.
-///
-/// Uses a borrowed FFT slice (S1) to avoid per-frame allocation.
-#[derive(Debug, Clone, Copy)]
-pub struct AudioSourceValues<'a> {
-    /// FFT magnitude data (one-sided spectrum).
-    pub fft: &'a [f32],
-    /// Overall audio level (RMS or peak).
-    pub level: f32,
-    /// Sample rate in Hz.
-    pub sample_rate: f32,
-}
-
-impl<'a> Default for AudioSourceValues<'a> {
-    fn default() -> Self {
-        Self {
-            fft: &[],
-            level: 0.0,
-            sample_rate: 0.0,
-        }
-    }
-}
-
-impl<'a> AudioSourceValues<'a> {
-    /// Compute energy in a frequency range from the FFT data.
-    ///
-    /// Returns a perceptually-scaled value in roughly 0.0–1.0 range
-    /// suitable for driving modulation (dB-based mapping).
-    pub fn energy_in_range(&self, freq_low: f32, freq_high: f32) -> f32 {
-        if self.fft.is_empty() || self.sample_rate <= 0.0 {
-            return 0.0;
-        }
-        let fft_size = self.fft.len() * 2;
-        let bin_width = self.sample_rate / fft_size as f32;
-        let bin_low =
-            ((freq_low / bin_width).floor() as usize).min(self.fft.len().saturating_sub(1));
-        let bin_high = ((freq_high / bin_width).ceil() as usize).min(self.fft.len());
-        if bin_high <= bin_low {
-            return 0.0;
-        }
-        let slice = &self.fft[bin_low..bin_high];
-        let rms = (slice.iter().map(|v| v * v).sum::<f32>() / slice.len() as f32).sqrt();
-        if rms < 1e-6 {
-            return 0.0;
-        }
-        let db = 20.0 * rms.log10();
-        ((db + 60.0) / 60.0).clamp(0.0, 1.0)
-    }
-}
-
-/// All audio source data for the current frame.
-#[derive(Debug, Clone, Default)]
-pub struct AudioValues<'a> {
-    /// Per-source audio data, keyed by source id (`u32`).
-    pub sources: HashMap<u32, AudioSourceValues<'a>>,
-}
-
-impl<'a> AudioValues<'a> {
-    /// Get the first/primary source's data (lowest id).
-    pub fn primary(&self) -> Option<&AudioSourceValues<'a>> {
-        self.sources
-            .iter()
-            .min_by_key(|(id, _)| **id)
-            .map(|(_, v)| v)
-    }
-}
+mod audio;
+use audio::follow;
+pub use audio::{AudioSourceValues, AudioValues, Stem, TriggerSource};
 
 // ─── Modulation assignment ─────────────────────────────────────────────────
 
@@ -255,6 +192,10 @@ pub enum ModulationSource {
         /// noise gate: below it, nothing is a hit.
         #[serde(default)]
         floor: f32,
+        /// What fires it instead of the band's energy: a stem's onset, the
+        /// beat or the downbeat. `None`, as older data loads, is the band.
+        #[serde(default)]
+        source: Option<TriggerSource>,
         /// Ready to fire (runtime).
         #[serde(skip, default = "default_true")]
         armed: bool,
@@ -267,6 +208,12 @@ pub enum ModulationSource {
         /// Running average of the band's energy (runtime).
         #[serde(skip)]
         average: f32,
+        /// The source's counter as last seen (runtime).
+        #[serde(skip)]
+        count_seen: Option<u32>,
+        /// The steady clock's beat phase as last seen (runtime).
+        #[serde(skip)]
+        phase_seen: Option<f32>,
     },
     /// Audio FFT reactivity with custom frequency range.
     AudioBand {
@@ -294,6 +241,23 @@ pub enum ModulationSource {
         /// Noise gate threshold.
         #[serde(default = "default_noise_gate")]
         noise_gate: f32,
+    },
+    /// A stem's level (`AudioState::source_levels`): one instrument, where a
+    /// band's energy mixes every instrument in its range. Followed as
+    /// `AudioBand` follows its energy.
+    AudioStem {
+        /// Which stem.
+        stem: Stem,
+        /// Output gain multiplier.
+        gain: f32,
+        /// Release smoothing (0–0.99).
+        smoothing: f32,
+        /// Attack smoothing for the rising edge (0 = instant rise).
+        #[serde(default)]
+        attack: f32,
+        /// Whether this source is active. Disabled sources output 0.0.
+        #[serde(default = "default_true")]
+        enabled: bool,
     },
     /// ADSR envelope generator.
     ADSR {
@@ -574,11 +538,25 @@ impl ModulationSource {
                 min_interval,
                 hold,
                 floor,
+                source,
                 armed,
                 since_fire,
                 hold_left,
                 average,
+                count_seen,
+                phase_seen,
             } => {
+                if let Some(source) = source {
+                    *since_fire += dt;
+                    *hold_left = (*hold_left - dt).max(0.0);
+                    if source.fired(audio.primary(), audio.beat, count_seen, phase_seen)
+                        && *since_fire >= *min_interval
+                    {
+                        *since_fire = 0.0;
+                        *hold_left = *hold;
+                    }
+                    return if *hold_left > 0.0 { 1.0 } else { 0.0 };
+                }
                 let (low, high) = band.freq_range();
                 let energy = audio
                     .primary()
@@ -735,15 +713,22 @@ impl ModulationSource {
                 } else {
                     raw_signal
                 };
-                {
-                    if raw >= prev_value {
-                        let attack_alpha = 1.0 - *attack;
-                        (prev_value + attack_alpha * (raw - prev_value)).clamp(0.0, 1.0)
-                    } else {
-                        let release_alpha = 1.0 - *smoothing;
-                        (prev_value + release_alpha * (raw - prev_value)).clamp(0.0, 1.0)
-                    }
+                follow(prev_value, raw, *attack, *smoothing)
+            }
+            ModulationSource::AudioStem {
+                stem,
+                gain,
+                smoothing,
+                attack,
+                enabled,
+            } => {
+                if !*enabled {
+                    return 0.0;
                 }
+                let raw = audio
+                    .primary()
+                    .map_or(0.0, |v| v.stems[*stem as usize] * *gain);
+                follow(prev_value, raw, *attack, *smoothing)
             }
             ModulationSource::ADSR {
                 attack,
@@ -1132,6 +1117,9 @@ impl ModulationEngine {
                     (*amplitude + self.get_mod_source_offset(uuid, "amplitude")).clamp(0.0, 1.0);
             }
             ModulationSource::AudioBand {
+                gain, smoothing, ..
+            }
+            | ModulationSource::AudioStem {
                 gain, smoothing, ..
             } => {
                 *gain = (*gain + self.get_mod_source_offset(uuid, "gain")).max(0.0);
@@ -1854,6 +1842,7 @@ mod tests {
             fft: &[],
             level: 0.0,
             sample_rate: 48000.0,
+            ..Default::default()
         };
         assert_eq!(source.energy_in_range(20.0, 250.0), 0.0);
     }
@@ -1864,6 +1853,7 @@ mod tests {
             fft: &[0.5; 256],
             level: 0.5,
             sample_rate: 0.0,
+            ..Default::default()
         };
         assert_eq!(source.energy_in_range(20.0, 250.0), 0.0);
     }
@@ -1874,6 +1864,7 @@ mod tests {
             fft: &[0.0; 256],
             level: 0.0,
             sample_rate: 48000.0,
+            ..Default::default()
         };
         assert_eq!(source.energy_in_range(20.0, 250.0), 0.0);
     }
@@ -1884,6 +1875,7 @@ mod tests {
             fft: &[1.0; 256],
             level: 1.0,
             sample_rate: 48000.0,
+            ..Default::default()
         };
         let energy = source.energy_in_range(20.0, 20000.0);
         assert!((energy - 1.0).abs() < 0.01, "Full signal energy: {energy}");
@@ -1898,6 +1890,7 @@ mod tests {
                 fft: &[],
                 level: 0.5,
                 sample_rate: 48000.0,
+                ..Default::default()
             },
         );
         av.sources.insert(
@@ -1906,6 +1899,7 @@ mod tests {
                 fft: &[],
                 level: 0.8,
                 sample_rate: 48000.0,
+                ..Default::default()
             },
         );
         let primary = av.primary().unwrap();
@@ -2171,6 +2165,7 @@ mod tests {
                 fft: &[0.001; 256],
                 level: 0.001,
                 sample_rate: 48000.0,
+                ..Default::default()
             },
         );
         let val = source.calculate(0.0, 0.01, 120.0, 0.0, &audio, 0.0);
@@ -2199,6 +2194,7 @@ mod tests {
                 fft: &[1.0; 256],
                 level: 1.0,
                 sample_rate: 48000.0,
+                ..Default::default()
             },
         );
         (source, audio)
@@ -2989,10 +2985,13 @@ mod trigger_tests {
             min_interval: 0.05,
             hold,
             floor: 0.0,
+            source: None,
             armed: true,
             since_fire: 10.0,
             hold_left: 0.0,
             average: 0.0,
+            count_seen: None,
+            phase_seen: None,
         }
     }
 
@@ -3008,10 +3007,11 @@ mod trigger_tests {
             fft: &spectrum,
             level,
             sample_rate: 44100.0,
+            ..Default::default()
         };
         let mut sources = HashMap::new();
         sources.insert(0u32, vals);
-        let audio = AudioValues { sources };
+        let audio = AudioValues::from(sources);
         src.calculate(0.0, dt, 120.0, 0.0, &audio, 0.0)
     }
 
@@ -3071,20 +3071,22 @@ mod trigger_tests {
                 fft: &[0.05; 64],
                 level: 0.05,
                 sample_rate: 44100.0,
+                ..Default::default()
             };
             let mut sources = HashMap::new();
             sources.insert(0u32, vals);
-            e.update(t, 120.0, 0.0, &AudioValues { sources });
+            e.update(t, 120.0, 0.0, &AudioValues::from(sources));
         };
         let loud = |e: &mut ModulationEngine, t: f32| {
             let vals = AudioSourceValues {
                 fft: &[1.0; 64],
                 level: 1.0,
                 sample_rate: 44100.0,
+                ..Default::default()
             };
             let mut sources = HashMap::new();
             sources.insert(0u32, vals);
-            e.update(t, 120.0, 0.0, &AudioValues { sources });
+            e.update(t, 120.0, 0.0, &AudioValues::from(sources));
         };
 
         let mut t = 0.0;
@@ -3127,10 +3129,13 @@ mod trigger_serde_tests {
             min_interval: 0.06,
             hold: 0.15,
             floor: 0.02,
+            source: None,
             armed: true,
             since_fire: 0.0,
             hold_left: 0.0,
             average: 0.0,
+            count_seen: None,
+            phase_seen: None,
         });
         engine.add_source(ModulationSource::ADSR {
             gate_source: Some(trig.clone()),
@@ -3184,10 +3189,11 @@ mod trigger_floor_tests {
             fft: &spectrum,
             level,
             sample_rate: 44100.0,
+            ..Default::default()
         };
         let mut sources = HashMap::new();
         sources.insert(0u32, vals);
-        src.calculate(0.0, dt, 120.0, 0.0, &AudioValues { sources }, 0.0)
+        src.calculate(0.0, dt, 120.0, 0.0, &AudioValues::from(sources), 0.0)
     }
 
     fn trigger(floor: f32) -> ModulationSource {
@@ -3198,10 +3204,13 @@ mod trigger_floor_tests {
             min_interval: 0.0,
             hold: 0.05,
             floor,
+            source: None,
             armed: true,
             since_fire: 10.0,
             hold_left: 0.0,
             average: 0.0,
+            count_seen: None,
+            phase_seen: None,
         }
     }
 
@@ -3253,10 +3262,11 @@ mod manual_gate_tests {
             fft: &[0.0005; 64],
             level: 0.0005,
             sample_rate: 44100.0,
+            ..Default::default()
         };
         let mut sources = HashMap::new();
         sources.insert(0u32, vals);
-        engine.update(t, 120.0, 0.0, &AudioValues { sources });
+        engine.update(t, 120.0, 0.0, &AudioValues::from(sources));
     }
 
     fn adsr(gate_source: Option<String>) -> ModulationSource {
@@ -3300,10 +3310,13 @@ mod manual_gate_tests {
             min_interval: 0.05,
             hold: 0.1,
             floor: 0.9,
+            source: None,
             armed: true,
             since_fire: 10.0,
             hold_left: 0.0,
             average: 0.0,
+            count_seen: None,
+            phase_seen: None,
         });
         let a = engine.add_source(adsr(Some(trig)));
         engine.assign("spin", &a, 1.0, None);

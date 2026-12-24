@@ -238,6 +238,7 @@ fn source_type_name(source: &ModulationSource) -> String {
         ModulationSource::LFO { .. } => "LFO".to_string(),
         ModulationSource::AudioBand { .. } => "Audio".to_string(),
         ModulationSource::AudioTrigger { .. } => "Trigger".to_string(),
+        ModulationSource::AudioStem { .. } => "Stem".to_string(),
         ModulationSource::ADSR { .. } => "ADSR".to_string(),
         ModulationSource::StepSequencer { .. } => "Step".to_string(),
     }
@@ -248,6 +249,7 @@ fn source_is_enabled(source: &ModulationSource) -> bool {
         ModulationSource::LFO { enabled, .. } => *enabled,
         ModulationSource::AudioBand { .. } => true,
         ModulationSource::AudioTrigger { .. } => true,
+        ModulationSource::AudioStem { enabled, .. } => *enabled,
         ModulationSource::ADSR { .. } => true,
         ModulationSource::StepSequencer { .. } => true,
     }

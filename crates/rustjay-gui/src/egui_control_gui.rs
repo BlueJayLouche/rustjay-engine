@@ -2019,6 +2019,7 @@ fn mod_source_short(src: &rustjay_core::modulation::ModulationSource) -> &'stati
         S::LFO { .. } => "LFO",
         S::AudioBand { .. } => "Audio",
         S::AudioTrigger { .. } => "Trigger",
+        S::AudioStem { .. } => "Stem",
         S::ADSR { .. } => "ADSR",
         S::StepSequencer { .. } => "Step",
     }

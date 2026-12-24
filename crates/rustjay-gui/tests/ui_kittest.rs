@@ -8,6 +8,7 @@ use egui_kittest::{
     Harness,
     kittest::{NodeT as _, Queryable as _},
 };
+use rustjay_core::modulation::{ModulationSource, Stem, TriggerSource};
 use rustjay_core::{AudioCommand, EngineState};
 use rustjay_gui::{AnyEguiTab, EguiControlGui};
 use std::sync::{Arc, Mutex};
@@ -483,4 +484,83 @@ fn audio_tab_tracker_controls_write_their_commands() {
     assert_eq!(click("÷2"), AudioCommand::HalveTempo);
     assert_eq!(click("Beat model"), AudioCommand::None);
     assert!(shared.lock().unwrap().audio.model);
+}
+
+/// The Modulation tab: "+ Stem" adds a stem source, and a trigger's "Fires on"
+/// picker sets its source and hides the band's own controls, which come back
+/// with "Band energy".
+#[test]
+#[allow(deprecated)] // Context harness, as `control_harness`.
+fn a_trigger_fires_on_a_stem_onset_and_a_stem_source_is_added() {
+    let mut engine = EngineState::default();
+    engine.audio.enabled = false;
+    let shared = Arc::new(Mutex::new(engine));
+    let mut gui = EguiControlGui::new(Arc::clone(&shared)).expect("default engine state is valid");
+    let mut app_state = ();
+    let mut harness = Harness::builder()
+        .with_context_setup(rustjay_gui::egui_theme::install_fonts)
+        .with_size([900.0, 1400.0])
+        .with_theme(egui::Theme::Dark)
+        .build_ui(move |ui| gui.build_ui(ui, &mut app_state));
+    harness.run_steps(3);
+    let pos = painted_text_rects(&harness, "Modulation")[0].center();
+    harness.hover_at(pos);
+    harness.drag_at(pos);
+    harness.drop_at(pos);
+    harness.run_steps(3);
+    let kinds = |s: &Arc<Mutex<EngineState>>| {
+        let e = s.lock().unwrap();
+        let m = e.modulation.lock().unwrap();
+        m.sources
+            .iter()
+            .map(|e| e.source.clone())
+            .collect::<Vec<_>>()
+    };
+    let before = kinds(&shared).len();
+
+    harness.get_by_label("+ Stem").click();
+    harness.run_steps(3);
+    assert!(matches!(
+        kinds(&shared).last(),
+        Some(ModulationSource::AudioStem {
+            stem: Stem::Kick,
+            ..
+        })
+    ));
+
+    harness.get_by_label("+ Trigger").click();
+    harness.run_steps(3);
+    assert_eq!(kinds(&shared).len(), before + 2);
+    let shown = |h: &Harness<'_>, label: &str| h.query_all_by_label(label).count() > 0;
+    assert!(shown(&harness, "Threshold ×"), "a band trigger");
+    open_combo(&mut harness, "Band energy");
+    harness.get_by_label("Snare onset").click();
+    harness.run_steps(3);
+    assert!(matches!(
+        kinds(&shared).last(),
+        Some(ModulationSource::AudioTrigger {
+            source: Some(TriggerSource::Onset(Stem::Snare)),
+            ..
+        })
+    ));
+    assert!(!shown(&harness, "Threshold ×"), "the band's controls hide");
+    assert!(shown(&harness, "Hold (s)"));
+    open_combo(&mut harness, "Snare onset");
+    harness.get_by_label("Band energy").click();
+    harness.run_steps(3);
+    assert!(matches!(
+        kinds(&shared).last(),
+        Some(ModulationSource::AudioTrigger { source: None, .. })
+    ));
+    assert!(shown(&harness, "Threshold ×"), "back with the band");
+}
+
+/// A ComboBox's node isn't labelled with what it shows: open it by its
+/// painted text.
+fn open_combo(harness: &mut Harness<'_>, shows: &str) {
+    let pos = painted_text_rects(harness, shows)[0].center();
+    harness.hover_at(pos);
+    harness.drag_at(pos);
+    harness.drop_at(pos);
+    harness.run_steps(3);
 }

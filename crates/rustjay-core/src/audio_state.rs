@@ -27,6 +27,28 @@ pub enum AudioCommand {
     DownbeatNow,
 }
 
+/// The steady clock as modulation triggers read it.
+impl crate::EngineState {
+    /// The steady clock's phase through one beat, for a Beat trigger:
+    /// [`Self::stable_beat_phase`], but per beat for Link, whose phase runs
+    /// through its quantum. `None` without a steady clock.
+    pub fn stable_beat(&self) -> Option<f32> {
+        let phase = self.stable_beat_phase();
+        let beat = match self.sync_source {
+            crate::SyncSource::AbletonLink => (phase * self.link.quantum as f32).fract(),
+            _ => phase,
+        };
+        beat.is_finite().then_some(beat)
+    }
+
+    /// The audio tracker's downbeats so far, while it's the steady clock (as
+    /// [`Self::stable_beat_phase`] reads it); otherwise `None`.
+    pub fn stable_downbeats(&self) -> Option<u32> {
+        let sure = self.audio.tempo_confidence >= STABLE_CONFIDENCE;
+        (self.sync_source == crate::SyncSource::Audio && sure).then_some(self.audio.downbeats)
+    }
+}
+
 /// Live state of the audio analysis subsystem.
 #[derive(Debug, Clone)]
 pub struct AudioState {

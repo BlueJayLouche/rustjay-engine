@@ -423,7 +423,7 @@ pub struct LinkState {
     pub num_peers: usize,
     /// Current tempo from Link (BPM).
     pub bpm: f32,
-    /// Current position within a beat cycle (0–1).
+    /// Position through the quantum (0–1): a bar, at the default 4.
     pub beat_phase: f32,
     /// Musical quantum used for beat/phase calculations.
     pub quantum: f64,
@@ -1556,6 +1556,7 @@ mod tests {
                 fft: &[1.0; 256],
                 level: 1.0,
                 sample_rate: 48000.0,
+                ..Default::default()
             },
         );
 
