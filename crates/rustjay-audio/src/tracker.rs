@@ -74,7 +74,8 @@ const SILENCE_FRAMES: u32 = 50;
 const PAUSE_FRAMES: u32 = 500;
 
 const BEATS_PER_BAR: u8 = 4;
-/// Supported beats a new grid places before its confidence is reported: its
+/// Supported beats a new grid places before it reports being sure (its
+/// confidence stays under `STABLE_CONFIDENCE`; 0 would read as stopped): its
 /// phase starts from "now" and settles onto the onsets over its first beats,
 /// so an LFO snapping to the first ones landed 38–140 ms off (#347).
 const START_BEATS: u32 = 4;
@@ -307,6 +308,9 @@ impl Tracker {
             self.act.clear();
             self.pulse.clear();
             self.hits = 0.0;
+            // The last track's bar out-voted the next track's 1 for bars (#346).
+            self.accents = [0.0; BEATS_PER_BAR as usize];
+            self.challenger = (0, 0);
         }
         self.accent.push(accent);
         if onset {
@@ -347,7 +351,7 @@ impl Tracker {
         let confidence = if self.manual {
             1.0
         } else if self.placed < START_BEATS {
-            0.0
+            self.conf.min(rustjay_core::STABLE_CONFIDENCE / 2.0)
         } else {
             // The current run of unsupported beats, not the window's count:
             // the first beat a drop supports brings the confidence back.
@@ -385,8 +389,11 @@ impl Tracker {
                     self.held = Some(t);
                     self.set_tau(t);
                 }
+                // A tap more than 2 s off the analysis says nothing about the
+                // beat now (`read_grid` drops older ones); take it as now.
                 let now = self.frame as f64;
-                self.resync_at(frame.filter(|f| f.is_finite()).unwrap_or(now));
+                let near = |f: &f64| (f - now).abs() <= 2.0 * FPS as f64;
+                self.resync_at(frame.filter(near).unwrap_or(now));
             }
             Command::Resync => self.resync_at(self.frame as f64),
             Command::Double | Command::Half if bpm > 0.0 => {
@@ -443,29 +450,38 @@ impl Tracker {
 
     /// A beat at frame `at`: the score's history is replaced by a grid through
     /// it, so the next predictions follow it rather than the old phase. On a
-    /// tempo, `at` folds by whole beats to the last grid beat at or before now:
-    /// a tap read after its audio, or a while before it, lands on its phase
-    /// without a burst of beats to catch up (#337).
+    /// tempo, `at` folds by whole beats to the grid beat nearest the last one
+    /// counted (#337). Within half a beat of it, the tap moves that beat, to
+    /// just ahead of the analysis if it was read before its audio, and fires
+    /// none; further on, it's a beat not counted yet, counted now. So a tap
+    /// never fires a beat twice, skips one, or bursts to catch up.
     fn resync_at(&mut self, at: f64) {
         let now = self.frame as f64;
         let tau = self.tau as f64;
-        let beat = if tau > 0.0 {
-            at - ((at - now) / tau).ceil() * tau
-        } else {
-            at.min(now)
-        };
+        if tau <= 0.0 {
+            self.last_beat = at.min(now);
+            self.next_beat = None;
+            return;
+        }
+        // The grid beat at or before now on the tap's phase, or the one after.
+        let mut beat = at - ((at - now) / tau).ceil() * tau;
+        if (beat + tau - self.last_beat).abs() < tau / 2.0 {
+            beat += tau;
+        } else if beat - self.last_beat >= tau / 2.0 {
+            self.beat(beat);
+        }
         self.last_beat = beat;
         self.next_beat = None;
-        if tau > 0.0 {
-            let period = tau.round().max(1.0) as usize;
-            let since = (now - beat).round().max(0.0) as usize;
-            for ago in 0..HIST {
-                let i = (self.score.head + HIST - ago) % HIST;
-                let on = ago >= since && (ago - since).is_multiple_of(period);
-                self.score.buf[i] = if on { 1.0 } else { 0.0 };
-            }
-            self.score.len = HIST;
+        let period = tau.round().max(1.0) as usize;
+        // The last grid beat at or before now.
+        let past = if beat > now { beat - tau } else { beat };
+        let since = (now - past).round().max(0.0) as usize;
+        for ago in 0..HIST {
+            let i = (self.score.head + HIST - ago) % HIST;
+            let on = ago >= since && (ago - since).is_multiple_of(period);
+            self.score.buf[i] = if on { 1.0 } else { 0.0 };
         }
+        self.score.len = HIST;
     }
 
     fn estimate(&mut self) {

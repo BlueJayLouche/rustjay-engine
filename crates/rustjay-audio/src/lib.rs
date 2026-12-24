@@ -288,6 +288,8 @@ impl AudioAnalyzer {
             // was captured. One made while the analysis was off is stale.
             let age = epoch_now() - audio.last_tap_time;
             if age < TAP_STALE {
+                // A clock stepped back since the tap: take it as now.
+                let age = age.max(0.0);
                 let tempo =
                     (audio.tap_times.len() >= rustjay_core::tap::MIN_TAPS).then_some(audio.bpm);
                 let frame = published.map(|p| {
@@ -576,6 +578,18 @@ mod tests {
         audio.tap(epoch_now() - 5.0);
         a.read_grid(&mut audio);
         assert!(rx.try_recv().is_err(), "a 5 s old tap is dropped");
+
+        // The clock stepped back a minute since the tap: it's now, 10 frames
+        // after frame 1000's audio.
+        audio.tap(epoch_now() + 60.0);
+        a.read_grid(&mut audio);
+        let Ok(Command::Tap { frame: Some(f), .. }) = rx.try_recv() else {
+            panic!("no tap with a frame");
+        };
+        assert!(
+            (f - 1010.0).abs() < 1.0,
+            "a tap from the future at frame {f}"
+        );
     }
 
     #[test]
