@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 /// Real-time audio analyser: FFT bands, a beat tracker, per-source signals.
 pub struct AudioAnalyzer {
@@ -41,7 +42,25 @@ pub struct AudioAnalyzer {
     dropped: Arc<AtomicU32>,
     /// `AudioState::last_tap_time` last seen, as bits: a change is a new tap.
     last_tap: AtomicU64,
+    /// The counters of the analyses before the last restart: each restart
+    /// starts its own at 0, and read on top of these they never go back.
+    carried: Counters,
 }
+
+/// The analysis's counters (beats, downbeats, each source's onsets).
+#[derive(Clone, Copy, Default)]
+struct Counters {
+    beats: u32,
+    downbeats: u32,
+    onsets: [u32; 6],
+}
+
+/// A snapshot whose audio is older than this is a dead or stalled analysis
+/// thread's, and reads as stopped.
+///
+/// ponytail: the queue holds ~1 s, so a thread merely behind stays under it;
+/// a dead one's grid shows for up to a second.
+const STALE: Duration = Duration::from_secs(1);
 
 impl AudioAnalyzer {
     pub fn new() -> Self {
@@ -58,6 +77,7 @@ impl AudioAnalyzer {
             published: Arc::new(Mutex::new(None)),
             dropped: Arc::new(AtomicU32::new(0)),
             last_tap: AtomicU64::new(0.0f64.to_bits()),
+            carried: Counters::default(),
         }
     }
 
@@ -133,8 +153,21 @@ impl AudioAnalyzer {
         );
         let stream = match format {
             cpal::SampleFormat::F32 => build_stream::<f32>(&device, config.into(), q, d, r, e)?,
+            cpal::SampleFormat::F64 => build_stream::<f64>(&device, config.into(), q, d, r, e)?,
+            cpal::SampleFormat::I8 => build_stream::<i8>(&device, config.into(), q, d, r, e)?,
             cpal::SampleFormat::I16 => build_stream::<i16>(&device, config.into(), q, d, r, e)?,
+            cpal::SampleFormat::I24 => {
+                build_stream::<cpal::I24>(&device, config.into(), q, d, r, e)?
+            }
+            cpal::SampleFormat::I32 => build_stream::<i32>(&device, config.into(), q, d, r, e)?,
+            cpal::SampleFormat::I64 => build_stream::<i64>(&device, config.into(), q, d, r, e)?,
+            cpal::SampleFormat::U8 => build_stream::<u8>(&device, config.into(), q, d, r, e)?,
             cpal::SampleFormat::U16 => build_stream::<u16>(&device, config.into(), q, d, r, e)?,
+            cpal::SampleFormat::U24 => {
+                build_stream::<cpal::U24>(&device, config.into(), q, d, r, e)?
+            }
+            cpal::SampleFormat::U32 => build_stream::<u32>(&device, config.into(), q, d, r, e)?,
+            cpal::SampleFormat::U64 => build_stream::<u64>(&device, config.into(), q, d, r, e)?,
             _ => return Err(anyhow::anyhow!("Unsupported sample format")),
         };
 
@@ -185,8 +218,15 @@ impl AudioAnalyzer {
         {
             log::error!("[Audio] the analysis thread panicked");
         }
-        if let Ok(mut p) = self.published.lock() {
-            *p = None;
+        if let Ok(mut p) = self.published.lock()
+            && let Some(last) = p.take()
+        {
+            let (c, s) = (&mut self.carried, last.snapshot);
+            c.beats = c.beats.wrapping_add(s.grid.beats);
+            c.downbeats = c.downbeats.wrapping_add(s.grid.downbeats);
+            for (c, s) in c.onsets.iter_mut().zip(&s.sources) {
+                *c = c.wrapping_add(s.onsets);
+            }
         }
     }
 
@@ -213,15 +253,20 @@ impl AudioAnalyzer {
     /// `audio.beat` is true when the beat counter moved since the last call,
     /// at any confidence (see `AudioState::beat`). When the grid or the
     /// analyser stops, `audio.bpm` keeps the last tempo
-    /// so tempo-synced LFOs carry on, and `tempo_confidence` reads 0.
+    /// so tempo-synced LFOs carry on, and `tempo_confidence` reads 0. A
+    /// snapshot more than a second old (a dead or stalled analysis thread)
+    /// reads as stopped. The counters carry across restarts, so they never go
+    /// back.
     pub fn read_grid(&self, audio: &mut AudioState) {
         let tap = audio.last_tap_time.to_bits();
         if self.last_tap.swap(tap, Ordering::Relaxed) != tap {
             let tempo = (audio.tap_times.len() >= rustjay_core::tap::MIN_TAPS).then_some(audio.bpm);
             self.command(Command::Tap(tempo));
         }
-        let Some(p) = self.published.lock().ok().and_then(|p| *p) else {
-            // Stopped, or not started yet: no beat, no grid; the tempo stays.
+        let fresh = |p: &Published| p.at.elapsed() < STALE;
+        let Some(p) = self.published.lock().ok().and_then(|p| *p).filter(fresh) else {
+            // Stopped, not started yet, or the thread died: no beat, no grid;
+            // the tempo stays.
             // No level either, as `stop` zeroes the bands (the onset counts
             // stay: they only ever count up).
             audio.beat = false;
@@ -231,10 +276,11 @@ impl AudioAnalyzer {
             audio.source_levels = [0.0; 6];
             return;
         };
-        let g = p.snapshot.grid;
-        audio.beat = g.beats != audio.beats;
-        audio.beats = g.beats;
-        audio.downbeats = g.downbeats;
+        let (g, c) = (p.snapshot.grid, self.carried);
+        let beats = g.beats.wrapping_add(c.beats);
+        audio.beat = beats != audio.beats;
+        audio.beats = beats;
+        audio.downbeats = g.downbeats.wrapping_add(c.downbeats);
         audio.beat_in_bar = g.beat_in_bar;
         audio.tempo_confidence = g.confidence;
         audio.tempo_locked = g.locked;
@@ -246,7 +292,7 @@ impl AudioAnalyzer {
         }
         for (i, src) in p.snapshot.sources.iter().enumerate() {
             audio.source_levels[i] = src.level;
-            audio.source_onsets[i] = src.onsets;
+            audio.source_onsets[i] = src.onsets.wrapping_add(c.onsets[i]);
         }
     }
 
@@ -340,6 +386,92 @@ mod tests {
             snapshot,
             at: Instant::now(),
         });
+    }
+
+    fn publish_at(a: &AudioAnalyzer, snapshot: Snapshot, at: Instant) {
+        *a.published.lock().unwrap() = Some(Published { snapshot, at });
+    }
+
+    /// The phase is projected from when the frame's audio was captured to
+    /// now: a quarter beat ago at a quarter of the way reads halfway (#338).
+    #[test]
+    fn read_grid_projects_the_phase_to_now() {
+        let a = AudioAnalyzer::new();
+        let mut audio = AudioState::default();
+        let grid = Grid {
+            bpm: 120.0,
+            confidence: 0.9,
+            phase: 0.25,
+            ..Grid::default()
+        };
+        let quarter_beat = Duration::from_millis(125);
+        let snapshot = Snapshot {
+            grid,
+            ..Snapshot::default()
+        };
+        publish_at(&a, snapshot, Instant::now() - quarter_beat);
+        a.read_grid(&mut audio);
+        assert!(
+            (audio.beat_phase - 0.5).abs() < 0.05,
+            "phase {}",
+            audio.beat_phase
+        );
+    }
+
+    /// A restart starts the analysis's counters at 0: read on top of the
+    /// last run's they never go back, so a restart doesn't fire `beat`. A
+    /// snapshot a dead thread left behind reads as stopped (#340).
+    #[test]
+    fn counters_survive_a_restart_and_a_stale_snapshot_reads_stopped() {
+        let mut a = AudioAnalyzer::new();
+        let mut audio = AudioState::default();
+        let mut snapshot = Snapshot {
+            grid: Grid {
+                bpm: 128.0,
+                confidence: 0.9,
+                beats: 500,
+                downbeats: 125,
+                ..Grid::default()
+            },
+            ..Snapshot::default()
+        };
+        snapshot.sources[0].onsets = 900;
+        publish_at(&a, snapshot, Instant::now());
+        a.read_grid(&mut audio);
+        assert_eq!((audio.beats, audio.source_onsets[0]), (500, 900));
+
+        a.halt();
+        let mut fresh = Snapshot {
+            grid: Grid {
+                bpm: 128.0,
+                confidence: 0.9,
+                ..Grid::default()
+            },
+            ..Snapshot::default()
+        };
+        publish_at(&a, fresh, Instant::now());
+        a.read_grid(&mut audio);
+        assert!(!audio.beat, "a restart isn't a beat");
+        assert_eq!(
+            (audio.beats, audio.downbeats, audio.source_onsets[0]),
+            (500, 125, 900)
+        );
+        fresh.grid.beats = 1;
+        fresh.sources[0].onsets = 1;
+        publish_at(&a, fresh, Instant::now());
+        a.read_grid(&mut audio);
+        assert!(audio.beat);
+        assert_eq!((audio.beats, audio.source_onsets[0]), (501, 901));
+
+        fresh.grid.beats = 2;
+        publish_at(&a, fresh, Instant::now() - 2 * STALE);
+        a.read_grid(&mut audio);
+        assert!(
+            !audio.beat && audio.tempo_confidence == 0.0,
+            "a dead thread's snapshot: {} {}",
+            audio.beat,
+            audio.tempo_confidence
+        );
     }
 
     #[test]
