@@ -8,7 +8,7 @@ use crate::egui_control_gui::EguiControlGui;
 use crate::egui_theme::colors::*;
 use egui::Color32;
 use rustjay_core::lfo::beat_division_to_hz;
-use rustjay_core::modulation::{LFOWaveform, ModulationSource};
+use rustjay_core::modulation::{LFOWaveform, ModulationSource, Stem, TriggerSource};
 use rustjay_core::routing::FftBand;
 
 const WAVE_NAMES: &[(&str, LFOWaveform)] = &[
@@ -25,7 +25,7 @@ impl EguiControlGui {
     pub(crate) fn build_modulation_tab(&mut self, ui: &mut egui::Ui) {
         ui.heading("Modulation");
         ui.label(
-            egui::RichText::new("LFO · ADSR · Step Sequencer · Audio Band · Trigger")
+            egui::RichText::new("LFO · ADSR · Step Sequencer · Audio Band · Stem · Trigger")
                 .size(11.0)
                 .color(text_secondary()),
         );
@@ -205,10 +205,24 @@ impl EguiControlGui {
                     min_interval: 0.05,
                     hold: 0.1,
                     floor: 0.02,
+                    source: None,
                     armed: true,
                     since_fire: 0.0,
                     hold_left: 0.0,
                     average: 0.0,
+                    count_seen: None,
+                    phase_seen: None,
+                });
+                self.modulation_expanded_source = Some(uuid);
+            }
+            if ui.button("+ Stem").clicked() {
+                let mut mod_eng = mod_arc.lock().unwrap_or_else(|e| e.into_inner());
+                let uuid = mod_eng.add_source(ModulationSource::AudioStem {
+                    stem: Stem::Kick,
+                    gain: 1.0,
+                    smoothing: 0.6,
+                    attack: 0.0,
+                    enabled: true,
                 });
                 self.modulation_expanded_source = Some(uuid);
             }
@@ -535,18 +549,88 @@ impl EguiControlGui {
                 .on_hover_text("Energy below this counts as silence");
         }
 
+        // ── Audio Stem ───────────────────────────────────────────────────────
+        if let Some(ModulationSource::AudioStem {
+            stem,
+            gain,
+            smoothing,
+            attack,
+            enabled,
+        }) = mod_eng.source_mut(uuid)
+        {
+            ui.checkbox(enabled, "Enabled");
+            ui.horizontal(|ui| {
+                ui.label("Stem:");
+                egui::ComboBox::from_id_salt(("stem", uuid))
+                    .selected_text(stem.name())
+                    .show_ui(ui, |ui| {
+                        for s in Stem::ALL {
+                            if ui.selectable_label(*stem == s, s.name()).clicked() {
+                                *stem = s;
+                            }
+                        }
+                    });
+            })
+            .response
+            .on_hover_text("One instrument's level, from the beat tracker's analysis");
+            ui.add(
+                egui::Slider::new(attack, 0.0..=0.99)
+                    .text("Attack")
+                    .custom_formatter(|v, _| format!("{v:.2}")),
+            )
+            .on_hover_text("Rise smoothing — 0 is instant, 0.99 very slow");
+            ui.add(egui::Slider::new(smoothing, 0.0..=0.99).text("Release"))
+                .on_hover_text("Fall smoothing — 0 is instant, 0.99 very slow");
+            ui.add(egui::Slider::new(gain, 0.0..=8.0).text("Gain"));
+        }
+
         // ── Audio Trigger ────────────────────────────────────────────────────
         // Read before the mutable borrow below.
         let levels = mod_eng
             .find_source_by_uuid(uuid)
             .and_then(|e| e.source.trigger_levels());
         if let Some(ModulationSource::AudioTrigger {
+            source,
+            count_seen,
+            phase_seen,
+            ..
+        }) = mod_eng.source_mut(uuid)
+        {
+            let name =
+                |s: Option<TriggerSource>| s.map_or("Band energy".into(), TriggerSource::name);
+            ui.horizontal(|ui| {
+                ui.label("Fires on:");
+                egui::ComboBox::from_id_salt(("trigsrc", uuid))
+                    .selected_text(name(*source))
+                    .show_ui(ui, |ui| {
+                        let options = std::iter::once(None)
+                            .chain(Stem::ALL.map(|s| Some(TriggerSource::Onset(s))))
+                            .chain([Some(TriggerSource::Beat), Some(TriggerSource::Downbeat)]);
+                        for option in options {
+                            if ui
+                                .selectable_label(*source == option, name(option))
+                                .clicked()
+                                && *source != option
+                            {
+                                // What the last source saw isn't this one's.
+                                (*source, *count_seen, *phase_seen) = (option, None, None);
+                            }
+                        }
+                    });
+            })
+            .response
+            .on_hover_text(
+                "An onset of one instrument, from the beat tracker's analysis; the \
+                 beat of the steady clock (Link, ProDJ, or the audio tracker once \
+                 sure); or the audio tracker's downbeat, with the Audio sync source",
+            );
+        }
+        if let Some(ModulationSource::AudioTrigger {
             band,
             threshold,
             hysteresis,
-            min_interval,
-            hold,
             floor,
+            source: None,
             ..
         }) = mod_eng.source_mut(uuid)
         {
@@ -574,10 +658,18 @@ impl EguiControlGui {
                 );
             ui.add(egui::Slider::new(hysteresis, 0.0..=0.9).text("Hysteresis"))
                 .on_hover_text("How far it must fall back before firing again");
+        }
+        if let Some(ModulationSource::AudioTrigger {
+            min_interval,
+            hold,
+            source,
+            ..
+        }) = mod_eng.source_mut(uuid)
+        {
             ui.add(egui::Slider::new(min_interval, 0.0..=1.0).text("Min gap (s)"));
             ui.add(egui::Slider::new(hold, 0.0..=2.0).text("Hold (s)"))
                 .on_hover_text("How long the gate stays open — an envelope's sustain needs this");
-            if let Some((average, fires_at)) = levels {
+            if let (None, Some((average, fires_at))) = (source, levels) {
                 // The whole point: the threshold is relative, so show what it is
                 // relative to and where the bar currently sits.
                 ui.label(
@@ -694,6 +786,7 @@ fn source_type_name(source: &ModulationSource) -> String {
         ModulationSource::LFO { .. } => "LFO".to_string(),
         ModulationSource::AudioBand { .. } => "Audio".to_string(),
         ModulationSource::AudioTrigger { .. } => "Trigger".to_string(),
+        ModulationSource::AudioStem { .. } => "Stem".to_string(),
         ModulationSource::ADSR { .. } => "ADSR".to_string(),
         ModulationSource::StepSequencer { .. } => "Step".to_string(),
     }
@@ -704,6 +797,7 @@ fn source_is_enabled(source: &ModulationSource) -> bool {
         ModulationSource::LFO { enabled, .. } => *enabled,
         ModulationSource::AudioBand { .. } => true,
         ModulationSource::AudioTrigger { .. } => true,
+        ModulationSource::AudioStem { enabled, .. } => *enabled,
         ModulationSource::ADSR { .. } => true,
         ModulationSource::StepSequencer { .. } => true,
     }

@@ -1338,6 +1338,13 @@ impl EngineState {
         }
     }
 
+    /// The audio tracker's downbeats so far, while it's the steady clock (as
+    /// [`Self::stable_beat_phase`] reads it); otherwise `None`.
+    pub fn stable_downbeats(&self) -> Option<u32> {
+        let sure = self.audio.tempo_confidence >= STABLE_CONFIDENCE;
+        (self.sync_source == SyncSource::Audio && sure).then_some(self.audio.downbeats)
+    }
+
     /// Human-readable name of the source currently driving tempo.
     pub fn effective_sync_source(&self) -> &'static str {
         self.sync_source.name()
@@ -1556,6 +1563,7 @@ mod tests {
                 fft: &[1.0; 256],
                 level: 1.0,
                 sample_rate: 48000.0,
+                ..Default::default()
             },
         );
 

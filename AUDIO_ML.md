@@ -34,7 +34,7 @@ algorithm here is reimplemented from the published papers.
 | 5 | Hand-written Rust forward pass, no runtime crate | ~150k params; zero deps, zero alloc, explicit streaming state; `ort` brings a native lib, `tract` allocates per run |
 | 6 | A classic tracker that doesn't care where its activation comes from; DSP flux is the fallback activation | Same tracker for ML and DSP (Pi 2, A/B); tap/×2/resync act on one state |
 | 7 | cpal callback only pushes to a `crossbeam::ArrayQueue`; an analysis thread does the rest; a `Mutex<Snapshot>` publishes; events are counters | No compute on the OS audio thread; 94 Hz events seen by a 60 Hz reader without loss |
-| 8 | New signals reach shows through `AudioTrigger.source`, a new `AudioStem`, and `stable_beat_phase()` (**tentative**: revisit once outputs are real) | Smallest change to the existing modulation surface |
+| 8 | New signals reach shows through `AudioTrigger.source` (a stem's onset; the steady clock's beat; the audio tracker's downbeat while it's the clock), a new `ModulationSource::AudioStem`, and `stable_beat_phase()` (decided 2026-12-24; a preset using `AudioStem` doesn't load on releases before it) | Smallest change to the existing modulation surface |
 | 9 | Eval on renders with exact labels + a few real tracks by eye | A beatgrid is approximate; notes are exact |
 | 10 | Renders train **and** eval, with a strict hold-out | Targets the Slakh dance-music gap without grading our own homework |
 | 11 | 1024 window, 100 fps at any rate, mel bank built per rate, no resampler; `visual_latency_ms` shifts predictions only | ~15 ms onset latency instead of ~30 ms |
@@ -309,6 +309,7 @@ Decisions that came out of building it, each forced by a failing test in
 - **Not yet built:** `beat-eval` in CI (it waits for the eval set to be published).
 - **M3's first slice:** the egui Audio tab's tracker controls (Lock, ×2, ÷2, Sync, 1) as `AudioCommand`s, and the Beat model switch (`AudioState::model`, saved as `audio_model`, off by default). LOCK is lit only for a hand lock (`Grid::hand_locked`, `AudioState::tempo_hand_locked`): the tracker's own hold ends in a long silence.
 - **M3's second slice:** the tab's Beat & Sources section: a beat wheel and bar dots from the grid, and a meter per source with a lamp lit by its onsets.
+- **M3's third slice:** decision 8 in the Modulation tab: a trigger's **Fires on** (band energy, a stem's onset, Beat, Downbeat) and a **Stem** source.
 - **Through the tracker, against the DSP:**
 
 | | DSP | r3c | r4 |
@@ -465,6 +466,5 @@ Most of the model's Slakh gap is octave errors, not lost beats.
 
 ## Open
 
-- Decision 8 is tentative.
 - Needs the external drive, 2 CC0 kits, and the transit K117 spike.
 - Vocals, pan and pitch per source are out of v1 (no usable dataset with vocals).

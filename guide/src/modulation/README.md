@@ -64,7 +64,7 @@ let phase = engine.audio.beat_phase; // ramps 0→1 between beats
 
 ### Sources
 
-`source_levels` and `source_onsets` cover Kick, Snare, Hats, Bass, Other and Mix, in that order. A source's level is its loudness relative to the whole mix (−30 dB reads 0, the whole mix reads 1), so it doesn't depend on volume. Mix's level is relative to its recent peak. For now the sources are frequency bands: Kick is below 150 Hz, Snare 1–4 kHz, Hats above 6 kHz, Bass below 250 Hz, and Other 250 Hz–6 kHz. A band's onsets include its fluctuations on steady noise, such as room tone between tracks ([#355](https://github.com/BlueJayLouche/rustjay-engine/issues/355)).
+`source_levels` and `source_onsets` cover Kick, Snare, Hats, Bass, Other and Mix, in that order. A source's level is its loudness relative to the whole mix (−30 dB reads 0, the whole mix reads 1), so it doesn't depend on volume. Mix's level is relative to its recent peak. The levels are frequency bands: Kick is below 150 Hz, Snare 1–4 kHz, Hats above 6 kHz, Bass below 250 Hz, and Other 250 Hz–6 kHz. So are the onsets, unless the Audio tab's **Beat model** is on: then Kick, Snare, Hats and Bass onsets come from the model. A band's onsets include its fluctuations on steady noise, such as room tone between tracks ([#355](https://github.com/BlueJayLouche/rustjay-engine/issues/355)).
 
 ## Using audio in your effect
 
@@ -82,6 +82,20 @@ fn build_uniforms(&self, s: &MyState, engine: &EngineState) -> MyUniforms {
     }
 }
 ```
+
+### Stems and triggers in the Modulation tab
+
+- **+ Stem** adds a source that follows one source's level, with attack, release and gain, like an audio band. A band mixes every instrument in its range; a stem is one instrument.
+- A **Trigger**'s **Fires on** picks what opens its gate for **Hold** seconds:
+  - **Band energy:** the band's jump above its average, as before.
+  - **A stem's onset.**
+  - **Beat:** the steady clock that tempo-synced LFOs snap to. That's Link, ProDJ, or the audio tracker once it's sure; with no steady clock, nothing fires.
+  - **Downbeat:** the audio tracker's 1, with the Audio sync source.
+
+  Set an ADSR's gate to the trigger for an envelope on every kick or every bar.
+- **Older releases:**
+  - A preset with a Stem source doesn't load in a release from before this one: the whole modulation section fails.
+  - There, a trigger's **Fires on** is ignored, and it fires on its band.
 
 ### Via the routing matrix
 

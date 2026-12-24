@@ -1,0 +1,319 @@
+//! What the modulation engine reads from the audio analysis each frame: the
+//! FFT, and the beat tracker's signals (AUDIO_ML M3) — each stem's level and
+//! onsets, and the beats a trigger can fire on.
+
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+/// Audio analysis values for a single source, passed to the modulation engine.
+///
+/// Uses a borrowed FFT slice (S1) to avoid per-frame allocation.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AudioSourceValues<'a> {
+    /// FFT magnitude data (one-sided spectrum).
+    pub fft: &'a [f32],
+    /// Overall audio level (RMS or peak).
+    pub level: f32,
+    /// Sample rate in Hz.
+    pub sample_rate: f32,
+    /// Each stem's level, 0–1, in [`Stem`] order (`AudioState::source_levels`).
+    pub stems: [f32; 6],
+    /// Each stem's onsets so far, in [`Stem`] order (`AudioState::source_onsets`).
+    pub onsets: [u32; 6],
+    /// The audio tracker's downbeats so far, while it's the steady clock (the
+    /// Audio sync source, sure of its tempo); `None` otherwise.
+    pub downbeats: Option<u32>,
+}
+
+impl<'a> AudioSourceValues<'a> {
+    /// Compute energy in a frequency range from the FFT data.
+    ///
+    /// Returns a perceptually-scaled value in roughly 0.0–1.0 range
+    /// suitable for driving modulation (dB-based mapping).
+    pub fn energy_in_range(&self, freq_low: f32, freq_high: f32) -> f32 {
+        if self.fft.is_empty() || self.sample_rate <= 0.0 {
+            return 0.0;
+        }
+        let fft_size = self.fft.len() * 2;
+        let bin_width = self.sample_rate / fft_size as f32;
+        let bin_low =
+            ((freq_low / bin_width).floor() as usize).min(self.fft.len().saturating_sub(1));
+        let bin_high = ((freq_high / bin_width).ceil() as usize).min(self.fft.len());
+        if bin_high <= bin_low {
+            return 0.0;
+        }
+        let slice = &self.fft[bin_low..bin_high];
+        let rms = (slice.iter().map(|v| v * v).sum::<f32>() / slice.len() as f32).sqrt();
+        if rms < 1e-6 {
+            return 0.0;
+        }
+        let db = 20.0 * rms.log10();
+        ((db + 60.0) / 60.0).clamp(0.0, 1.0)
+    }
+}
+
+/// All audio source data for the current frame.
+#[derive(Debug, Clone, Default)]
+pub struct AudioValues<'a> {
+    /// Per-source audio data, keyed by source id (`u32`).
+    pub sources: HashMap<u32, AudioSourceValues<'a>>,
+}
+
+impl<'a> AudioValues<'a> {
+    /// Get the first/primary source's data (lowest id).
+    pub fn primary(&self) -> Option<&AudioSourceValues<'a>> {
+        self.sources
+            .iter()
+            .min_by_key(|(id, _)| **id)
+            .map(|(_, v)| v)
+    }
+}
+
+/// One of the analysis's sources.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Stem {
+    #[default]
+    Kick,
+    Snare,
+    Hats,
+    Bass,
+    Other,
+    Mix,
+}
+
+impl Stem {
+    pub const ALL: [Stem; 6] = [
+        Stem::Kick,
+        Stem::Snare,
+        Stem::Hats,
+        Stem::Bass,
+        Stem::Other,
+        Stem::Mix,
+    ];
+
+    pub fn name(self) -> &'static str {
+        ["Kick", "Snare", "Hats", "Bass", "Other", "Mix"][self as usize]
+    }
+}
+
+/// What fires an `AudioTrigger`, in place of its band's energy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TriggerSource {
+    /// Each onset of a stem.
+    Onset(Stem),
+    /// Each beat of the steady clock: the one tempo-synced LFOs snap to (Link,
+    /// ProDJ, or the audio tracker once it's sure). Without one, nothing.
+    Beat,
+    /// Each downbeat of the audio tracker, while it's the steady clock.
+    Downbeat,
+}
+
+impl TriggerSource {
+    pub fn name(self) -> String {
+        match self {
+            TriggerSource::Onset(s) => format!("{} onset", s.name()),
+            TriggerSource::Beat => "Beat".into(),
+            TriggerSource::Downbeat => "Downbeat".into(),
+        }
+    }
+
+    /// Whether it fired since the last frame. `count` and `phase` keep what
+    /// was seen then: a counter fires when it moves, so the first sight of
+    /// one (a new trigger, or a clock coming back) fires nothing; the beat
+    /// fires when the steady clock's phase wraps.
+    pub(crate) fn fired(
+        self,
+        values: Option<&AudioSourceValues<'_>>,
+        beat_phase: f32,
+        count: &mut Option<u32>,
+        phase: &mut Option<f32>,
+    ) -> bool {
+        match self {
+            TriggerSource::Beat => {
+                let now = beat_phase.is_finite().then_some(beat_phase);
+                let wrapped = matches!((now, *phase), (Some(n), Some(p)) if n + 0.5 < p);
+                *phase = now;
+                wrapped
+            }
+            TriggerSource::Onset(_) | TriggerSource::Downbeat => {
+                let now = values.and_then(|v| match self {
+                    TriggerSource::Onset(s) => Some(v.onsets[s as usize]),
+                    _ => v.downbeats,
+                });
+                let moved = matches!((now, *count), (Some(n), Some(c)) if n != c);
+                *count = now;
+                moved
+            }
+        }
+    }
+}
+
+/// An envelope follower's next value: towards `raw`, at `attack` on the way
+/// up and `release` on the way down (0 = at once, towards 1 = slower).
+pub(crate) fn follow(prev: f32, raw: f32, attack: f32, release: f32) -> f32 {
+    let alpha = 1.0 - if raw >= prev { attack } else { release };
+    (prev + alpha * (raw - prev)).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn onsets(kick: u32) -> AudioSourceValues<'static> {
+        AudioSourceValues {
+            onsets: [kick, 0, 0, 0, 0, 0],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_counter_fires_when_it_moves_and_not_on_first_sight() {
+        let kick = TriggerSource::Onset(Stem::Kick);
+        let (mut count, mut phase) = (None, None);
+        let mut fired =
+            |v: Option<&AudioSourceValues>| kick.fired(v, f32::NAN, &mut count, &mut phase);
+        assert!(!fired(Some(&onsets(40))), "first sight");
+        assert!(!fired(Some(&onsets(40))));
+        assert!(fired(Some(&onsets(41))));
+        assert!(!fired(None), "no audio");
+        assert!(!fired(Some(&onsets(45))), "back: first sight again");
+
+        let down = TriggerSource::Downbeat;
+        let (mut count, mut phase) = (None, None);
+        let at = |d: Option<u32>| AudioSourceValues {
+            downbeats: d,
+            ..Default::default()
+        };
+        assert!(!down.fired(Some(&at(Some(3))), 0.0, &mut count, &mut phase));
+        assert!(down.fired(Some(&at(Some(4))), 0.0, &mut count, &mut phase));
+        assert!(
+            !down.fired(Some(&at(None)), 0.0, &mut count, &mut phase),
+            "not the clock"
+        );
+        assert!(
+            !down.fired(Some(&at(Some(9))), 0.0, &mut count, &mut phase),
+            "the clock again"
+        );
+    }
+
+    #[test]
+    fn the_beat_fires_when_the_steady_phase_wraps() {
+        let (mut count, mut phase) = (None, None);
+        let mut fired = |p: f32| TriggerSource::Beat.fired(None, p, &mut count, &mut phase);
+        assert!(!fired(0.8));
+        assert!(!fired(0.95));
+        assert!(fired(0.02));
+        assert!(!fired(0.3));
+        assert!(!fired(f32::NAN), "no steady clock");
+        assert!(!fired(0.1), "back: first sight");
+        assert!(!fired(0.6));
+        assert!(fired(0.05));
+    }
+
+    fn values(v: AudioSourceValues<'_>) -> AudioValues<'_> {
+        AudioValues {
+            sources: HashMap::from([(0, v)]),
+        }
+    }
+
+    /// Through `ModulationSource::calculate`: a source fires the trigger's
+    /// gate for `hold`, as the band did, and the band no longer does.
+    #[test]
+    fn a_sourced_trigger_opens_its_gate_on_each_onset() {
+        use crate::modulation::ModulationSource;
+        let mut trigger: ModulationSource = serde_json::from_str(
+            r#"{"AudioTrigger": {"band": "Bass", "threshold": 1.3, "hysteresis": 0.3,
+                "min_interval": 0.2, "hold": 0.1, "source": {"Onset": "Kick"}}}"#,
+        )
+        .unwrap();
+        let loud = [1.0; 64];
+        let mut gate = |kick: u32, dt: f32| {
+            let v = AudioSourceValues {
+                fft: &loud,
+                sample_rate: 48000.0,
+                ..onsets(kick)
+            };
+            trigger.calculate(0.0, dt, 120.0, f32::NAN, &values(v), 0.0)
+        };
+        // A loaded trigger waits `min_interval` before its first fire.
+        assert_eq!(
+            gate(7, 0.3),
+            0.0,
+            "first sight; a loud band alone fires nothing"
+        );
+        assert_eq!(gate(8, 0.01), 1.0, "an onset");
+        assert_eq!(gate(8, 0.05), 1.0, "held");
+        assert_eq!(gate(8, 0.06), 0.0, "hold over");
+        assert_eq!(gate(9, 0.01), 0.0, "within min_interval of the last");
+        assert_eq!(gate(10, 0.2), 1.0, "after it");
+    }
+
+    #[test]
+    fn a_beat_trigger_follows_the_steady_clock() {
+        use crate::modulation::ModulationSource;
+        let mut trigger: ModulationSource = serde_json::from_str(
+            r#"{"AudioTrigger": {"band": "Bass", "threshold": 1.3, "hysteresis": 0.3,
+                "min_interval": 0.0, "hold": 0.015, "source": "Beat"}}"#,
+        )
+        .unwrap();
+        let none = AudioValues::default();
+        let mut at = |phase: f32| trigger.calculate(0.0, 0.01, 120.0, phase, &none, 0.0);
+        assert_eq!(at(0.9), 0.0);
+        assert_eq!(at(0.01), 1.0, "the clock wrapped");
+        assert_eq!(at(f32::NAN), 1.0, "held through a lost clock");
+        assert_eq!(at(0.97), 0.0, "hold over; no wrap");
+    }
+
+    /// Old data has no `source`: the band trigger, as it was. A stem source
+    /// saves and loads, and follows its stem.
+    #[test]
+    fn old_triggers_load_as_bands_and_stems_round_trip() {
+        use crate::modulation::ModulationSource;
+        let old: ModulationSource = serde_json::from_str(
+            r#"{"AudioTrigger": {"band": "Bass", "threshold": 1.3, "hysteresis": 0.3,
+                "min_interval": 0.05, "hold": 0.1, "floor": 0.02}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            old,
+            ModulationSource::AudioTrigger { source: None, .. }
+        ));
+        let stem = ModulationSource::AudioStem {
+            stem: Stem::Hats,
+            gain: 2.0,
+            smoothing: 0.5,
+            attack: 0.0,
+            enabled: true,
+        };
+        let mut back: ModulationSource =
+            serde_json::from_str(&serde_json::to_string(&stem).unwrap()).unwrap();
+        assert!(matches!(
+            back,
+            ModulationSource::AudioStem {
+                stem: Stem::Hats,
+                gain: 2.0,
+                smoothing: 0.5,
+                attack: 0.0,
+                enabled: true
+            }
+        ));
+        let hats = values(AudioSourceValues {
+            stems: [0.0, 0.0, 0.3, 0.0, 0.0, 0.0],
+            ..Default::default()
+        });
+        let up = back.calculate(0.0, 0.01, 120.0, f32::NAN, &hats, 0.0);
+        assert!((up - 0.6).abs() < 1e-6, "{up}");
+        let down = back.calculate(0.0, 0.01, 120.0, f32::NAN, &values(Default::default()), up);
+        assert!((down - 0.3).abs() < 1e-6, "{down}");
+    }
+
+    #[test]
+    fn the_follower_rises_at_attack_and_falls_at_release() {
+        assert_eq!(follow(0.0, 1.0, 0.0, 0.9), 1.0, "instant attack");
+        assert!(
+            (follow(1.0, 0.0, 0.0, 0.9) - 0.9).abs() < 1e-6,
+            "slow release"
+        );
+        assert!((follow(0.0, 1.0, 0.5, 0.0) - 0.5).abs() < 1e-6);
+    }
+}

@@ -15,6 +15,9 @@ pub(super) struct LfoFrame {
     stable_beat_phase: f32,
     volume: f32,
     sample_rate: f32,
+    stems: [f32; 6],
+    onsets: [u32; 6],
+    downbeats: Option<u32>,
 }
 
 pub(super) struct WebModulationUpdate {
@@ -290,6 +293,9 @@ impl<P: EffectPlugin> App<P> {
             stable_beat_phase: state.stable_beat_phase(),
             volume: state.audio.volume,
             sample_rate: state.audio.sample_rate,
+            stems: state.audio.source_levels,
+            onsets: state.audio.source_onsets,
+            downbeats: state.stable_downbeats(),
         }
     }
 
@@ -304,6 +310,9 @@ impl<P: EffectPlugin> App<P> {
                         fft: &self.cached_fft,
                         level: frame.volume,
                         sample_rate: frame.sample_rate,
+                        stems: frame.stems,
+                        onsets: frame.onsets,
+                        downbeats: frame.downbeats,
                     },
                 );
             }

@@ -154,7 +154,14 @@ fn a_confident_audio_grid_reaches_the_lfo_snap_and_an_unsure_one_doesnt() {
     state.audio.beat_phase = 0.4;
     state.audio.tempo_confidence = rustjay_core::STABLE_CONFIDENCE;
     assert_eq!(state.stable_beat_phase(), 0.4);
+    state.audio.downbeats = 7;
+    assert_eq!(state.stable_downbeats(), Some(7));
     // Unsure: no clock at all, so a wandering grid can't jerk the LFOs.
     state.audio.tempo_confidence = rustjay_core::STABLE_CONFIDENCE - 0.01;
     assert!(state.stable_beat_phase().is_nan());
+    assert_eq!(state.stable_downbeats(), None);
+    // Another clock: its beats aren't the audio tracker's bars.
+    state.audio.tempo_confidence = rustjay_core::STABLE_CONFIDENCE;
+    state.sync_source = rustjay_core::SyncSource::AbletonLink;
+    assert_eq!(state.stable_downbeats(), None);
 }

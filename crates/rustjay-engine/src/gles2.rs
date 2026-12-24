@@ -832,7 +832,7 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
 
         // Update LFO phases and apply modulations to params (post-MIDI so LFO adds on top)
         {
-            let (mod_arc, bpm, stable_beat_phase, spectrum_snapshot, volume, sample_rate) = {
+            let (mod_arc, bpm, stable_beat_phase, spectrum_snapshot, volume, sample_rate, signals) = {
                 let state = shared_state.lock().unwrap_or_else(|e| e.into_inner());
                 let mod_arc = state.modulation.clone();
                 let bpm = state.effective_bpm().max(1.0);
@@ -850,6 +850,11 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
                     spectrum,
                     volume,
                     state.audio.sample_rate,
+                    (
+                        state.audio.source_levels,
+                        state.audio.source_onsets,
+                        state.stable_downbeats(),
+                    ),
                 )
             };
             let audio = {
@@ -861,6 +866,9 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
                             fft: &spectrum_snapshot,
                             level: volume,
                             sample_rate,
+                            stems: signals.0,
+                            onsets: signals.1,
+                            downbeats: signals.2,
                         },
                     );
                 }
