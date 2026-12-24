@@ -222,10 +222,13 @@ impl AudioAnalyzer {
         }
         let Some(p) = self.published.lock().ok().and_then(|p| *p) else {
             // Stopped, or not started yet: no beat, no grid; the tempo stays.
+            // No level either, as `stop` zeroes the bands (the onset counts
+            // stay: they only ever count up).
             audio.beat = false;
             audio.tempo_confidence = 0.0;
             audio.tempo_locked = false;
             audio.tempo_hand_locked = false;
+            audio.source_levels = [0.0; 6];
             return;
         };
         let g = p.snapshot.grid;
@@ -417,10 +420,15 @@ mod tests {
         );
         a.read_grid(&mut audio);
         assert!(audio.beat && audio.tempo_hand_locked);
+        audio.source_levels = [0.8; 6];
         a.halt();
         a.read_grid(&mut audio);
         assert!(!audio.beat && !audio.tempo_locked && audio.tempo_confidence == 0.0);
         assert!(!audio.tempo_hand_locked);
+        assert_eq!(
+            audio.source_levels, [0.0; 6],
+            "a stopped analyser's levels fall"
+        );
         assert_eq!(audio.bpm, 128.0, "the tempo stays for the LFOs");
     }
 }

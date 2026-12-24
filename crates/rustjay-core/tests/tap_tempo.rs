@@ -160,8 +160,17 @@ fn a_confident_audio_grid_reaches_the_lfo_snap_and_an_unsure_one_doesnt() {
     state.audio.tempo_confidence = rustjay_core::STABLE_CONFIDENCE - 0.01;
     assert!(state.stable_beat_phase().is_nan());
     assert_eq!(state.stable_downbeats(), None);
+    assert_eq!(state.stable_beat(), None);
     // Another clock: its beats aren't the audio tracker's bars.
     state.audio.tempo_confidence = rustjay_core::STABLE_CONFIDENCE;
+    assert_eq!(state.stable_beat(), Some(0.4));
     state.sync_source = rustjay_core::SyncSource::AbletonLink;
     assert_eq!(state.stable_downbeats(), None);
+    // Link's phase runs through its quantum (a bar of 4): 0.3 of the bar is
+    // 0.2 of its second beat.
+    state.link.bpm = 120.0;
+    state.link.quantum = 4.0;
+    state.link.beat_phase = 0.3;
+    assert_eq!(state.stable_beat_phase(), 0.3);
+    assert!((state.stable_beat().unwrap() - 0.2).abs() < 1e-6);
 }

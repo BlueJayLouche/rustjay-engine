@@ -604,7 +604,11 @@ impl EguiControlGui {
                     .selected_text(name(*source))
                     .show_ui(ui, |ui| {
                         let options = std::iter::once(None)
-                            .chain(Stem::ALL.map(|s| Some(TriggerSource::Onset(s))))
+                            // Other has no onsets.
+                            .chain(
+                                [Stem::Kick, Stem::Snare, Stem::Hats, Stem::Bass, Stem::Mix]
+                                    .map(|s| Some(TriggerSource::Onset(s))),
+                            )
                             .chain([Some(TriggerSource::Beat), Some(TriggerSource::Downbeat)]);
                         for option in options {
                             if ui
@@ -620,9 +624,10 @@ impl EguiControlGui {
             })
             .response
             .on_hover_text(
-                "An onset of one instrument, from the beat tracker's analysis; the \
-                 beat of the steady clock (Link, ProDJ, or the audio tracker once \
-                 sure); or the audio tracker's downbeat, with the Audio sync source",
+                "An onset of one instrument, from the beat tracker's analysis (Bass \
+                 onsets need the Beat model); the beat of the steady clock (Link, \
+                 ProDJ, or the audio tracker once sure); or the audio tracker's \
+                 downbeat, with the Audio sync source, once it's sure",
             );
         }
         if let Some(ModulationSource::AudioTrigger {

@@ -549,7 +549,7 @@ impl ModulationSource {
                 if let Some(source) = source {
                     *since_fire += dt;
                     *hold_left = (*hold_left - dt).max(0.0);
-                    if source.fired(audio.primary(), beat_phase, count_seen, phase_seen)
+                    if source.fired(audio.primary(), audio.beat, count_seen, phase_seen)
                         && *since_fire >= *min_interval
                     {
                         *since_fire = 0.0;
@@ -3011,7 +3011,7 @@ mod trigger_tests {
         };
         let mut sources = HashMap::new();
         sources.insert(0u32, vals);
-        let audio = AudioValues { sources };
+        let audio = AudioValues::from(sources);
         src.calculate(0.0, dt, 120.0, 0.0, &audio, 0.0)
     }
 
@@ -3075,7 +3075,7 @@ mod trigger_tests {
             };
             let mut sources = HashMap::new();
             sources.insert(0u32, vals);
-            e.update(t, 120.0, 0.0, &AudioValues { sources });
+            e.update(t, 120.0, 0.0, &AudioValues::from(sources));
         };
         let loud = |e: &mut ModulationEngine, t: f32| {
             let vals = AudioSourceValues {
@@ -3086,7 +3086,7 @@ mod trigger_tests {
             };
             let mut sources = HashMap::new();
             sources.insert(0u32, vals);
-            e.update(t, 120.0, 0.0, &AudioValues { sources });
+            e.update(t, 120.0, 0.0, &AudioValues::from(sources));
         };
 
         let mut t = 0.0;
@@ -3193,7 +3193,7 @@ mod trigger_floor_tests {
         };
         let mut sources = HashMap::new();
         sources.insert(0u32, vals);
-        src.calculate(0.0, dt, 120.0, 0.0, &AudioValues { sources }, 0.0)
+        src.calculate(0.0, dt, 120.0, 0.0, &AudioValues::from(sources), 0.0)
     }
 
     fn trigger(floor: f32) -> ModulationSource {
@@ -3266,7 +3266,7 @@ mod manual_gate_tests {
         };
         let mut sources = HashMap::new();
         sources.insert(0u32, vals);
-        engine.update(t, 120.0, 0.0, &AudioValues { sources });
+        engine.update(t, 120.0, 0.0, &AudioValues::from(sources));
     }
 
     fn adsr(gate_source: Option<String>) -> ModulationSource {

@@ -854,11 +854,15 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
                         state.audio.source_levels,
                         state.audio.source_onsets,
                         state.stable_downbeats(),
+                        state.stable_beat(),
                     ),
                 )
             };
             let audio = {
-                let mut values = rustjay_core::modulation::AudioValues::default();
+                let mut values = rustjay_core::modulation::AudioValues {
+                    beat: signals.3,
+                    ..Default::default()
+                };
                 if !spectrum_snapshot.is_empty() {
                     values.sources.insert(
                         0,

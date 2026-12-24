@@ -423,7 +423,7 @@ pub struct LinkState {
     pub num_peers: usize,
     /// Current tempo from Link (BPM).
     pub bpm: f32,
-    /// Current position within a beat cycle (0–1).
+    /// Position through the quantum (0–1): a bar, at the default 4.
     pub beat_phase: f32,
     /// Musical quantum used for beat/phase calculations.
     pub quantum: f64,
@@ -1336,13 +1336,6 @@ impl EngineState {
             }
             _ => f32::NAN,
         }
-    }
-
-    /// The audio tracker's downbeats so far, while it's the steady clock (as
-    /// [`Self::stable_beat_phase`] reads it); otherwise `None`.
-    pub fn stable_downbeats(&self) -> Option<u32> {
-        let sure = self.audio.tempo_confidence >= STABLE_CONFIDENCE;
-        (self.sync_source == SyncSource::Audio && sure).then_some(self.audio.downbeats)
     }
 
     /// Human-readable name of the source currently driving tempo.

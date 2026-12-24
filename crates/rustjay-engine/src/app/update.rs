@@ -18,6 +18,7 @@ pub(super) struct LfoFrame {
     stems: [f32; 6],
     onsets: [u32; 6],
     downbeats: Option<u32>,
+    beat: Option<f32>,
 }
 
 pub(super) struct WebModulationUpdate {
@@ -296,13 +297,17 @@ impl<P: EffectPlugin> App<P> {
             stems: state.audio.source_levels,
             onsets: state.audio.source_onsets,
             downbeats: state.stable_downbeats(),
+            beat: state.stable_beat(),
         }
     }
 
     pub(super) fn update_lfo(&mut self, frame: LfoFrame) -> Vec<(String, f32)> {
         // Build AudioValues after dropping state (borrows from self.cached_fft).
         let audio = {
-            let mut values = rustjay_core::modulation::AudioValues::default();
+            let mut values = rustjay_core::modulation::AudioValues {
+                beat: frame.beat,
+                ..Default::default()
+            };
             if !self.cached_fft.is_empty() {
                 values.sources.insert(
                     0,
