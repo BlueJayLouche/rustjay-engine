@@ -89,9 +89,10 @@ pub(crate) struct AppSettings {
     /// The beat tracker on the learned activation; configs from before it load as off.
     #[serde(default)]
     pub audio_model: bool,
-    /// Onsets from the learned model; configs from before it load as off.
+    /// Onsets from the learned model. Configs from before it load as
+    /// `audio_model` was: the beat model used to switch the onsets too.
     #[serde(default)]
-    pub audio_onset_model: bool,
+    pub audio_onset_model: Option<bool>,
     #[serde(default = "default_fft_size")]
     pub audio_fft_size: usize,
     pub audio_device: Option<String>,
@@ -150,7 +151,7 @@ impl Default for AppSettings {
             audio_normalize: true,
             audio_pink_noise: false,
             audio_model: false,
-            audio_onset_model: false,
+            audio_onset_model: None,
             audio_fft_size: rustjay_audio::DEFAULT_FFT_SIZE,
             audio_device: None,
             #[cfg(feature = "ndi")]
@@ -296,7 +297,7 @@ impl AppSettings {
         state.audio.normalize = self.audio_normalize;
         state.audio.pink_noise_shaping = self.audio_pink_noise;
         state.audio.model = self.audio_model;
-        state.audio.onset_model = self.audio_onset_model;
+        state.audio.onset_model = self.audio_onset_model.unwrap_or(self.audio_model);
         state.audio.fft_size = self.audio_fft_size;
         state.audio.selected_device = self.audio_device.clone();
         #[cfg(feature = "ndi")]
@@ -388,7 +389,7 @@ impl AppSettings {
             audio_normalize: state.audio.normalize,
             audio_pink_noise: state.audio.pink_noise_shaping,
             audio_model: state.audio.model,
-            audio_onset_model: state.audio.onset_model,
+            audio_onset_model: Some(state.audio.onset_model),
             audio_fft_size: state.audio.fft_size,
             audio_device: state.audio.selected_device.clone(),
             #[cfg(feature = "ndi")]
@@ -470,17 +471,32 @@ mod tests {
     use super::{AppSettings, resolve_hide_main_output};
     use rustjay_core::EngineState;
 
-    /// The model switches: a config from before them loads with both off,
-    /// and a saved choice comes back.
+    /// The model switches: a config from before them loads with both off; one
+    /// from before the onset switch keeps the beat model's onsets; and a saved
+    /// choice comes back.
     #[test]
     fn the_model_switches_are_saved_and_old_configs_load_without_them() {
-        let mut json = serde_json::to_value(AppSettings::default()).unwrap();
-        let fields = json.as_object_mut().unwrap();
-        fields.remove("audio_model");
-        fields.remove("audio_onset_model");
-        let old: AppSettings = serde_json::from_value(json).unwrap();
-        assert!(!old.audio_model);
-        assert!(!old.audio_onset_model);
+        let old = |model: Option<bool>| {
+            let mut json = serde_json::to_value(AppSettings::default()).unwrap();
+            let fields = json.as_object_mut().unwrap();
+            fields.remove("audio_model");
+            fields.remove("audio_onset_model");
+            if let Some(m) = model {
+                fields.insert("audio_model".into(), m.into());
+            }
+            let mut state = EngineState::new();
+            serde_json::from_value::<AppSettings>(json)
+                .unwrap()
+                .apply_to_state(&mut state, false);
+            (state.audio.model, state.audio.onset_model)
+        };
+        assert_eq!(old(None), (false, false));
+        assert_eq!(old(Some(false)), (false, false));
+        assert_eq!(
+            old(Some(true)),
+            (true, true),
+            "the beat model's onsets carry over"
+        );
 
         let mut state = EngineState::new();
         state.audio.model = true;

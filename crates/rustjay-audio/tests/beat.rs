@@ -1471,6 +1471,16 @@ fn the_tracker_and_the_onsets_take_the_model_apart() {
         heads[bass],
         bands[bass]
     );
-    let (_, onsets) = go(Activation::Model, false);
+    let (model_alone, onsets) = go(Activation::Model, false);
     assert_eq!(onsets, bands, "the beat model moved the bands' onsets");
+    // The beat model on its own still tracks on the model.
+    let (model_both, _) = go(Activation::Model, true);
+    assert_eq!(
+        model_alone, model_both,
+        "the onset switch moved the model tracker"
+    );
+    assert_ne!(
+        model_alone, flux_beats,
+        "the beat model alone tracked on the flux"
+    );
 }

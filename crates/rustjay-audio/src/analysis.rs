@@ -137,7 +137,7 @@ impl Peaks {
 /// choose apart ([`Analysis::set_onset_model`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Activation {
-    /// Spectral flux in frequency bands. Bass has no onsets.
+    /// Spectral flux in frequency bands.
     #[default]
     Flux,
     /// The learned model.
