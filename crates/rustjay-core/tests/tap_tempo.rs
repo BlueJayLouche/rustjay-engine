@@ -163,7 +163,13 @@ fn a_confident_audio_grid_reaches_the_lfo_snap_and_an_unsure_one_doesnt() {
     assert_eq!(state.stable_beat(), None);
     // Another clock: its beats aren't the audio tracker's bars.
     state.audio.tempo_confidence = rustjay_core::STABLE_CONFIDENCE;
-    assert_eq!(state.stable_beat(), Some(0.4));
+    state.audio.beats = 12;
+    let beat = state.stable_beat().expect("a steady clock");
+    assert_eq!(
+        (beat.clock, beat.phase, beat.count),
+        (rustjay_core::SyncSource::Audio, 0.4, Some(12)),
+        "the tracker's phase and its beat count"
+    );
     state.sync_source = rustjay_core::SyncSource::AbletonLink;
     assert_eq!(state.stable_downbeats(), None);
     // Link's phase runs through its quantum (a bar of 4): 0.3 of the bar is
@@ -172,7 +178,12 @@ fn a_confident_audio_grid_reaches_the_lfo_snap_and_an_unsure_one_doesnt() {
     state.link.quantum = 4.0;
     state.link.beat_phase = 0.3;
     assert_eq!(state.stable_beat_phase(), 0.3);
-    assert!((state.stable_beat().unwrap() - 0.2).abs() < 1e-6);
+    let beat = state.stable_beat().expect("Link's clock");
+    assert!((beat.phase - 0.2).abs() < 1e-6);
+    assert_eq!(
+        (beat.clock, beat.count),
+        (rustjay_core::SyncSource::AbletonLink, None)
+    );
 }
 
 /// MIDI, OSC and the web remote press the tracker's buttons through their

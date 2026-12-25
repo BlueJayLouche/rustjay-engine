@@ -18,7 +18,7 @@ pub(super) struct LfoFrame {
     stems: [f32; 6],
     onsets: [u32; 6],
     downbeats: Option<u32>,
-    beat: Option<f32>,
+    beat: Option<rustjay_core::modulation::SteadyBeat>,
 }
 
 pub(super) struct WebModulationUpdate {

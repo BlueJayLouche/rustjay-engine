@@ -52,16 +52,21 @@ pub enum AudioCommand {
 
 /// The steady clock as modulation triggers read it.
 impl crate::EngineState {
-    /// The steady clock's phase through one beat, for a Beat trigger:
-    /// [`Self::stable_beat_phase`], but per beat for Link, whose phase runs
-    /// through its quantum. `None` without a steady clock.
-    pub fn stable_beat(&self) -> Option<f32> {
+    /// The steady clock for a Beat trigger: which one, its phase through
+    /// one beat ([`Self::stable_beat_phase`], but per beat for Link, whose
+    /// phase runs through its quantum), and the audio tracker's beat count.
+    /// `None` without a steady clock.
+    pub fn stable_beat(&self) -> Option<crate::modulation::SteadyBeat> {
         let phase = self.stable_beat_phase();
-        let beat = match self.sync_source {
+        let phase = match self.sync_source {
             crate::SyncSource::AbletonLink => (phase * self.link.quantum as f32).fract(),
             _ => phase,
         };
-        beat.is_finite().then_some(beat)
+        phase.is_finite().then_some(crate::modulation::SteadyBeat {
+            clock: self.sync_source,
+            phase,
+            count: (self.sync_source == crate::SyncSource::Audio).then_some(self.audio.beats),
+        })
     }
 
     /// Takes `value` for `path` if it's one of [`TRACKER_BUTTONS`] (returns
