@@ -139,7 +139,9 @@ fn mel(path: &str, sample_rate: f32, out: &str) -> anyhow::Result<()> {
     let (samples, sample_rate) = samples(path, sample_rate)?;
     let mut analysis = Analysis::new(sample_rate);
     let mut mel = Vec::new();
-    for block in samples.chunks(((sample_rate / FPS).round() as usize).max(1)) {
+    // Floored: a block can't hold two frames, whose first band rows would
+    // be lost (220 and 221 samples in turn at 22.05 kHz).
+    for block in samples.chunks(((sample_rate / FPS) as usize).max(1)) {
         if analysis.push(block) > 0 {
             mel.extend(
                 analysis
