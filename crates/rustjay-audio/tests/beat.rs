@@ -1070,10 +1070,6 @@ fn a_tap_keeps_running_through_silence() {
     assert!(g.bpm == 120.0 && g.confidence == 1.0, "{g:?}");
 }
 
-/// A kick that decays to silence gives one onset, on the kick, at every
-/// common rate: the frame is 21–32 ms at each, where a fixed 1024 samples was
-/// 5 ms at 192 kHz and fired through the kick's tail (#363). A kick cut off
-/// mid-tone still double-fires on some pitches at any rate (#339).
 /// Seconds after `start` from which every downbeat is on one of `ones`.
 fn settled(r: &Run, ones: &[f32], start: f32) -> f32 {
     let on_one = |d: &f32| ones.iter().any(|o| (o - d).abs() < 0.04);
