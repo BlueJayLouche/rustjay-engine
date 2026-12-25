@@ -60,6 +60,28 @@ pub(crate) const STREAM_ERRORS: [cpal::ErrorKind; 14] = {
     ]
 };
 
+/// Whether an error leaves the stream running, by cpal's docs: an overrun
+/// ("a potential audio glitch"), a reroute ("no rebuild is required"), a
+/// refused real-time priority ("audio will still play"). Any other kind,
+/// or a future one, ends it (#379).
+pub(crate) fn leaves_stream_running(kind: cpal::ErrorKind) -> bool {
+    use cpal::ErrorKind as K;
+    matches!(kind, K::Xrun | K::DeviceChanged | K::RealtimeDenied)
+}
+
+/// The error callback's report: `kind`'s code, unless it leaves the stream
+/// running and an error is already waiting, which may be one that ended it
+/// and must not be lost to a later overrun. Lock-free, for the OS audio
+/// thread.
+pub(crate) fn report_error(stream_error: &AtomicU8, kind: cpal::ErrorKind) {
+    let code = error_code(kind);
+    if leaves_stream_running(kind) {
+        let _ = stream_error.compare_exchange(0, code, Ordering::Relaxed, Ordering::Relaxed);
+    } else {
+        stream_error.store(code, Ordering::Relaxed);
+    }
+}
+
 pub(crate) fn error_code(kind: cpal::ErrorKind) -> u8 {
     STREAM_ERRORS
         .iter()
@@ -98,8 +120,8 @@ where
         },
         // Only the kind's code: cpal can call this on the OS audio thread
         // (CoreAudio's IO thread), where logging can lock and allocate.
-        // `AudioAnalyzer::take_stream_error` logs it.
-        move |err| stream_error.store(error_code(err.kind()), Ordering::Relaxed),
+        // `AudioAnalyzer::take_stream_ended` logs it.
+        move |err| report_error(&stream_error, err.kind()),
         None,
     )?;
     Ok(stream)

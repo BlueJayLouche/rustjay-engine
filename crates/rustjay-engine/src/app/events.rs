@@ -90,7 +90,7 @@ impl<P: EffectPlugin> App<P> {
         if self
             .last_audio_reconnect_attempt
             .is_some_and(|t| t.elapsed() < AUDIO_RECONNECT_INTERVAL)
-            || !analyzer.take_stream_error()
+            || !analyzer.take_stream_ended()
         {
             return;
         }

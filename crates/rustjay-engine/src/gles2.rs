@@ -770,7 +770,7 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
             analyzer.set_amplitude(state.audio.amplitude);
             analyzer.set_smoothing(state.audio.smoothing);
             // Taking it logs it; the Pi doesn't reconnect.
-            let _ = analyzer.take_stream_error();
+            let _ = analyzer.take_stream_ended();
             analyzer.set_model(state.audio.model);
             // ponytail: the Pi's onsets stay on the bands, so the model only
             // runs when the Beat model asks for it (about 2% of an M-series
