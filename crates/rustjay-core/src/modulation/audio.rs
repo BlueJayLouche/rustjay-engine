@@ -52,15 +52,26 @@ impl<'a> AudioSourceValues<'a> {
     }
 }
 
+/// The steady clock in one frame (`EngineState::stable_beat`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SteadyBeat {
+    /// Which clock: one's phase says nothing about another's.
+    pub clock: crate::SyncSource,
+    /// Through the current beat, 0–1.
+    pub phase: f32,
+    /// The audio tracker's beats, counted as it places them. Exact, where
+    /// its phase is projected between publishes and can wrap early.
+    pub count: Option<u32>,
+}
+
 /// All audio source data for the current frame.
 #[derive(Debug, Clone, Default)]
 pub struct AudioValues<'a> {
     /// Per-source audio data, keyed by source id (`u32`).
     pub sources: HashMap<u32, AudioSourceValues<'a>>,
-    /// The steady clock's phase through the current beat
-    /// (`EngineState::stable_beat`); `None` without a steady clock. Present
-    /// with no audio source too: Link and ProDJ need no input.
-    pub beat: Option<f32>,
+    /// The steady clock; `None` without one. Present with no audio source
+    /// too: Link and ProDJ need no input.
+    pub beat: Option<SteadyBeat>,
 }
 
 /// The sources alone, with no steady clock.
@@ -139,14 +150,23 @@ impl TriggerSource {
     pub(crate) fn fired(
         self,
         values: Option<&AudioSourceValues<'_>>,
-        beat: Option<f32>,
+        beat: Option<SteadyBeat>,
         count: &mut Option<u32>,
-        phase: &mut Option<f32>,
+        phase: &mut Option<SteadyBeat>,
     ) -> bool {
+        let forward = |n: u32, c: u32| (1..=u32::MAX / 2).contains(&n.wrapping_sub(c));
         match self {
             TriggerSource::Beat => {
-                // Half a beat back, not any step back: jitter isn't a wrap.
-                let wrapped = matches!((beat, *phase), (Some(n), Some(p)) if n + 0.5 < p);
+                let wrapped = match (beat, *phase) {
+                    // The same clock as last frame: a switch between clocks,
+                    // or one starting, isn't a beat (#373).
+                    (Some(n), Some(p)) if n.clock == p.clock => match (n.count, p.count) {
+                        (Some(c), Some(pc)) => forward(c, pc),
+                        // Half a beat back, not any step back: jitter isn't a wrap.
+                        _ => n.phase + 0.5 < p.phase,
+                    },
+                    _ => false,
+                };
                 *phase = beat;
                 wrapped
             }
@@ -155,7 +175,6 @@ impl TriggerSource {
                     TriggerSource::Onset(s) => Some(v.onsets[s as usize]),
                     _ => v.downbeats,
                 });
-                let forward = |n: u32, c: u32| (1..=u32::MAX / 2).contains(&n.wrapping_sub(c));
                 let moved = matches!((now, *count), (Some(n), Some(c)) if forward(n, c));
                 *count = now;
                 moved
@@ -215,13 +234,18 @@ mod tests {
         );
     }
 
+    fn link(phase: f32) -> Option<SteadyBeat> {
+        phase.is_finite().then_some(SteadyBeat {
+            clock: crate::SyncSource::AbletonLink,
+            phase,
+            count: None,
+        })
+    }
+
     #[test]
     fn the_beat_fires_when_the_steady_phase_wraps() {
         let (mut count, mut phase) = (None, None);
-        let mut fired = |p: f32| {
-            let beat = p.is_finite().then_some(p);
-            TriggerSource::Beat.fired(None, beat, &mut count, &mut phase)
-        };
+        let mut fired = |p: f32| TriggerSource::Beat.fired(None, link(p), &mut count, &mut phase);
         assert!(!fired(0.8));
         assert!(!fired(0.95));
         assert!(fired(0.02));
@@ -232,6 +256,30 @@ mod tests {
         assert!(!fired(0.1), "back: first sight");
         assert!(!fired(0.6));
         assert!(fired(0.05));
+    }
+
+    /// A switch between clocks jumps the phase, which isn't a beat; and the
+    /// audio tracker's beats are counted, not read from its projected phase
+    /// (#373).
+    #[test]
+    fn the_beat_follows_one_clock_and_counts_the_trackers_beats() {
+        let (mut count, mut phase) = (None, None);
+        let audio = |phase: f32, n: u32| {
+            Some(SteadyBeat {
+                clock: crate::SyncSource::Audio,
+                phase,
+                count: Some(n),
+            })
+        };
+        let mut fired = |b| TriggerSource::Beat.fired(None, b, &mut count, &mut phase);
+        assert!(!fired(link(0.8)));
+        assert!(!fired(audio(0.1, 7)), "Link at 0.8 to the tracker at 0.1");
+        assert!(!fired(audio(0.95, 7)));
+        assert!(!fired(audio(0.02, 7)), "a projected wrap before the beat");
+        assert!(fired(audio(0.05, 8)), "the beat");
+        assert!(!fired(audio(0.1, 8)), "once");
+        assert!(!fired(link(0.05)), "the tracker at 0.1 to Link at 0.05");
+        assert!(!fired(audio(0.5, 3)), "the analyser restarted from 0");
     }
 
     fn values(v: AudioSourceValues<'_>) -> AudioValues<'_> {
@@ -284,9 +332,9 @@ mod tests {
         // The per-beat phase (`AudioValues::beat`), not the LFOs' snap phase,
         // which for Link runs through a whole quantum: it wraps at 0.01 here
         // while the beat doesn't.
-        let mut at = |beat: Option<f32>, lfo_phase: f32| {
+        let mut at = |phase: Option<f32>, lfo_phase: f32| {
             let v = AudioValues {
-                beat,
+                beat: phase.and_then(link),
                 ..Default::default()
             };
             trigger.calculate(0.0, 0.01, 120.0, lfo_phase, &v, 0.0)

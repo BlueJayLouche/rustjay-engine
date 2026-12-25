@@ -87,7 +87,7 @@ pub enum StepInterpolation {
 
 mod audio;
 use audio::follow;
-pub use audio::{AudioSourceValues, AudioValues, Stem, TriggerSource};
+pub use audio::{AudioSourceValues, AudioValues, SteadyBeat, Stem, TriggerSource};
 
 // ─── Modulation assignment ─────────────────────────────────────────────────
 
@@ -211,9 +211,9 @@ pub enum ModulationSource {
         /// The source's counter as last seen (runtime).
         #[serde(skip)]
         count_seen: Option<u32>,
-        /// The steady clock's beat phase as last seen (runtime).
+        /// The steady clock as last seen (runtime).
         #[serde(skip)]
-        phase_seen: Option<f32>,
+        phase_seen: Option<SteadyBeat>,
     },
     /// Audio FFT reactivity with custom frequency range.
     AudioBand {
