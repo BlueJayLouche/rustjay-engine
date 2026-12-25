@@ -80,10 +80,14 @@ impl SequencerEngine {
         log::info!("VP-404 sequencer: play");
     }
 
-    /// Return the playhead to the downbeat. Starts a hair *before* step 0 so the
-    /// first advance crosses into it and step 0 fires on the beat.
+    /// Return the playhead to the downbeat: the clock's next bar line, so
+    /// step 0 lands on the 1 the synced pads and the music share (the clock
+    /// glides onto the steady clock's bar). Until then the playhead is
+    /// negative and fires nothing. A hair before, so the advance onto the bar
+    /// line crosses into step 0.
     fn rewind(&mut self) {
-        self.position = -1e-4;
+        let to_bar = (-self.last_clock).rem_euclid(BEATS_PER_BAR);
+        self.position = -to_bar - 1e-4;
         self.current_bar = 0;
         for track in &mut self.current_pattern_mut().tracks {
             track.current_step = 0;
@@ -121,8 +125,21 @@ impl SequencerEngine {
     /// The next `tick(clock)` will produce a delta ≈ 0 instead of a large
     /// negative value that would stall the sequencer.
     pub fn reset_with_clock(&mut self, clock: f32) {
-        self.rewind();
         self.last_clock = clock;
+        self.rewind();
+    }
+
+    /// Move the playhead, its gates and the clock it last saw by `beats`
+    /// (a tap moving the beat clock), firing and replaying nothing: it stays
+    /// on the clock's bars.
+    pub fn nudge(&mut self, beats: f32) {
+        self.position += beats;
+        self.last_clock += beats;
+        for track in &mut self.current_pattern_mut().tracks {
+            for gate in &mut track.active_gates {
+                gate.end_beat += beats;
+            }
+        }
     }
 
     pub fn current_pattern(&self) -> &Pattern {
@@ -273,7 +290,8 @@ impl SequencerEngine {
         let start_step = (prev_beat / BEATS_PER_STEP).floor() as i64;
         let end_step = (beat / BEATS_PER_STEP).floor() as i64;
 
-        for step_index in (start_step + 1)..=end_step {
+        // Not before step 0: a playhead waiting for the bar fires nothing.
+        for step_index in (start_step + 1).max(0)..=end_step {
             let step_in_pattern = step_index.rem_euclid(pattern_len as i64) as usize;
 
             let pattern = self.current_pattern_mut();
@@ -340,6 +358,68 @@ mod tests {
 
         let cmds = handle.cmds.lock().unwrap();
         assert!(cmds.iter().any(|c| matches!(c, PadCmd::Trigger(0))));
+    }
+
+    /// Play mid-bar waits for the clock's next bar line, then step 0 fires
+    /// on it: the 1 the synced pads and the music share.
+    #[test]
+    fn play_starts_on_the_clocks_next_bar() {
+        let mut seq = SequencerEngine::new(4);
+        seq.toggle_step(0, 0);
+        // A step the wait before the bar would reach as step -4: it mustn't
+        // play as a lead-in.
+        seq.toggle_step(0, 12);
+        let handle = BankHandle::new();
+        seq.tick(5.3, &handle); // the clock is 1.3 beats into its second bar
+        seq.play();
+        let mut fired_at = None;
+        for k in 1..=40 {
+            let clock = 5.3 + k as f32 * 0.1;
+            seq.tick(clock, &handle);
+            let fired = seq
+                .events
+                .iter()
+                .any(|e| matches!(e, SequencerEvent::Trigger { pad: 0, .. }));
+            if fired && fired_at.is_none() {
+                fired_at = Some(clock);
+            }
+        }
+        let at = fired_at.expect("step 0 fired");
+        assert!(
+            (8.0..8.11).contains(&at),
+            "the first step at clock {at}, not on the bar at 8"
+        );
+    }
+
+    /// A tap moving the clock moves the playhead with it: nothing fires or
+    /// replays, and step 0 still lands on the clock's bar line.
+    #[test]
+    fn a_nudge_keeps_the_playhead_on_the_clocks_bars() {
+        let mut seq = SequencerEngine::new(4);
+        seq.toggle_step(0, 0);
+        let handle = BankHandle::new();
+        seq.tick(5.3, &handle);
+        seq.play();
+        seq.tick(6.0, &handle);
+        seq.nudge(-0.4); // a tap moved the clock back from 6.0 to 5.6
+        let mut fired_at = None;
+        for k in 1..=40 {
+            let clock = 5.6 + k as f32 * 0.1;
+            seq.tick(clock, &handle);
+            if fired_at.is_none()
+                && seq
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, SequencerEvent::Trigger { pad: 0, .. }))
+            {
+                fired_at = Some(clock);
+            }
+        }
+        let at = fired_at.expect("step 0 fired");
+        assert!(
+            (8.0..8.11).contains(&at),
+            "the first step at clock {at}, not on the bar at 8"
+        );
     }
 
     #[test]
