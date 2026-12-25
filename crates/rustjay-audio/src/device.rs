@@ -98,7 +98,7 @@ where
         },
         // Only the kind's code: cpal can call this on the OS audio thread
         // (CoreAudio's IO thread), where logging can lock and allocate.
-        // `AudioAnalyzer::take_stream_error` logs it.
+        // `AudioAnalyzer::take_stream_ended` logs it.
         move |err| stream_error.store(error_code(err.kind()), Ordering::Relaxed),
         None,
     )?;

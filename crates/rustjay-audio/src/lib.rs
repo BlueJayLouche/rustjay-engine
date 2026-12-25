@@ -91,20 +91,30 @@ impl AudioAnalyzer {
         }
     }
 
-    /// Returns `true` if the audio callback errored since last call; clears the flag.
-    /// Whether the input stream reported an error since the last call (and
-    /// clears it). It's logged here, on the caller's thread: the stream's
-    /// callback runs on the OS audio thread, where it can't (#342).
-    pub fn take_stream_error(&self) -> bool {
+    /// Whether the input stream reported an error since the last call that
+    /// ended it, so it needs starting again (and clears it). Any error is
+    /// logged here, on the caller's thread: the stream's callback runs on the
+    /// OS audio thread, where it can't (#342). An overrun, a reroute or a
+    /// refused real-time priority leave the stream running, and cpal says so:
+    /// restarting for them reset the beat grid on every CPU spike (#379).
+    pub fn take_stream_ended(&self) -> bool {
         let code = self.stream_error.swap(0, Ordering::Relaxed);
         if code == 0 {
             return false;
         }
-        match STREAM_ERRORS.get(code as usize - 1) {
+        let kind = STREAM_ERRORS.get(code as usize - 1);
+        match kind {
             Some(kind) => log::warn!("[Audio] the input stream reported {kind:?}"),
             None => log::warn!("[Audio] the input stream reported an unknown error"),
         }
-        true
+        !kind.is_some_and(|k| {
+            matches!(
+                k,
+                cpal::ErrorKind::Xrun
+                    | cpal::ErrorKind::DeviceChanged
+                    | cpal::ErrorKind::RealtimeDenied
+            )
+        })
     }
 
     pub fn fft_size(&self) -> usize {
@@ -539,15 +549,38 @@ mod tests {
         assert_eq!(a.get_fft()[0], 0.0, "a dead thread's bands");
     }
 
-    /// The stream's error is taken once, with its kind (logged there).
+    /// The stream's error is taken once, with its kind (logged there), and
+    /// only one that ends the stream asks for a restart: an overrun doesn't
+    /// (#379).
     #[test]
     fn a_stream_error_is_taken_once() {
         let a = AudioAnalyzer::new();
-        assert!(!a.take_stream_error());
-        a.stream_error
-            .store(device::error_code(cpal::ErrorKind::Xrun), Ordering::Relaxed);
-        assert!(a.take_stream_error());
-        assert!(!a.take_stream_error(), "taken");
+        assert!(!a.take_stream_ended());
+        let report = |kind| {
+            a.stream_error
+                .store(device::error_code(kind), Ordering::Relaxed)
+        };
+        report(cpal::ErrorKind::DeviceNotAvailable);
+        assert!(a.take_stream_ended());
+        assert!(!a.take_stream_ended(), "taken");
+        for kind in [
+            cpal::ErrorKind::Xrun,
+            cpal::ErrorKind::DeviceChanged,
+            cpal::ErrorKind::RealtimeDenied,
+        ] {
+            report(kind);
+            assert!(!a.take_stream_ended(), "{kind:?} leaves the stream running");
+        }
+        for kind in [
+            cpal::ErrorKind::StreamInvalidated,
+            cpal::ErrorKind::BackendError,
+            cpal::ErrorKind::Other,
+        ] {
+            report(kind);
+            assert!(a.take_stream_ended(), "{kind:?} ends it");
+        }
+        a.stream_error.store(u8::MAX, Ordering::Relaxed);
+        assert!(a.take_stream_ended(), "an unknown error ends it");
         assert_eq!(
             STREAM_ERRORS[device::error_code(cpal::ErrorKind::Xrun) as usize - 1],
             cpal::ErrorKind::Xrun
