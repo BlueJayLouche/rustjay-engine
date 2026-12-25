@@ -129,6 +129,19 @@ impl SequencerEngine {
         self.rewind();
     }
 
+    /// Move the playhead, its gates and the clock it last saw by `beats`
+    /// (a tap moving the beat clock), firing and replaying nothing: it stays
+    /// on the clock's bars.
+    pub fn nudge(&mut self, beats: f32) {
+        self.position += beats;
+        self.last_clock += beats;
+        for track in &mut self.current_pattern_mut().tracks {
+            for gate in &mut track.active_gates {
+                gate.end_beat += beats;
+            }
+        }
+    }
+
     pub fn current_pattern(&self) -> &Pattern {
         &self.patterns[self.current_pattern]
     }
@@ -368,6 +381,37 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, SequencerEvent::Trigger { pad: 0, .. }));
             if fired && fired_at.is_none() {
+                fired_at = Some(clock);
+            }
+        }
+        let at = fired_at.expect("step 0 fired");
+        assert!(
+            (8.0..8.11).contains(&at),
+            "the first step at clock {at}, not on the bar at 8"
+        );
+    }
+
+    /// A tap moving the clock moves the playhead with it: nothing fires or
+    /// replays, and step 0 still lands on the clock's bar line.
+    #[test]
+    fn a_nudge_keeps_the_playhead_on_the_clocks_bars() {
+        let mut seq = SequencerEngine::new(4);
+        seq.toggle_step(0, 0);
+        let handle = BankHandle::new();
+        seq.tick(5.3, &handle);
+        seq.play();
+        seq.tick(6.0, &handle);
+        seq.nudge(-0.4); // a tap moved the clock back from 6.0 to 5.6
+        let mut fired_at = None;
+        for k in 1..=40 {
+            let clock = 5.6 + k as f32 * 0.1;
+            seq.tick(clock, &handle);
+            if fired_at.is_none()
+                && seq
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, SequencerEvent::Trigger { pad: 0, .. }))
+            {
                 fired_at = Some(clock);
             }
         }

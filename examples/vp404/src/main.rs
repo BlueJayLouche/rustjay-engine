@@ -76,6 +76,8 @@ struct Vp404 {
     accumulated_beats: f64,
     /// The steady clock's last tempo, kept while it's unsure.
     steady_bpm: f32,
+    /// `AudioState::last_tap_time` last seen: a change is a tap.
+    last_tap: f64,
     last_tick: Instant,
     /// Controller transport: previous param values for edge detection
     /// (record, seq_play, step_record, pattern_next, pattern_prev).
@@ -132,6 +134,7 @@ impl Vp404 {
             record_mode: false,
             accumulated_beats: 0.0,
             steady_bpm: 0.0,
+            last_tap: 0.0,
             last_tick: Instant::now(),
             prev_transport: [0.0; 6],
             rec_armed: false,
@@ -666,6 +669,27 @@ impl EffectPlugin for Vp404 {
                 .unwrap_or(120.0);
             let elapsed = bpm as f64 / 60.0 * dt.as_secs_f64();
             self.accumulated_beats = glide(self.accumulated_beats, elapsed, steady);
+            // A tap (TAP, ⌘B, MIDI, OSC, web) says where the beat is: the
+            // clock's nearest beat snaps onto it, where drift only glides.
+            // Not under Link or ProDJ, whose clock is the beat; the bar stays
+            // (the tracker's 1 button and Shift+Space set it).
+            let tap = engine.audio.last_tap_time;
+            if tap != self.last_tap {
+                self.last_tap = tap;
+                let external = steady.is_some()
+                    && matches!(
+                        engine.sync_source,
+                        rustjay_core::SyncSource::AbletonLink | rustjay_core::SyncSource::ProDj
+                    );
+                let age = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(f64::MAX, |d| d.as_secs_f64() - tap);
+                if !external && (0.0..2.0).contains(&age) {
+                    let shift = tap_shift(self.accumulated_beats, age * bpm as f64 / 60.0);
+                    self.accumulated_beats += shift;
+                    state.sequencer.nudge(shift as f32);
+                }
+            }
             for p in &mut bank.pads {
                 p.update(dt, self.accumulated_beats as f32);
             }
@@ -948,6 +972,13 @@ fn glide(clock: f64, elapsed: f64, steady: Option<(f64, f64)>) -> f64 {
     next + (err * elapsed.min(1.0)).clamp(-0.5 * elapsed, 0.5 * elapsed)
 }
 
+/// How far to move the beat clock so a tap `since` beats ago fell on a
+/// beat: the nearest one, so never more than half a beat either way.
+fn tap_shift(clock: f64, since: f64) -> f64 {
+    let at_tap = clock - since;
+    at_tap.round() - at_tap
+}
+
 /// Pad `i`'s trigger value, with modulation: a Trigger source (a kick onset,
 /// the beat) assigned to it presses the pad as a MIDI note does.
 fn pad_trig(engine: &EngineState, i: usize) -> f32 {
@@ -1047,6 +1078,29 @@ mod tests {
         }
         // 3.9 onto 0.1 is 0.2 beats ahead, not 3.8 behind.
         assert!(super::glide(3.9, 0.0333, Some((0.1, 4.0))) > 3.9 + 0.0333);
+    }
+
+    /// A tap puts the clock's nearest beat on it: never more than half a beat
+    /// either way.
+    #[test]
+    fn a_tap_snaps_the_nearest_beat_onto_it() {
+        use super::tap_shift;
+        // A tap 0.05 beats ago, the clock at 10.3: the tap was at 10.25, a
+        // quarter past beat 10, so the clock moves back a quarter.
+        assert!((tap_shift(10.3, 0.05) + 0.25).abs() < 1e-9);
+        // At 10.7 at the tap: the next beat, 0.3 on.
+        assert!((tap_shift(10.8, 0.1) - 0.3).abs() < 1e-9);
+        assert_eq!(tap_shift(12.0, 0.0), 0.0, "on a beat already");
+        for k in 0..100 {
+            let clock = 7.0 + k as f64 * 0.0137;
+            let shift = tap_shift(clock, 0.02);
+            assert!(shift.abs() <= 0.5 + 1e-9, "{clock}: {shift}");
+            let at_tap = clock + shift - 0.02;
+            assert!(
+                (at_tap - at_tap.round()).abs() < 1e-9,
+                "{clock}: off the beat"
+            );
+        }
     }
 
     /// A modulation trigger on a pad presses it: the pad reads its trigger
