@@ -102,19 +102,21 @@ impl AudioAnalyzer {
         if code == 0 {
             return false;
         }
-        let kind = STREAM_ERRORS.get(code as usize - 1);
-        match kind {
-            Some(kind) => log::warn!("[Audio] the input stream reported {kind:?}"),
-            None => log::warn!("[Audio] the input stream reported an unknown error"),
+        match STREAM_ERRORS.get(code as usize - 1) {
+            // Sustained overruns would warn every frame.
+            Some(&kind) if device::leaves_stream_running(kind) => {
+                log::debug!("[Audio] the input stream reported {kind:?}");
+                false
+            }
+            Some(kind) => {
+                log::warn!("[Audio] the input stream reported {kind:?}");
+                true
+            }
+            None => {
+                log::warn!("[Audio] the input stream reported an unknown error");
+                true
+            }
         }
-        !kind.is_some_and(|k| {
-            matches!(
-                k,
-                cpal::ErrorKind::Xrun
-                    | cpal::ErrorKind::DeviceChanged
-                    | cpal::ErrorKind::RealtimeDenied
-            )
-        })
     }
 
     pub fn fft_size(&self) -> usize {
@@ -556,28 +558,34 @@ mod tests {
     fn a_stream_error_is_taken_once() {
         let a = AudioAnalyzer::new();
         assert!(!a.take_stream_ended());
-        let report = |kind| {
-            a.stream_error
-                .store(device::error_code(kind), Ordering::Relaxed)
-        };
+        // Reported as the stream's error callback reports them.
+        let report = |kind| device::report_error(&a.stream_error, kind);
         report(cpal::ErrorKind::DeviceNotAvailable);
         assert!(a.take_stream_ended());
         assert!(!a.take_stream_ended(), "taken");
-        for kind in [
+        let running = [
             cpal::ErrorKind::Xrun,
             cpal::ErrorKind::DeviceChanged,
             cpal::ErrorKind::RealtimeDenied,
-        ] {
+        ];
+        for kind in STREAM_ERRORS {
             report(kind);
-            assert!(!a.take_stream_ended(), "{kind:?} leaves the stream running");
+            let ends = !running.contains(&kind);
+            assert_eq!(
+                a.take_stream_ended(),
+                ends,
+                "{kind:?} ends the stream: {ends}"
+            );
         }
-        for kind in [
+        // An overrun after an error that ended the stream, before it's taken,
+        // doesn't hide it.
+        for fatal in [
+            cpal::ErrorKind::DeviceNotAvailable,
             cpal::ErrorKind::StreamInvalidated,
-            cpal::ErrorKind::BackendError,
-            cpal::ErrorKind::Other,
         ] {
-            report(kind);
-            assert!(a.take_stream_ended(), "{kind:?} ends it");
+            report(fatal);
+            report(cpal::ErrorKind::Xrun);
+            assert!(a.take_stream_ended(), "{fatal:?} then an overrun");
         }
         a.stream_error.store(u8::MAX, Ordering::Relaxed);
         assert!(a.take_stream_ended(), "an unknown error ends it");
