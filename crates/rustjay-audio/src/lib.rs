@@ -103,9 +103,14 @@ impl AudioAnalyzer {
             return false;
         }
         match STREAM_ERRORS.get(code as usize - 1) {
-            // Sustained overruns would warn every frame.
+            // Sustained overruns would log every frame.
+            Some(cpal::ErrorKind::Xrun) => {
+                log::debug!("[Audio] the input stream reported an overrun");
+                false
+            }
+            // A reroute can move a default-device stream to another mic.
             Some(&kind) if device::leaves_stream_running(kind) => {
-                log::debug!("[Audio] the input stream reported {kind:?}");
+                log::info!("[Audio] the input stream reported {kind:?}; still running");
                 false
             }
             Some(kind) => {
@@ -587,6 +592,10 @@ mod tests {
             report(cpal::ErrorKind::Xrun);
             assert!(a.take_stream_ended(), "{fatal:?} then an overrun");
         }
+        // And a waiting overrun doesn't keep out a later error that ends it.
+        report(cpal::ErrorKind::Xrun);
+        report(cpal::ErrorKind::DeviceNotAvailable);
+        assert!(a.take_stream_ended(), "an overrun then DeviceNotAvailable");
         a.stream_error.store(u8::MAX, Ordering::Relaxed);
         assert!(a.take_stream_ended(), "an unknown error ends it");
         assert_eq!(
