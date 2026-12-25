@@ -4,8 +4,9 @@
 //! the model), so tests, offline
 //! evaluation and the audio thread all drive the same code.
 //!
-//! Frames are 21–32 ms (Hann; 1024 samples at 44.1 and 48 kHz) every
-//! `sample_rate / 100` samples, whatever the rate. Features are 80 log-mel
+//! Frames are 21–32 ms (Hann; 1024 samples at 44.1 and 48 kHz), exactly
+//! 100 a second at any rate: every `sample_rate / 100` samples, alternating
+//! 220 and 221 at 22.05 kHz. Features are 80 log-mel
 //! bands, `ln(1 + mel(|X|))`, with the filterbank built for the actual rate. The beat activation is spectral flux
 //! (the rise in each band, summed): full-band plus the kick band, each over
 //! its own running mean, so it reads the same at any volume. Or, with
@@ -229,14 +230,18 @@ const OTHER: Group = Group {
 };
 
 pub struct Analysis {
-    hop: usize,
+    /// The rate in whole samples a second: a frame is due each time
+    /// `since_hop`, counting `FPS` a sample, reaches it. So frames come at
+    /// exactly `FPS` a second at any rate, where rounding the hop to whole
+    /// samples read tempos 0.23% off at 22.05 kHz (#380).
+    rate: u64,
     /// The frame length ([`window_len`]).
     win: usize,
     /// Scales the spectrum's magnitudes to what a `WIN_48K` frame gives.
     norm: f32,
     ring: Vec<f32>,
     pos: usize,
-    since_hop: usize,
+    since_hop: u64,
     window: Vec<f32>,
     fft: Arc<dyn RealToComplex<f32>>,
     frame_buf: Vec<f32>,
@@ -302,7 +307,7 @@ impl Analysis {
             ),
         ];
         Self {
-            hop: ((sample_rate / FPS).round() as usize).max(1),
+            rate: (sample_rate.round() as u64).max(FPS as u64),
             win,
             norm: WIN_48K as f32 / win as f32,
             ring: vec![0.0; win],
@@ -343,9 +348,9 @@ impl Analysis {
         for &s in samples {
             self.ring[self.pos] = s;
             self.pos = (self.pos + 1) % self.win;
-            self.since_hop += 1;
-            if self.since_hop == self.hop {
-                self.since_hop = 0;
+            self.since_hop += FPS as u64;
+            if self.since_hop >= self.rate {
+                self.since_hop -= self.rate;
                 self.analyse();
                 frames += 1;
             }
