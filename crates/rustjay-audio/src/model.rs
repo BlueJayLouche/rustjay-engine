@@ -236,38 +236,64 @@ fn parse(bytes: &[u8]) -> Option<Model> {
 mod tests {
     use super::*;
 
-    /// The Rust forward pass against PyTorch's, on 400 frames of a CC0 eval
-    /// render (`golden.bin`, from `export.py`): the unfolded model, so the
-    /// BatchNorm folding is checked too.
-    #[test]
-    fn matches_pytorch() {
+    /// `golden.bin` (from `export.py`): 400 frames of a CC0 eval render's
+    /// log-mel bands, and PyTorch's heads on them.
+    fn golden() -> (Vec<Vec<f32>>, Vec<[f32; HEADS]>) {
         let g = include_bytes!("../model/golden.bin");
         let word = |i: usize| u32::from_le_bytes(g[i * 4..i * 4 + 4].try_into().unwrap()) as usize;
         let (frames, bands, heads) = (word(0), word(1), word(2));
         assert_eq!((bands, heads), (80, HEADS));
         let f = |i: usize| f32::from_le_bytes(g[12 + i * 4..16 + i * 4].try_into().unwrap());
+        let mels = (0..frames)
+            .map(|t| (0..bands).map(|b| f(t * bands + b)).collect())
+            .collect();
+        let outs = (0..frames)
+            .map(|t| std::array::from_fn(|k| f(frames * bands + t * heads + k)))
+            .collect();
+        (mels, outs)
+    }
+
+    /// The Rust forward pass against PyTorch's: the unfolded model, so the
+    /// BatchNorm folding is checked too.
+    #[test]
+    fn matches_pytorch() {
+        let (mels, outs) = golden();
         let mut m = Model::new();
         let mut worst = 0.0f32;
-        for t in 0..frames {
-            let mel: Vec<f32> = (0..bands).map(|b| f(t * bands + b)).collect();
-            let got = m.step(&mel);
-            for (k, got) in got.iter().enumerate() {
-                worst = worst.max((got - f(frames * bands + t * heads + k)).abs());
+        for (mel, want) in mels.iter().zip(&outs) {
+            for (got, want) in m.step(mel).iter().zip(want) {
+                worst = worst.max((got - want).abs());
             }
         }
         assert!(worst < 1e-4, "max |rust - pytorch| = {worst}");
     }
 
+    /// After infinite, NaN and saturating frames the model comes back: on
+    /// the golden frames it ends as a fresh model does. Finite alone would
+    /// pass a state stuck at a finite value (#365).
     #[test]
     fn a_non_finite_frame_doesnt_stick() {
+        let (mels, _) = golden();
+        let run = |m: &mut Model| mels.iter().map(|mel| m.step(mel)).collect::<Vec<_>>();
+        let fresh = run(&mut Model::new());
         let mut m = Model::new();
-        let quiet = [1.0; 80];
-        let before = m.step(&quiet);
-        m.step(&[f32::INFINITY; 80]);
-        m.step(&[f32::NAN; 80]);
-        let after = (0..300).map(|_| m.step(&quiet)).last().unwrap();
-        assert!(after.iter().all(|p| p.is_finite()), "{after:?}");
-        assert!(before.iter().all(|p| p.is_finite()));
+        for bad in [
+            1.0,
+            f32::INFINITY,
+            f32::NAN,
+            f32::MAX.ln_1p(),
+            f32::NEG_INFINITY,
+        ] {
+            m.step(&[bad; 80]);
+        }
+        let after = run(&mut m);
+        assert!(after.iter().flatten().all(|p| p.is_finite()));
+        // The second half: the conv history and the GRU have forgotten them.
+        let worst = (mels.len() / 2..mels.len())
+            .flat_map(|t| (0..HEADS).map(move |k| (t, k)))
+            .map(|(t, k)| (after[t][k] - fresh[t][k]).abs())
+            .fold(0.0f32, f32::max);
+        assert!(worst < 1e-2, "max |after - fresh| = {worst}");
     }
 
     #[test]
