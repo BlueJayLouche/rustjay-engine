@@ -85,7 +85,7 @@ fn build_uniforms(&self, s: &MyState, engine: &EngineState) -> MyUniforms {
 
 ### Stems and triggers in the Modulation tab
 
-- **+ Stem** adds a source that follows one source's level, with attack, release and gain, like an audio band. A band mixes every instrument in its range; a stem is one instrument.
+- **+ Stem level** adds a source that follows one source's level, with attack, release and gain, like an audio band. A band mixes every instrument in its range; a stem is one instrument. It's a level, not hits: in a mix it rarely goes quiet, so on a pad's trigger it holds the pad down. For a press on every hit, use a **Trigger** with **Fires on** set to the stem.
 - A **Trigger**'s **Fires on** picks what opens its gate for **Hold** seconds:
   - **Band energy:** the band's jump above its average, as before.
   - **A stem's onset:** Kick, Snare, Hats or Mix, and Bass with the Onset model on.

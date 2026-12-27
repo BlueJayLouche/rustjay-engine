@@ -486,7 +486,7 @@ fn audio_tab_tracker_controls_write_their_commands() {
     assert!(shared.lock().unwrap().audio.model);
 }
 
-/// The Modulation tab: "+ Stem" adds a stem source, and a trigger's "Fires on"
+/// The Modulation tab: "+ Stem level" adds a stem source, and a trigger's "Fires on"
 /// picker sets its source and hides the band's own controls, which come back
 /// with "Band energy".
 #[test]
@@ -518,7 +518,7 @@ fn a_trigger_fires_on_a_stem_onset_and_a_stem_source_is_added() {
     };
     let before = kinds(&shared).len();
 
-    harness.get_by_label("+ Stem").click();
+    harness.get_by_label("+ Stem level").click();
     harness.run_steps(3);
     assert!(matches!(
         kinds(&shared).last(),
