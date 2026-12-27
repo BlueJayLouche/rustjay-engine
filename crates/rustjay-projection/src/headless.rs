@@ -49,6 +49,7 @@ impl HeadlessOutput {
         height: u32,
         stages: Vec<Box<dyn ProjectionStage>>,
     ) -> Self {
+        let (width, height) = fit(device, width, height);
         // BGRA to match the rest of the output pipeline (projector surfaces,
         // recorder, NDI/Syphon senders), so a frame can be fed straight to
         // `OutputManager::submit_frame` with no channel swizzle. The stages
@@ -91,6 +92,7 @@ impl HeadlessOutput {
     /// Reallocation happens only when the size actually changes (REQ-08.1).
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         if width > 0 && height > 0 && (width != self.width || height != self.height) {
+            let (width, height) = fit(device, width, height);
             self.width = width;
             self.height = height;
 
@@ -382,6 +384,19 @@ impl HeadlessOutput {
     }
 }
 
+/// A size this GPU can make the output's textures at. A host's saved size can
+/// say 0, or more than the device's limit (a hand-edited file, or 8192 on a
+/// 4096 px GPU), and either is a wgpu validation panic on the render thread.
+fn fit(device: &wgpu::Device, width: u32, height: u32) -> (u32, u32) {
+    let max = device.limits().max_texture_dimension_2d;
+    let fitted = (width.clamp(1, max), height.clamp(1, max));
+    if fitted != (width, height) {
+        let (w, h) = fitted;
+        log::warn!("[Headless] {width}×{height} is outside this GPU's 1–{max} px; using {w}×{h}");
+    }
+    fitted
+}
+
 fn create_offscreen(
     device: &wgpu::Device,
     width: u32,
@@ -497,6 +512,26 @@ mod tests {
         assert_eq!(&pixels[4..8], &[0, 0, 0, 255]);
         assert_eq!(&pixels[8..12], &[0, 0, 0, 255]);
         assert_eq!(&pixels[12..16], &[255, 255, 255, 255]);
+    }
+
+    /// A size of 0, or past the GPU's limit, is fitted to it rather than a
+    /// validation panic.
+    #[test]
+    fn a_size_the_gpu_cant_make_is_fitted() {
+        let (device, _queue) = pollster::block_on(crate::test_harness::init_wgpu());
+        let max = device.limits().max_texture_dimension_2d;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let stage = IdentityStage::new(&device, wgpu::TextureFormat::Bgra8Unorm);
+        let mut output = HeadlessOutput::new(&device, 0, 2, vec![Box::new(stage)]);
+        let made = output.size();
+        output.resize(&device, 2, max + 1);
+        let error = pollster::block_on(scope.pop());
+        assert!(
+            error.is_none(),
+            "a size reached the GPU unfitted: {error:?}"
+        );
+        assert_eq!(made, [1, 2]);
+        assert_eq!(output.size(), [2, max]);
     }
 
     #[test]
