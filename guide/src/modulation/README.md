@@ -94,7 +94,7 @@ fn build_uniforms(&self, s: &MyState, engine: &EngineState) -> MyUniforms {
 
   Each hit is its own press: a hit while the gate is still open closes it for one frame and opens it again, so a pad or an envelope retriggers on every hit rather than holding one press. **Min gap** drops hits closer than it to the last; with the bands, about half a beat keeps the kick and drops the bass ripple after it.
 
-  Set an ADSR's gate to the trigger for an envelope on every kick or every bar.
+  Set an ADSR's gate to the trigger for an envelope on every kick or every bar. **Fires on** can change after the trigger is assigned: its assignments stay, and it starts afresh on the new source.
 - **Older releases:**
   - A preset with a Stem source doesn't load at all in a release from before this one (in KOVVBOJ, the whole set doesn't). Saving a preset of the same name there replaces it.
   - There, a trigger's **Fires on** is ignored, and it fires on its band.

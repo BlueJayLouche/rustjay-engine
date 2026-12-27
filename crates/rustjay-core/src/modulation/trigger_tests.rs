@@ -62,6 +62,69 @@ fn a_hit_within_the_hold_presses_anew() {
     assert_eq!(presses, 10, "a press a hit");
 }
 
+/// The order it was found in (vp404): a band trigger assigned to a pad
+/// first, then its **Fires on** switched to the Snare's onsets, as the
+/// Modulation tab switches it (what the last source saw resets, the gate's
+/// state stays). Through the engine to the pad's value, each snare is a new
+/// press: the one press used to hold for ever.
+#[test]
+fn switched_to_onsets_after_assigning_each_snare_presses_the_pad() {
+    let mut engine = ModulationEngine::new();
+    let uuid = engine.add_source(trigger(0.1));
+    engine.assign("pad0_trig", &uuid, 1.0, None);
+    let frame = |e: &mut ModulationEngine, t: f32, level: f32, snare: u32| {
+        let (spectrum, level) = audio(level);
+        let vals = AudioSourceValues {
+            fft: &spectrum,
+            level,
+            sample_rate: 44100.0,
+            onsets: [0, snare, 0, 0, 0, 0],
+            ..Default::default()
+        };
+        e.update(
+            t,
+            120.0,
+            0.0,
+            &AudioValues::from(HashMap::from([(0u32, vals)])),
+        );
+        e.get_modulation("pad0_trig")
+    };
+    let mut t = 0.0;
+    // Band hits open its gate.
+    for k in 0..60 {
+        t += 0.016;
+        frame(&mut engine, t, if k % 20 == 19 { 1.0 } else { 0.05 }, 0);
+    }
+    let i = engine.source_idx(&uuid).unwrap();
+    if let ModulationSource::AudioTrigger {
+        source,
+        count_seen,
+        phase_seen,
+        ..
+    } = &mut engine.sources[i].source
+    {
+        (*source, *count_seen, *phase_seen) = (Some(TriggerSource::Onset(Stem::Snare)), None, None);
+    }
+    // A busy snare: an onset every 6 frames, about the bands' refractory.
+    let (mut snare, mut prev, mut presses) = (0, 0.0, 0);
+    for k in 0..600 {
+        t += 0.016;
+        if k % 6 == 0 {
+            snare += 1;
+        }
+        let pad = frame(&mut engine, t, 0.05, snare);
+        if pad > 0.5 && prev <= 0.5 {
+            presses += 1;
+        }
+        prev = pad;
+    }
+    assert_eq!(
+        presses,
+        snare - 1,
+        "a press a snare (the first is first sight)"
+    );
+}
+
 #[test]
 fn a_jump_in_energy_opens_the_gate_for_the_hold() {
     let mut t = trigger(0.2);
