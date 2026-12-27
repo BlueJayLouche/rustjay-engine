@@ -607,21 +607,25 @@ impl OutputManager {
         false
     }
 
+    /// Whether frames have come at `size` for [`RESIZE_SETTLE`]; a new size
+    /// starts the count.
+    fn settled_at(&mut self, size: (u32, u32)) -> bool {
+        match self.resized {
+            Some((s, since)) if s == size => since.elapsed() >= RESIZE_SETTLE,
+            _ => {
+                self.resized = Some((size, std::time::Instant::now()));
+                false
+            }
+        }
+    }
+
     /// Between takes after a resize (see `deliver`): once frames have come at
     /// one size for [`RESIZE_SETTLE`], start the next take at it with the
     /// same settings, named `-2`, `-3`, …. Returns whether `size`'s frame goes
     /// to that take.
     fn carry_on_at(&mut self, size: (u32, u32)) -> bool {
-        match self.resized {
-            Some((s, since)) if s == size => {
-                if since.elapsed() < RESIZE_SETTLE {
-                    return false;
-                }
-            }
-            _ => {
-                self.resized = Some((size, std::time::Instant::now()));
-                return false;
-            }
+        if !self.settled_at(size) {
+            return false;
         }
         let Some(take) = self.take.take() else {
             return false;
@@ -672,11 +676,23 @@ impl OutputManager {
         // flight at the old size came first, and went into the take). Finish
         // the take now, so its audio stops with its video, and carry on in
         // the next once the new size settles.
+        // A take with no frames yet is getting ones from before it started,
+        // left in the readback pool by the last take: it skips those, unless
+        // they keep coming, which makes it a resize too.
         let size = (_width, _height);
-        if self.recorder.as_ref().is_some_and(|r| r.size() != size)
-            && let Some(rec) = self.recorder.take()
+        match self
+            .recorder
+            .as_ref()
+            .map(|r| (r.size() == size, r.frames() > 0))
         {
-            rec.finish_in_background();
+            Some((true, _)) => self.resized = None,
+            Some((false, false)) if !self.settled_at(size) => return,
+            Some((false, _)) => {
+                if let Some(rec) = self.recorder.take() {
+                    rec.finish_in_background();
+                }
+            }
+            None => {}
         }
         if self.recorder.is_none() && self.take.is_some() && !self.carry_on_at(size) {
             return;
@@ -841,6 +857,7 @@ mod tests {
             child,
             &dir.join("take.mp4"),
             (1, 1),
+            1,
         ));
         let (stopped_tx, stopped) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -870,7 +887,7 @@ mod tests {
         let path = dir.join("take.mp4");
         let child = std::process::Command::new("true").spawn().unwrap();
         let mut manager = OutputManager::new();
-        manager.recorder = Some(recorder::Recorder::stub(child, &path, (2, 2)));
+        manager.recorder = Some(recorder::Recorder::stub(child, &path, (2, 2), 1));
         manager.take = Some(Take {
             path,
             fps: 60.0,
@@ -883,6 +900,30 @@ mod tests {
         assert!(manager.is_recording(), "a new-size frame reached the take");
         manager.stop_recording();
         assert!(!manager.is_recording());
+        recorder::wait_for_finishing();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A take that hasn't had a frame yet skips frames of another size: ones
+    /// left in the readback pool from before it started (REC, STOP, resize,
+    /// REC). They don't end it.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_take_skips_frames_left_from_the_last() {
+        let dir = std::env::temp_dir().join(format!("rj-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let child = std::process::Command::new("true").spawn().unwrap();
+        let mut manager = OutputManager::new();
+        let stub = recorder::Recorder::stub(child, &dir.join("take.mp4"), (2, 2), 0);
+        manager.recorder = Some(stub);
+        manager.deliver(vec![0; 4], 1, 1);
+        manager.deliver(vec![0; 4], 1, 1);
+        assert!(
+            manager.recorder.is_some(),
+            "a frame from the last take ended this one"
+        );
+        manager.stop_recording();
         recorder::wait_for_finishing();
         let _ = std::fs::remove_dir_all(&dir);
     }

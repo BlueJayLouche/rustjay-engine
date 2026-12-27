@@ -460,6 +460,11 @@ impl Recorder {
         (self.width, self.height)
     }
 
+    /// Frames this take has encoded.
+    pub(crate) fn frames(&self) -> u64 {
+        self.frame_count
+    }
+
     /// Queue one BGRA frame for the writer thread.
     ///
     /// `frame` must be `width * height * 4` bytes in BGRA order, and is taken
@@ -905,7 +910,12 @@ impl Drop for Recorder {
 impl Recorder {
     /// A recorder around `child` alone (no writer, no audio), standing in
     /// for ffmpeg in tests.
-    pub(crate) fn stub(child: Child, path: &Path, (width, height): (u32, u32)) -> Self {
+    pub(crate) fn stub(
+        child: Child,
+        path: &Path,
+        (width, height): (u32, u32),
+        frames: u64,
+    ) -> Self {
         let (_spare_tx, spare) = crossbeam::channel::bounded(1);
         Self {
             child: Some(child),
@@ -918,7 +928,7 @@ impl Recorder {
             width,
             height,
             _fps: 60.0,
-            frame_count: 1,
+            frame_count: frames,
             startup_until: Instant::now(),
             audio: None,
             video_path: path.to_path_buf(),
