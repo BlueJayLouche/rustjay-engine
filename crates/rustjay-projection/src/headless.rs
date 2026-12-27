@@ -49,7 +49,7 @@ impl HeadlessOutput {
         height: u32,
         stages: Vec<Box<dyn ProjectionStage>>,
     ) -> Self {
-        let (width, height) = fit(device, width, height);
+        let (width, height) = fit(&device.limits(), width, height);
         // BGRA to match the rest of the output pipeline (projector surfaces,
         // recorder, NDI/Syphon senders), so a frame can be fed straight to
         // `OutputManager::submit_frame` with no channel swizzle. The stages
@@ -91,8 +91,13 @@ impl HeadlessOutput {
     ///
     /// Reallocation happens only when the size actually changes (REQ-08.1).
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
-        if width > 0 && height > 0 && (width != self.width || height != self.height) {
-            let (width, height) = fit(device, width, height);
+        if width == 0 || height == 0 {
+            return;
+        }
+        // Compared once fitted, so a size past the limit isn't reallocated
+        // on every call.
+        let (width, height) = fit(&device.limits(), width, height);
+        if width != self.width || height != self.height {
             self.width = width;
             self.height = height;
 
@@ -384,17 +389,30 @@ impl HeadlessOutput {
     }
 }
 
-/// A size this GPU can make the output's textures at. A host's saved size can
-/// say 0, or more than the device's limit (a hand-edited file, or 8192 on a
-/// 4096 px GPU), and either is a wgpu validation panic on the render thread.
-fn fit(device: &wgpu::Device, width: u32, height: u32) -> (u32, u32) {
-    let max = device.limits().max_texture_dimension_2d;
-    let fitted = (width.clamp(1, max), height.clamp(1, max));
-    if fitted != (width, height) {
-        let (w, h) = fitted;
-        log::warn!("[Headless] {width}×{height} is outside this GPU's 1–{max} px; using {w}×{h}");
+/// A size this GPU can make the output's textures and readback buffer at. A
+/// host's saved size can say 0, or more than the device allows (a hand-edited
+/// file, or 8192 on a 4096 px GPU), and either is a wgpu validation panic on
+/// the render thread. Scaled down by one factor, so the picture keeps its
+/// shape, until the textures, the readback buffer and `width * height * 4` in
+/// `u32` all fit.
+fn fit(limits: &wgpu::Limits, width: u32, height: u32) -> (u32, u32) {
+    let max = limits.max_texture_dimension_2d;
+    let max_bytes = limits.max_buffer_size.min(u64::from(u32::MAX));
+    let fits = |w: u32, h: u32| {
+        let row = (u64::from(w) * 4).next_multiple_of(256);
+        w <= max && h <= max && row * u64::from(h) <= max_bytes
+    };
+    let (w0, h0) = (width.max(1), height.max(1));
+    let (mut w, mut h, mut scale) = (w0, h0, 1.0f64);
+    while !fits(w, h) {
+        scale *= 0.95;
+        w = ((f64::from(w0) * scale) as u32).max(1);
+        h = ((f64::from(h0) * scale) as u32).max(1);
     }
-    fitted
+    if (w, h) != (width, height) {
+        log::warn!("[Headless] {width}×{height} doesn't fit this GPU; using {w}×{h}");
+    }
+    (w, h)
 }
 
 fn create_offscreen(
@@ -514,8 +532,25 @@ mod tests {
         assert_eq!(&pixels[12..16], &[255, 255, 255, 255]);
     }
 
+    /// Fitting keeps the picture's shape and respects the buffer limit too.
+    #[test]
+    fn fitting_keeps_the_shape_and_the_buffer_limit() {
+        let limits = wgpu::Limits {
+            max_texture_dimension_2d: 4096,
+            max_buffer_size: 1 << 22,
+            ..wgpu::Limits::default()
+        };
+        let (w, h) = fit(&limits, 8192, 4320);
+        assert!(w <= 4096 && h <= 4096, "{w}×{h}");
+        let shape = f64::from(w) / f64::from(h);
+        assert!((shape - 8192.0 / 4320.0).abs() < 0.01, "squashed: {w}×{h}");
+        assert!(u64::from((w * 4).next_multiple_of(256)) * u64::from(h) <= 1 << 22);
+        assert_eq!(fit(&limits, 640, 360), (640, 360), "a size that fits moved");
+        assert_eq!(fit(&limits, 0, 2), (1, 2));
+    }
+
     /// A size of 0, or past the GPU's limit, is fitted to it rather than a
-    /// validation panic.
+    /// validation panic, and asking for it again doesn't reallocate.
     #[test]
     fn a_size_the_gpu_cant_make_is_fitted() {
         let (device, _queue) = pollster::block_on(crate::test_harness::init_wgpu());
@@ -525,13 +560,18 @@ mod tests {
         let mut output = HeadlessOutput::new(&device, 0, 2, vec![Box::new(stage)]);
         let made = output.size();
         output.resize(&device, 2, max + 1);
+        let texture = output.output_texture().clone();
+        output.resize(&device, 2, max + 1);
+        let again = output.output_texture().clone();
         let error = pollster::block_on(scope.pop());
         assert!(
             error.is_none(),
             "a size reached the GPU unfitted: {error:?}"
         );
         assert_eq!(made, [1, 2]);
-        assert_eq!(output.size(), [2, max]);
+        let [w, h] = output.size();
+        assert!(h <= max && w >= 1, "{w}×{h}");
+        assert!(texture == again, "the same size reallocated");
     }
 
     #[test]
