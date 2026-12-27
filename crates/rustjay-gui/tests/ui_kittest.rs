@@ -283,6 +283,75 @@ fn map_mode_popup_creates_and_assigns_a_source() {
     assert_eq!(bound.len(), 1, "one active source per parameter");
 }
 
+/// The beat tracker's sources from the map popup in one click each: a hit is
+/// a trigger firing on that stem's onsets (what presses a pad), a level
+/// follows the stem.
+#[test]
+fn map_mode_popup_offers_hits_and_levels() {
+    use rustjay_core::modulation::{ModulationSource, Stem, TriggerSource};
+    let mut engine = EngineState::default();
+    engine.audio.enabled = false;
+    engine.lfo_assign_mode = true;
+    let shared = Arc::new(Mutex::new(engine));
+
+    let drawn = shared.clone();
+    let mut harness = Harness::builder()
+        .with_context_setup(rustjay_gui::egui_theme::install_fonts)
+        .with_size([420.0, 520.0])
+        .with_theme(egui::Theme::Dark)
+        .build_ui(move |ui| {
+            let mut engine = drawn.lock().unwrap_or_else(|e| e.into_inner());
+            let rect = egui::Rect::from_min_size(egui::pos2(20.0, 20.0), egui::vec2(200.0, 24.0));
+            rustjay_gui::apply_param_map_overlay(
+                ui,
+                &mut engine,
+                rect,
+                "pad1_trig",
+                "Pad 2 Trigger",
+                "pad1_trig",
+                0.0,
+                1.0,
+            );
+        });
+    harness.run();
+    let open = |h: &mut Harness<'_>| {
+        let pos = egui::pos2(120.0, 32.0);
+        h.hover_at(pos);
+        h.drag_at(pos);
+        h.drop_at(pos);
+        h.run();
+    };
+
+    open(&mut harness);
+    click_painted_text(&mut harness, "+ Hit · Snare");
+    open(&mut harness);
+    click_painted_text(&mut harness, "+ Level · Kick");
+
+    let engine = shared.lock().unwrap_or_else(|p| p.into_inner());
+    let mod_eng = engine.modulation.lock().unwrap_or_else(|p| p.into_inner());
+    let bound: Vec<&ModulationSource> = mod_eng.assignments["pad1_trig"]
+        .iter()
+        .filter_map(|m| mod_eng.sources.iter().find(|e| e.uuid == m.source_id))
+        .map(|e| &e.source)
+        .collect();
+    assert!(
+        matches!(
+            bound[..],
+            [
+                ModulationSource::AudioTrigger {
+                    source: Some(TriggerSource::Onset(Stem::Snare)),
+                    ..
+                },
+                ModulationSource::AudioStem {
+                    stem: Stem::Kick,
+                    ..
+                }
+            ]
+        ),
+        "a Snare hit and a Kick level, bound: {bound:?}"
+    );
+}
+
 /// An LFO and an audio band on one parameter is the point, not a mistake: the
 /// engine sums every assignment, so the popup must add rather than replace.
 #[test]

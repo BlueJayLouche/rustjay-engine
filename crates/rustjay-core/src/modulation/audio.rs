@@ -216,6 +216,40 @@ pub(crate) fn gate(hold_left: f32, hold: f32) -> f32 {
     }
 }
 
+/// The audio sources the popups and the Modulation tab create.
+impl super::ModulationSource {
+    /// A trigger with the Modulation tab's defaults, firing on `source` (or
+    /// its band's energy with `None`): a 0.1 s gate on each hit.
+    pub fn audio_trigger(source: Option<TriggerSource>) -> Self {
+        super::ModulationSource::AudioTrigger {
+            band: crate::routing::FftBand::Bass,
+            threshold: 1.3,
+            hysteresis: 0.3,
+            min_interval: 0.05,
+            hold: 0.1,
+            floor: 0.02,
+            source,
+            armed: true,
+            since_fire: 0.0,
+            hold_left: 0.0,
+            average: 0.0,
+            count_seen: None,
+            phase_seen: None,
+        }
+    }
+
+    /// One stem's level, smoothed as a band's is.
+    pub fn audio_stem(stem: Stem) -> Self {
+        super::ModulationSource::AudioStem {
+            stem,
+            gain: 1.0,
+            smoothing: 0.6,
+            attack: 0.0,
+            enabled: true,
+        }
+    }
+}
+
 /// An envelope follower's next value: towards `raw`, at `attack` on the way
 /// up and `release` on the way down (0 = at once, towards 1 = slower).
 pub(crate) fn follow(prev: f32, raw: f32, attack: f32, release: f32) -> f32 {

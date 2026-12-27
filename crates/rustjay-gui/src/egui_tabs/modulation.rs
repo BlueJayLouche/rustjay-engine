@@ -206,21 +206,7 @@ impl EguiControlGui {
                 .clicked()
             {
                 let mut mod_eng = mod_arc.lock().unwrap_or_else(|e| e.into_inner());
-                let uuid = mod_eng.add_source(ModulationSource::AudioTrigger {
-                    band: FftBand::Bass,
-                    threshold: 1.3,
-                    hysteresis: 0.3,
-                    min_interval: 0.05,
-                    hold: 0.1,
-                    floor: 0.02,
-                    source: None,
-                    armed: true,
-                    since_fire: 0.0,
-                    hold_left: 0.0,
-                    average: 0.0,
-                    count_seen: None,
-                    phase_seen: None,
-                });
+                let uuid = mod_eng.add_source(ModulationSource::audio_trigger(None));
                 self.modulation_expanded_source = Some(uuid);
             }
             if ui
@@ -232,13 +218,7 @@ impl EguiControlGui {
                 .clicked()
             {
                 let mut mod_eng = mod_arc.lock().unwrap_or_else(|e| e.into_inner());
-                let uuid = mod_eng.add_source(ModulationSource::AudioStem {
-                    stem: Stem::Kick,
-                    gain: 1.0,
-                    smoothing: 0.6,
-                    attack: 0.0,
-                    enabled: true,
-                });
+                let uuid = mod_eng.add_source(ModulationSource::audio_stem(Stem::Kick));
                 self.modulation_expanded_source = Some(uuid);
             }
             if ui.button("+ Step Seq").clicked() {

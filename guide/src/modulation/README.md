@@ -85,6 +85,8 @@ fn build_uniforms(&self, s: &MyState, engine: &EngineState) -> MyUniforms {
 
 ### Stems and triggers in the Modulation tab
 
+In **LFO MAP** mode (or KOVVBOJ's **MOD**), clicking a control offers them in one click: **+ Hit · Kick**, **Snare**, **Hats**, **Bass**, **Beat** or **Bar** make a Trigger that fires on each one and bind it, and **+ Level · *stem*** binds a stem's level.
+
 - **+ Stem level** adds a source that follows one source's level, with attack, release and gain, like an audio band. A band mixes every instrument in its range; a stem is one instrument. It's a level, not hits: in a mix it rarely goes quiet, so on a pad's trigger it holds the pad down. For a press on every hit, use a **Trigger** with **Fires on** set to the stem.
 - A **Trigger**'s **Fires on** picks what opens its gate for **Hold** seconds:
   - **Band energy:** the band's jump above its average, as before.

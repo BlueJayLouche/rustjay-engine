@@ -25,6 +25,8 @@ pub mod egui_tabs;
 pub mod egui_theme;
 #[cfg(feature = "egui")]
 pub mod egui_widgets;
+#[cfg(feature = "egui")]
+mod map_overlay;
 
 pub use control_gui::ControlGui;
 #[cfg(feature = "imgui-renderer")]
@@ -33,13 +35,15 @@ pub use renderer::ImGuiRenderer;
 pub use renderer_stub::ImGuiRenderer;
 
 #[cfg(feature = "egui")]
-pub use egui_control_gui::{EguiControlGui, apply_param_map_overlay, map_mode_active};
+pub use egui_control_gui::EguiControlGui;
 #[cfg(feature = "egui")]
 pub use egui_renderer::EguiRenderer;
 #[cfg(feature = "egui")]
 pub use egui_tab::{AnyEguiShell, AnyEguiTab, param_map_overlay, param_slider, param_slider_int};
 #[cfg(feature = "egui")]
 pub use egui_widgets::key_color_picker;
+#[cfg(feature = "egui")]
+pub use map_overlay::{apply_param_map_overlay, map_mode_active};
 
 /// Type-erased GUI tab used by [`ControlGui`].
 /// Implementors downcast `app_state` via [`std::any::Any`].
