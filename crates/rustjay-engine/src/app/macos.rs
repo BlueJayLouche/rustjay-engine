@@ -107,6 +107,13 @@ pub fn setup_macos_app_delegate() {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .extend(paths);
+        // The app polls from its UI pass, which only runs while the control
+        // window is up. An open with every window closed doesn't come as a
+        // reopen, so bring them back here too. Before launch has made any
+        // window, this is a no-op.
+        if let Some(proxy) = PROXY.get() {
+            let _ = proxy.send_event(WindowAction::RecreateWindows);
+        }
     }
 
     unsafe {
