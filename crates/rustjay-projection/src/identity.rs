@@ -45,6 +45,9 @@ impl BlitVertex {
 
 pub struct BlitPipeline {
     pub(crate) pipeline: wgpu::RenderPipeline,
+    /// The same blit with colour times the blend constant: see [`Self::set_gain`].
+    pipeline_gain: wgpu::RenderPipeline,
+    gain: f32,
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     sampler_nearest: wgpu::Sampler,
@@ -96,31 +99,51 @@ impl BlitPipeline {
             ..Default::default()
         });
 
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Projection Blit Pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[Some(BlitVertex::desc())],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: target_format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
+        let make = |label, blend| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[Some(BlitVertex::desc())],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: target_format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let pipeline = make("Projection Blit Pipeline", None);
+        // Colour and alpha times the blend constant: a gain without touching
+        // the uniform other stages share the layout of.
+        let pipeline_gain = make(
+            "Projection Blit Pipeline (gain)",
+            Some(wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Constant,
+                    dst_factor: wgpu::BlendFactor::Zero,
+                    operation: wgpu::BlendOperation::Add,
+                },
+                alpha: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Constant,
+                    dst_factor: wgpu::BlendFactor::Zero,
+                    operation: wgpu::BlendOperation::Add,
+                },
             }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        );
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Projection Blit Linear Sampler"),
@@ -148,11 +171,20 @@ impl BlitPipeline {
 
         Self {
             pipeline,
+            pipeline_gain,
+            gain: 1.0,
             bind_group_layout,
             sampler,
             sampler_nearest,
             params_buffer,
         }
+    }
+
+    /// Scale the colour and alpha of every later blit by `gain`: Master
+    /// Dim on a picture that wasn't dimmed upstream, such as a layer's own
+    /// texture (kovvbojAV/kovvboj#69). 1.0, the default, is a plain copy.
+    pub fn set_gain(&mut self, gain: f32) {
+        self.gain = gain.clamp(0.0, 1.0);
     }
 
     pub fn set_uv_transform(
@@ -268,7 +300,18 @@ impl BlitPipeline {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_pipeline(&self.pipeline);
+        if self.gain < 1.0 {
+            pass.set_pipeline(&self.pipeline_gain);
+            let g = f64::from(self.gain);
+            pass.set_blend_constant(wgpu::Color {
+                r: g,
+                g,
+                b: g,
+                a: g,
+            });
+        } else {
+            pass.set_pipeline(&self.pipeline);
+        }
         pass.set_vertex_buffer(0, vertex_buffer.slice(..));
         pass.set_bind_group(0, bind_group, &[]);
         pass.draw(0..6, 0..1);
@@ -363,6 +406,33 @@ mod tests {
     use super::*;
     use crate::test_harness::init_wgpu;
     use rustjay_core::RenderCtx;
+
+    /// A gain scales the blit's colour and alpha: Master Dim on a
+    /// headless output fed from a layer (kovvbojAV/kovvboj#69).
+    #[test]
+    fn a_gain_dims_the_blit() {
+        let (device, queue) = pollster::block_on(init_wgpu());
+        let white = [255, 255, 255, 255];
+        let (_src, src_view) =
+            crate::test_harness::create_solid_texture(&device, &queue, 2, 2, white);
+        let mut stage = IdentityStage::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let bind_group = stage.blit.create_bind_group(&device, &src_view);
+        for (gain, want) in [(1.0, 255u8), (0.5, 128), (0.0, 0)] {
+            stage.blit.set_gain(gain);
+            let (out, out_view) = crate::test_harness::create_output_texture(&device, 2, 2);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            stage
+                .blit
+                .blit(&mut encoder, &bind_group, &out_view, &stage.vertex_buffer);
+            queue.submit([encoder.finish()]);
+            let px = crate::test_harness::readback_rgba8(&device, &queue, &out, 2, 2);
+            assert!(
+                px[0].abs_diff(want) <= 1 && px[3].abs_diff(want) <= 1,
+                "gain {gain}: {:?}",
+                &px[..4]
+            );
+        }
+    }
 
     #[test]
     fn projection_stage_is_object_safe() {

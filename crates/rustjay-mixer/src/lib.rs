@@ -550,7 +550,8 @@ pub struct Mixer {
     /// crossfade. Defaults to `true`, preserving the A/B behaviour every
     /// existing host relies on.
     pub use_crossfader: bool,
-    /// Scales every channel's effective opacity — a master dimmer / blackout.
+    /// A master dimmer / blackout: scales the finished picture, master chain
+    /// included, colour and alpha alike (see `render`).
     ///
     /// 1.0 is unity, so hosts that never touch it are unaffected.
     pub master_dim: f32,
@@ -703,13 +704,10 @@ impl Mixer {
     /// Effective per-channel opacity for the current frame (REQ-02.4).
     ///
     /// With exactly 2 channels the crossfader scales the two opacities; otherwise
-    /// each channel's own opacity is used directly.
+    /// each channel's own opacity is used directly. Master Dim isn't in it: it
+    /// scales the finished picture, not each channel.
     pub fn effective_opacities(&self) -> Vec<f32> {
-        let dim = self.master_dim.clamp(0.0, 1.0);
         self.raw_effective_opacities()
-            .iter()
-            .map(|o| o * dim)
-            .collect()
     }
 
     /// Whether anything is soloed anywhere.
@@ -1595,9 +1593,8 @@ impl EffectInstance for Mixer {
         // it carries modulation offsets, so writing it back would let modulation
         // ratchet the base value frame after frame.
         //
-        // Before the master dimmer: a grouped member is blended into its group
-        // with this, and the group itself is dimmed once when it joins the
-        // master stack. Dimming here too would dim a grouped layer twice.
+        // Master Dim isn't in these: it scales the finished picture, after
+        // the master chain.
         let eff: Vec<f32> = self.raw_opacities(crossfader, |ch| {
             engine.get_param(&ch.opacity_key).unwrap_or(ch.opacity)
         });
@@ -1839,8 +1836,7 @@ impl EffectInstance for Mixer {
                     };
                     let [da, db] = self.decks.as_ref().unwrap();
                     let x = crossfader.clamp(0.0, 1.0);
-                    let opacity =
-                        (level(da) * (1.0 - x) + level(db) * x) * self.master_dim.clamp(0.0, 1.0);
+                    let opacity = level(da) * (1.0 - x) + level(db) * x;
                     if opacity < 0.001 {
                         continue;
                     }
@@ -1884,8 +1880,7 @@ impl EffectInstance for Mixer {
                 let opacity = engine
                     .get_param(&g.opacity_key)
                     .unwrap_or(g.opacity)
-                    .clamp(0.0, 1.0)
-                    * self.master_dim.clamp(0.0, 1.0);
+                    .clamp(0.0, 1.0);
                 if opacity < 0.001 {
                     continue;
                 }
@@ -1951,7 +1946,7 @@ impl EffectInstance for Mixer {
                 src,
                 &read_acc.view,
                 &write_acc.view,
-                eff[i] * self.master_dim.clamp(0.0, 1.0),
+                eff[i],
                 blend_mode,
                 key,
                 ctx.vertex_buffer,
@@ -1962,7 +1957,7 @@ impl EffectInstance for Mixer {
         let composite_out = written_acc.unwrap_or(acc_a);
 
         let master_ping = self.master_ping.as_ref().unwrap();
-        let final_tex = run_chain(
+        let chained = run_chain(
             &mut self.master,
             ctx,
             composite_out,
@@ -1970,6 +1965,24 @@ impl EffectInstance for Mixer {
             self.size,
             engine,
         );
+        // Master Dim scales the finished picture, after the master chain: a
+        // master effect that lights black (Invert, Levels, a generator) can't
+        // light a blacked-out show (kovvbojAV/kovvboj#64). Into a buffer of its
+        // own, so `master_output` (the 3D layer's, the recorder's) is dimmed too.
+        let dim = self.master_dim.clamp(0.0, 1.0);
+        let final_tex = if dim < 1.0 {
+            let dimmed = if std::ptr::eq(chained, master_ping) {
+                acc_a
+            } else {
+                master_ping
+            };
+            let blit = self.blit.as_ref().unwrap();
+            let (src, dst) = (&chained.view, &dimmed.view);
+            blit.blit_gain(ctx.device, ctx.encoder, src, dst, ctx.vertex_buffer, dim);
+            dimmed
+        } else {
+            chained
+        };
         // The chain ping-pongs, so the picture ends up in any of three buffers.
         let finished = if std::ptr::eq(final_tex, master_ping) {
             MasterOut::Ping
