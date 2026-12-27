@@ -28,7 +28,7 @@ pub(crate) enum WindowAction {
 }
 
 #[cfg(target_os = "macos")]
-mod macos;
+pub(crate) mod macos;
 
 #[cfg(feature = "projection")]
 pub mod projection;
