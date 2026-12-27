@@ -86,8 +86,8 @@ pub enum StepInterpolation {
 // ─── Audio analysis values ─────────────────────────────────────────────────
 
 mod audio;
-use audio::follow;
 pub use audio::{AudioSourceValues, AudioValues, SteadyBeat, Stem, TriggerSource};
+use audio::{follow, gate, press};
 
 // ─── Modulation assignment ─────────────────────────────────────────────────
 
@@ -546,8 +546,9 @@ impl ModulationSource {
                 count_seen,
                 phase_seen,
             } => {
-                // Open last frame: a hit now must close it for a frame.
-                let was_open = *hold_left > 0.0;
+                // Open last tick (not in a retrigger's gap): a hit now must
+                // close it before it opens again.
+                let was_open = gate(*hold_left, *hold) > 0.0;
                 if let Some(source) = source {
                     *since_fire += dt;
                     *hold_left = (*hold_left - dt).max(0.0);
@@ -555,11 +556,9 @@ impl ModulationSource {
                         && *since_fire >= *min_interval
                     {
                         *since_fire = 0.0;
-                        if press(hold_left, *hold, dt, was_open) {
-                            return 0.0;
-                        }
+                        press(hold_left, *hold, was_open);
                     }
-                    return if *hold_left > 0.0 { 1.0 } else { 0.0 };
+                    return gate(*hold_left, *hold);
                 }
                 let (low, high) = band.freq_range();
                 let energy = audio
@@ -582,16 +581,14 @@ impl ModulationSource {
                 if *armed && energy > fire_at && *since_fire >= *min_interval {
                     *armed = false;
                     *since_fire = 0.0;
-                    if press(hold_left, *hold, dt, was_open) {
-                        return 0.0;
-                    }
+                    press(hold_left, *hold, was_open);
                 } else if !*armed && energy < fire_at * (1.0 - *hysteresis).clamp(0.0, 1.0) {
                     // Re-arm only once the hit has decayed well below where it
                     // fired, or the tail retriggers it.
                     *armed = true;
                 }
 
-                if *hold_left > 0.0 { 1.0 } else { 0.0 }
+                gate(*hold_left, *hold)
             }
             ModulationSource::LFO {
                 waveform,
@@ -1448,16 +1445,6 @@ impl ModulationEngine {
 }
 
 // ─── Tests ─────────────────────────────────────────────────────────────────
-
-/// A trigger's hit: the gate opens for `hold`. A hit while it was open last
-/// frame closes it for this one (returns true) and opens it for the full
-/// hold from the next, so whatever reads it sees a new press: a pad on a
-/// busy snare, onsets faster than the hold, got one press that never
-/// released.
-fn press(hold_left: &mut f32, hold: f32, dt: f32, was_open: bool) -> bool {
-    *hold_left = hold + if was_open { dt } else { 0.0 };
-    was_open
-}
 
 /// The parameters `apply_mod_on_mod` offsets, put back from `base`: the
 /// evaluated copy keeps everything else. Lists the same fields it does.
