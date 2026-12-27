@@ -152,7 +152,7 @@ impl Default for AppSettings {
             audio_normalize: true,
             audio_pink_noise: false,
             audio_model: false,
-            audio_onset_model: None,
+            audio_onset_model: Some(true),
             audio_fft_size: rustjay_audio::DEFAULT_FFT_SIZE,
             audio_device: None,
             #[cfg(feature = "ndi")]
@@ -473,8 +473,8 @@ mod tests {
     use rustjay_core::EngineState;
 
     /// The model switches: a config from before them loads with both off; one
-    /// from before the onset switch keeps the beat model's onsets; and a saved
-    /// choice comes back.
+    /// from before the onset switch keeps the beat model's onsets; new
+    /// settings have the Onset model on; and a saved choice comes back.
     #[test]
     fn the_model_switches_are_saved_and_old_configs_load_without_them() {
         let old = |model: Option<bool>| {
@@ -498,6 +498,13 @@ mod tests {
             (true, true),
             "the beat model's onsets carry over"
         );
+        // New settings start with the onsets on the model.
+        let mut fresh = EngineState::new();
+        AppSettings::default().apply_to_state(&mut fresh, false);
+        assert!(
+            fresh.audio.onset_model,
+            "the Onset model is on for new settings"
+        );
 
         for (model, onset_model) in [(true, true), (true, false), (false, true)] {
             let mut state = EngineState::new();
@@ -515,8 +522,12 @@ mod tests {
             );
         }
         // Never `null`: the field's first form, a plain bool, can't read it.
-        let unsaved = serde_json::to_value(AppSettings::default()).unwrap();
-        assert!(unsaved.get("audio_onset_model").is_none(), "{unsaved}");
+        let unset = AppSettings {
+            audio_onset_model: None,
+            ..AppSettings::default()
+        };
+        let json = serde_json::to_value(&unset).unwrap();
+        assert!(json.get("audio_onset_model").is_none(), "{json}");
     }
 
     #[test]

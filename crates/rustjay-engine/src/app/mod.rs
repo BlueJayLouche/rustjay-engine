@@ -609,7 +609,7 @@ impl<P: EffectPlugin> App<P> {
             cached_audio_normalize: true,
             cached_audio_pink_noise: false,
             cached_audio_model: false,
-            cached_audio_onset_model: false,
+            cached_audio_onset_model: true,
             cached_fft: Vec::new(),
             cached_spectrum: Vec::new(),
             last_broadcast_mappings: Vec::new(),

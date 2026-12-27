@@ -148,7 +148,7 @@ pub struct AudioState {
     pub model: bool,
     /// Kick, Snare, Hats and Bass onsets from the learned model's heads
     /// instead of the bands' flux, whatever the tracker reads. Saved in the
-    /// config; off by default (the GLES2 path keeps it off).
+    /// config; on by default (the GLES2 path keeps it off).
     pub onset_model: bool,
     /// Whether audio analysis is active.
     pub enabled: bool,
@@ -194,7 +194,7 @@ impl Default for AudioState {
             source_levels: [0.0; 6],
             source_onsets: [0; 6],
             model: false,
-            onset_model: false,
+            onset_model: true,
             button_values: [0.0; 6],
             enabled: true,
             amplitude: 1.0,
