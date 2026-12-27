@@ -57,6 +57,17 @@ pub fn set_window_icon(png: &[u8]) {
     }
 }
 
+/// Files the OS asked the app to open, oldest first, each handed out once:
+/// on macOS a Finder double-click on a document type the app's `Info.plist`
+/// claims, a drop on its Dock icon, or `open -a`. Always empty elsewhere.
+/// Poll it each frame.
+pub fn take_opened_files() -> Vec<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    return app::macos::take_opened_files();
+    #[cfg(not(target_os = "macos"))]
+    Vec::new()
+}
+
 /// `WindowAttributes::default()` carrying the icon from [`set_window_icon`].
 pub fn window_attributes() -> winit::window::WindowAttributes {
     winit::window::WindowAttributes::default().with_window_icon(WINDOW_ICON.get().cloned())
