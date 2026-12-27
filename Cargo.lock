@@ -7989,9 +7989,9 @@ dependencies = [
 
 [[package]]
 name = "syphon-core"
-version = "0.4.1"
+version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "699bb28553674b6185f678f238ca8dc7c337cd4c18447cddc8ef6117e0875300"
+checksum = "78807592366142a0d483a6100560e6adb205e5012bb59555367b34727eeb91de"
 dependencies = [
  "block2 0.6.2",
  "core-foundation 0.10.1",
@@ -8022,9 +8022,9 @@ dependencies = [
 
 [[package]]
 name = "syphon-wgpu"
-version = "0.4.3"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83b9edaa40136246da0bee9af09d6ee170d9f31c7b26cdd5f147e35092f7201c"
+checksum = "d79c419b69707a0c111945b9fc3451b5562e19ae1730080850348f6023ee4436"
 dependencies = [
  "bytemuck",
  "log",
