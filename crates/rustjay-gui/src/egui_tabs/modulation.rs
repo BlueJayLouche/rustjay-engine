@@ -196,7 +196,15 @@ impl EguiControlGui {
                 });
                 self.modulation_expanded_source = Some(uuid);
             }
-            if ui.button("+ Trigger").clicked() {
+            if ui
+                .button("+ Trigger")
+                .on_hover_text(
+                    "Fires on hits: a band's jump, a stem's onset (Kick, Snare, Hats…), the \
+                     beat or the downbeat. Each hit opens its gate for Hold: what a pad or an \
+                     envelope needs",
+                )
+                .clicked()
+            {
                 let mut mod_eng = mod_arc.lock().unwrap_or_else(|e| e.into_inner());
                 let uuid = mod_eng.add_source(ModulationSource::AudioTrigger {
                     band: FftBand::Bass,
@@ -215,7 +223,14 @@ impl EguiControlGui {
                 });
                 self.modulation_expanded_source = Some(uuid);
             }
-            if ui.button("+ Stem").clicked() {
+            if ui
+                .button("+ Stem level")
+                .on_hover_text(
+                    "Follows one stem's loudness, like a meter: it never fires. To press a pad \
+                     or open an envelope on each hit, use + Trigger and set Fires on to the stem",
+                )
+                .clicked()
+            {
                 let mut mod_eng = mod_arc.lock().unwrap_or_else(|e| e.into_inner());
                 let uuid = mod_eng.add_source(ModulationSource::AudioStem {
                     stem: Stem::Kick,
@@ -572,7 +587,10 @@ impl EguiControlGui {
                     });
             })
             .response
-            .on_hover_text("One instrument's level, from the beat tracker's analysis");
+            .on_hover_text(
+                "One instrument's level, from the beat tracker's analysis. A level, not hits: \
+                 for a press on each hit, use a Trigger",
+            );
             ui.add(
                 egui::Slider::new(attack, 0.0..=0.99)
                     .text("Attack")
@@ -791,7 +809,7 @@ fn source_type_name(source: &ModulationSource) -> String {
         ModulationSource::LFO { .. } => "LFO".to_string(),
         ModulationSource::AudioBand { .. } => "Audio".to_string(),
         ModulationSource::AudioTrigger { .. } => "Trigger".to_string(),
-        ModulationSource::AudioStem { .. } => "Stem".to_string(),
+        ModulationSource::AudioStem { .. } => "Stem level".to_string(),
         ModulationSource::ADSR { .. } => "ADSR".to_string(),
         ModulationSource::StepSequencer { .. } => "Step".to_string(),
     }
