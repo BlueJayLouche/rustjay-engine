@@ -52,6 +52,7 @@ impl SyphonInputReceiver {
     /// Connect to a Syphon server by name.
     /// Returns an error if `initialize()` has not been called.
     pub fn connect(&mut self, server_name: impl Into<String>) -> anyhow::Result<()> {
+        self.connected_uuid = None;
         let server_name = server_name.into();
 
         if self.is_connected() {
@@ -88,6 +89,7 @@ impl SyphonInputReceiver {
         if self.is_connected() {
             self.disconnect();
         }
+        self.connected_uuid = None;
 
         log::info!(
             "[Syphon Input] Connecting to: {} (uuid={})",
@@ -113,11 +115,11 @@ impl SyphonInputReceiver {
             // survives, so fall back to it rather than losing the source,
             // but only to the one server with exactly that name.
             let mut uuid = server_uuid.clone();
-            if inner.connect_by_info(&info).is_err() {
+            if let Err(by_uuid) = inner.connect_by_info(&info) {
                 let servers = syphon_core::SyphonServerDirectory::servers();
                 let found = fallback_by_name(&servers, &server_name).ok_or_else(|| {
                     anyhow::anyhow!(
-                        "'{server_name}' (uuid={server_uuid}) is gone, and no single server has its name"
+                        "'{server_name}' (uuid={server_uuid}): {by_uuid:?}, and no single server goes by its name"
                     )
                 })?;
                 inner.connect_by_info(found).map_err(|e| {
@@ -126,10 +128,12 @@ impl SyphonInputReceiver {
                         found.uuid
                     )
                 })?;
-                log::info!(
-                    "[Syphon Input] '{}' has a new UUID since it was saved — matched by name",
-                    server_name
-                );
+                if found.uuid != server_uuid {
+                    log::info!(
+                        "[Syphon Input] '{}' has a new UUID since it was saved — matched by name",
+                        server_name
+                    );
+                }
                 uuid = found.uuid.clone();
             }
             self.connected_uuid = Some(uuid);
@@ -224,18 +228,18 @@ impl Drop for SyphonInputReceiver {
 }
 
 /// The one listed server a saved layer falls back to when its UUID is gone (a
-/// restarted publisher gets a new one): the server with exactly that name, if
-/// exactly one has it. Syphon names can be empty and aren't unique, and
-/// connecting by name also matches app names, which switched a layer to
-/// another app's output (kovvbojAV/kovvboj#48).
+/// restarted publisher gets a new one): the server that goes by `name` (an
+/// unnamed server goes by its app's name, as pickers list it), if exactly one
+/// does. syphon-core's `connect(name)` also matched any server's app name and
+/// took the first of several, which switched a layer to another app's output
+/// (kovvbojAV/kovvboj#48).
 pub fn fallback_by_name<'a>(
     servers: &'a [SyphonServerInfo],
     name: &str,
 ) -> Option<&'a SyphonServerInfo> {
-    if name.is_empty() {
-        return None;
-    }
-    let mut named = servers.iter().filter(|s| s.name == name);
+    let goes_by =
+        |s: &&SyphonServerInfo| s.name == name || (s.name.is_empty() && s.app_name == name);
+    let mut named = servers.iter().filter(goes_by);
     let one = named.next()?;
     named.next().is_none().then_some(one)
 }
@@ -274,24 +278,30 @@ mod tests {
         }
     }
 
-    /// A layer falls back only to the one server with exactly its name: not
-    /// to an unnamed server, another app of that name, or one of two.
+    /// A layer falls back only to the one server that goes by its name: a
+    /// named server by its name, an unnamed one by its app's. Not a named
+    /// server by its app's name, and never one of two.
     #[test]
     fn a_saved_layer_falls_back_only_to_its_own_name() {
         let up = [server("Main", "Resolume", "u2"), server("", "VDMX", "u3")];
-        assert_eq!(fallback_by_name(&up, "Main").map(|s| &*s.uuid), Some("u2"));
-        assert!(
-            fallback_by_name(&up, "").is_none(),
-            "an unnamed server was taken"
+        let uuid = |name| fallback_by_name(&up, name).map(|s| s.uuid.clone());
+        assert_eq!(uuid("Main").as_deref(), Some("u2"));
+        assert_eq!(
+            uuid("VDMX").as_deref(),
+            Some("u3"),
+            "an unnamed server by its app"
         );
-        assert!(
-            fallback_by_name(&up, "VDMX").is_none(),
-            "matched an app name"
-        );
+        assert_eq!(uuid("").as_deref(), Some("u3"), "the one unnamed server");
+        assert_eq!(uuid("Resolume"), None, "a named server by its app's name");
         let two = [server("Main", "A", "u4"), server("Main", "B", "u5")];
         assert!(
             fallback_by_name(&two, "Main").is_none(),
             "picked one of two"
+        );
+        let unnamed = [server("", "A", "u6"), server("", "B", "u7")];
+        assert!(
+            fallback_by_name(&unnamed, "").is_none(),
+            "picked one of two unnamed"
         );
     }
 }
