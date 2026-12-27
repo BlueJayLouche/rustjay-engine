@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A tap older than this, in seconds, says nothing about the beat now.
 const TAP_STALE: f64 = 2.0;
@@ -57,6 +57,9 @@ pub struct AudioAnalyzer {
     /// The counters of the analyses before the last restart: each restart
     /// starts its own at 0, and read on top of these they never go back.
     carried: Counters,
+    /// When a start was last asked for, failed or not; `None` once stopped.
+    /// While set, a second with nothing published is a stall (`stalled`).
+    started: Option<Instant>,
 }
 
 /// The analysis's counters (beats, downbeats, each source's onsets).
@@ -88,7 +91,27 @@ impl AudioAnalyzer {
             dropped: Arc::new(AtomicU32::new(0)),
             last_tap: AtomicU64::new(0.0f64.to_bits()),
             carried: Counters::default(),
+            started: None,
         }
+    }
+
+    /// Published within [`STALE`]: audio is flowing (silence included).
+    pub fn publishing(&self) -> bool {
+        let published = self.published.lock().ok().and_then(|p| *p);
+        published.is_some_and(|p| p.stamped.elapsed() <= STALE)
+    }
+
+    /// Asked to run, but nothing published for [`STALE`]: a stream that
+    /// stopped with no error to say so (an ALSA restart that failed, a
+    /// removed device's untimed wait), a dead analysis thread, or a start
+    /// that failed. Silence still publishes, so a running input never reads
+    /// stalled; a start gets a second's grace (#398).
+    pub fn stalled(&self) -> bool {
+        let Some(started) = self.started else {
+            return false;
+        };
+        let published = self.published.lock().ok().and_then(|p| *p);
+        started.elapsed() > STALE && published.is_none_or(|p| p.stamped.elapsed() > STALE)
     }
 
     /// Whether the input stream reported an error since the last call that
@@ -153,6 +176,7 @@ impl AudioAnalyzer {
             self.fft_size
         );
         self.halt();
+        self.started = Some(Instant::now());
         self.running = Arc::new(AtomicBool::new(false));
         self.output = Arc::new(AudioOutput::new(self.fft_size));
         self.stream_error = Arc::new(AtomicU8::new(0));
@@ -232,6 +256,9 @@ impl AudioAnalyzer {
         }
         self.commands = Some(tx);
         self.stream = Some(stream);
+        // The grace runs from the stream playing, not from the ask: opening a
+        // device can itself take a second (a Bluetooth mic changing profile).
+        self.started = Some(Instant::now());
         log::info!(
             "Audio analyzer started (device: {}, fft: {})",
             actual_name,
@@ -242,6 +269,10 @@ impl AudioAnalyzer {
 
     pub fn stop(&mut self) {
         self.halt();
+        self.started = None;
+        // An error waiting from before isn't a reason to reopen what was
+        // stopped on purpose.
+        self.stream_error.store(0, Ordering::Relaxed);
         self.output.reset();
         log::info!("Audio analyzer stopped");
     }
@@ -554,6 +585,57 @@ mod tests {
             audio.tempo_confidence
         );
         assert_eq!(a.get_fft()[0], 0.0, "a dead thread's bands");
+    }
+
+    /// Asked to run with nothing published for a second is a stall, which
+    /// the engine restarts on; silence still publishes, a start gets a
+    /// second's grace, and a stopped analyser never stalls (#398).
+    #[test]
+    fn a_second_with_nothing_published_is_a_stall() {
+        let mut a = AudioAnalyzer::new();
+        assert!(!a.stalled(), "never started");
+        let ago = |secs: f32| Instant::now() - Duration::from_secs_f32(secs);
+        a.started = Some(ago(0.2));
+        assert!(!a.stalled(), "a start's grace");
+        assert!(!a.publishing(), "but nothing flowing yet");
+        a.started = Some(ago(3.0));
+        assert!(
+            a.stalled(),
+            "a start that never published (it failed, or died)"
+        );
+        let publish = |a: &AudioAnalyzer, stamped| {
+            *a.published.lock().unwrap() = Some(Published {
+                snapshot: Snapshot::default(),
+                at: stamped,
+                stamped,
+            })
+        };
+        publish(&a, Instant::now());
+        assert!(
+            !a.stalled() && a.publishing(),
+            "publishing, silence included"
+        );
+        publish(&a, ago(1.5));
+        assert!(a.stalled() && !a.publishing(), "published, then stopped");
+        a.stop();
+        assert!(!a.stalled(), "stopped on purpose");
+        a.stream_error.store(
+            device::error_code(cpal::ErrorKind::DeviceNotAvailable),
+            Ordering::Relaxed,
+        );
+        a.stop();
+        assert!(
+            !a.take_stream_ended(),
+            "no restart for an error from before a stop"
+        );
+        // A start that fails (no such device) is watched too, so it's
+        // retried: the mic that comes back after an unplug (#398 case 3).
+        assert!(
+            a.start_with_device(Some("no such device, rustjay test"))
+                .is_err()
+        );
+        a.started = a.started.map(|_| ago(3.0));
+        assert!(a.stalled(), "a failed start is watched");
     }
 
     /// The stream's error is taken once, with its kind (logged there), and

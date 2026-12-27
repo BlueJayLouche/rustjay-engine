@@ -269,6 +269,9 @@ pub(crate) struct App<P: EffectPlugin> {
     /// Last time an audio stream reconnect was attempted. Reconnects are
     /// throttled to avoid hammering CoreAudio when a device is unavailable.
     pub(crate) last_audio_reconnect_attempt: Option<std::time::Instant>,
+    /// The wait before the next reconnect: doubles while restarts keep
+    /// failing or stalling, back to the minimum once audio flows (#398).
+    pub(crate) audio_reconnect_interval: std::time::Duration,
 
     /// Scratch buffer for dirty MIDI values — cleared and reused each frame to avoid HashMap allocation.
     pub(crate) midi_dirty_scratch: Vec<(String, f32)>,
@@ -603,6 +606,7 @@ impl<P: EffectPlugin> App<P> {
             ui_needs_redraw: true,
             last_device_poll: std::time::Instant::now(),
             last_audio_reconnect_attempt: None,
+            audio_reconnect_interval: std::time::Duration::from_secs(1),
             midi_dirty_scratch: Vec::new(),
             cached_audio_amplitude: 1.0,
             cached_audio_smoothing: 0.5,
