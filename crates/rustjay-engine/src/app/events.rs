@@ -19,7 +19,10 @@ const UI_RENDER_INTERVAL: std::time::Duration = std::time::Duration::from_millis
 /// spawning threads and hammering CoreAudio.
 const AUDIO_RECONNECT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 /// The longest wait between reconnects while the input stays dead.
-const AUDIO_RECONNECT_MAX: std::time::Duration = std::time::Duration::from_secs(16);
+/// ponytail: 8 s caps both the wait from replug to audio in a show and the
+/// enumeration (tens of ms on the render thread) each retry costs while the
+/// device stays gone; tune if either matters more.
+const AUDIO_RECONNECT_MAX: std::time::Duration = std::time::Duration::from_secs(8);
 
 #[cfg(debug_assertions)]
 std::thread_local! {
@@ -87,6 +90,12 @@ impl<P: EffectPlugin> App<P> {
         let Some(analyzer) = self.audio_analyzer.as_ref() else {
             return;
         };
+        // Back to the minimum whenever audio flows, between retries too: a
+        // device that errors a second after each restart otherwise climbed
+        // to the cap though it worked every time.
+        if analyzer.publishing() {
+            self.audio_reconnect_interval = AUDIO_RECONNECT_INTERVAL;
+        }
         // The interval first: taking the error inside it would drop it, with
         // no retry once the interval is over.
         if self
@@ -100,11 +109,6 @@ impl<P: EffectPlugin> App<P> {
         // a reconnect that failed (#398).
         let ended = analyzer.take_stream_ended();
         if !ended && !analyzer.stalled() {
-            // Back to the minimum once audio flows: not in a start's grace,
-            // or a device that opens but never delivers restarts every second.
-            if analyzer.publishing() {
-                self.audio_reconnect_interval = AUDIO_RECONNECT_INTERVAL;
-            }
             return;
         }
 

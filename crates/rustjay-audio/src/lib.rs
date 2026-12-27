@@ -256,6 +256,9 @@ impl AudioAnalyzer {
         }
         self.commands = Some(tx);
         self.stream = Some(stream);
+        // The grace runs from the stream playing, not from the ask: opening a
+        // device can itself take a second (a Bluetooth mic changing profile).
+        self.started = Some(Instant::now());
         log::info!(
             "Audio analyzer started (device: {}, fft: {})",
             actual_name,
@@ -267,6 +270,9 @@ impl AudioAnalyzer {
     pub fn stop(&mut self) {
         self.halt();
         self.started = None;
+        // An error waiting from before isn't a reason to reopen what was
+        // stopped on purpose.
+        self.stream_error.store(0, Ordering::Relaxed);
         self.output.reset();
         log::info!("Audio analyzer stopped");
     }
@@ -613,6 +619,23 @@ mod tests {
         assert!(a.stalled() && !a.publishing(), "published, then stopped");
         a.stop();
         assert!(!a.stalled(), "stopped on purpose");
+        a.stream_error.store(
+            device::error_code(cpal::ErrorKind::DeviceNotAvailable),
+            Ordering::Relaxed,
+        );
+        a.stop();
+        assert!(
+            !a.take_stream_ended(),
+            "no restart for an error from before a stop"
+        );
+        // A start that fails (no such device) is watched too, so it's
+        // retried: the mic that comes back after an unplug (#398 case 3).
+        assert!(
+            a.start_with_device(Some("no such device, rustjay test"))
+                .is_err()
+        );
+        a.started = a.started.map(|_| ago(3.0));
+        assert!(a.stalled(), "a failed start is watched");
     }
 
     /// The stream's error is taken once, with its kind (logged there), and
