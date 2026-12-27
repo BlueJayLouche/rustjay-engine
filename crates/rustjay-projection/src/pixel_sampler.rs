@@ -67,7 +67,13 @@ impl PixelSampler {
         );
     }
 
+    /// The latest atlas and its layout. None when the output couldn't be
+    /// made at the layout's size (fitted to the GPU): its pixels wouldn't be
+    /// where the layout says.
     pub fn latest_atlas(&self) -> Option<(&[u8], &AtlasLayout)> {
+        if self.headless.size() != self.layout.size {
+            return None;
+        }
         self.headless.latest_frame().map(|b| (b, &self.layout))
     }
 
