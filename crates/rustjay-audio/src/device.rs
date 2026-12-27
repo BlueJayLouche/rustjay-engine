@@ -107,16 +107,7 @@ where
     let stream = device.build_input_stream(
         config,
         move |data: &[T], _: &cpal::InputCallbackInfo| {
-            if !running.load(Ordering::Acquire) {
-                return;
-            }
-            for frame in data.chunks(channels) {
-                let mono =
-                    frame.iter().map(|&s| s.to_sample::<f32>()).sum::<f32>() / channels as f32;
-                if queue.push(mono).is_err() {
-                    dropped.fetch_add(1, Ordering::Relaxed);
-                }
-            }
+            capture(data, channels, &running, &queue, &dropped)
         },
         // Only the kind's code: cpal can call this on the OS audio thread
         // (CoreAudio's IO thread), where logging can lock and allocate.
@@ -125,6 +116,31 @@ where
         None,
     )?;
     Ok(stream)
+}
+
+/// The input callback's work, on the OS audio thread: each frame of
+/// `channels` samples, mixed down to mono, onto the queue. A full queue drops
+/// the sample and counts it rather than block or allocate (#338); nothing
+/// while not running. Named so it can be tested without a device (#376).
+pub(crate) fn capture<T>(
+    data: &[T],
+    channels: usize,
+    running: &AtomicBool,
+    queue: &ArrayQueue<f32>,
+    dropped: &AtomicU32,
+) where
+    T: SizedSample,
+    f32: FromSample<T>,
+{
+    if !running.load(Ordering::Acquire) {
+        return;
+    }
+    for frame in data.chunks(channels) {
+        let mono = frame.iter().map(|&s| s.to_sample::<f32>()).sum::<f32>() / channels as f32;
+        if queue.push(mono).is_err() {
+            dropped.fetch_add(1, Ordering::Relaxed);
+        }
+    }
 }
 
 /// A sample the analysis can take: a driver glitch or a broken virtual device
@@ -250,6 +266,35 @@ impl AnalysisThread {
 mod tests {
     use super::*;
     use crate::analysis::Source;
+
+    /// The input callback without a device: it mixes each frame down to
+    /// mono in any sample format, queues nothing while stopped, and counts
+    /// what a full queue drops rather than block (#376, #338).
+    #[test]
+    fn the_input_callback_mixes_down_and_counts_what_a_full_queue_drops() {
+        let (running, dropped) = (AtomicBool::new(true), AtomicU32::new(0));
+        let queue = ArrayQueue::new(8);
+        let drain = |q: &ArrayQueue<f32>| std::iter::from_fn(|| q.pop()).collect::<Vec<_>>();
+        // Stereo f32: each frame's mean.
+        capture(&[0.5f32, -0.5, 1.0, 0.0], 2, &running, &queue, &dropped);
+        assert_eq!(drain(&queue), [0.0, 0.5]);
+        // i16 and unsigned u8, whose silence is 128.
+        capture(&[i16::MIN, i16::MIN], 2, &running, &queue, &dropped);
+        capture(&[128u8, 128, 255, 255], 2, &running, &queue, &dropped);
+        let got = drain(&queue);
+        assert!(
+            (got[0] + 1.0).abs() < 1e-6 && got[1].abs() < 1e-6 && (got[2] - 1.0).abs() < 0.01,
+            "{got:?}"
+        );
+        // Stopped: nothing.
+        running.store(false, Ordering::Release);
+        capture(&[0.25f32; 4], 1, &running, &queue, &dropped);
+        assert!(queue.is_empty());
+        // A full queue keeps what fits and counts the rest.
+        running.store(true, Ordering::Release);
+        capture(&[0.25f32; 11], 1, &running, &queue, &dropped);
+        assert_eq!((queue.len(), dropped.load(Ordering::Relaxed)), (8, 3));
+    }
 
     /// One NaN, inf or ~1e20 sample from a broken driver: the bands, the
     /// volume and the levels stay finite, and the Mix level comes back (#341).
