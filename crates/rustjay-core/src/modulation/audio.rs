@@ -183,6 +183,39 @@ impl TriggerSource {
     }
 }
 
+/// How long a hit while the gate is open closes it before opening it again.
+/// ponytail: a fixed 40 ms, long enough for anything that reads it once a
+/// render (vp404's pads, at 30 fps or more) to see the release. Modulation
+/// ticks every event-loop pass, many to a render, so a one-tick gap was
+/// never seen. A render slower than 25 fps could still miss it: pass the
+/// render interval in if that matters.
+const RETRIGGER_GAP: f32 = 0.04;
+
+/// A trigger's hit: the gate opens for `hold`. A hit while it was open last
+/// tick closes it for `RETRIGGER_GAP`, then opens it for the full hold, so
+/// whatever reads it sees a new press: a pad on a busy snare, onsets faster
+/// than the hold, got one press that never released. The gap rides on
+/// `hold_left`, above `hold`; a hit during it leaves it be.
+pub(crate) fn press(hold_left: &mut f32, hold: f32, was_open: bool) {
+    if *hold_left > hold + GAP_EPS {
+        return;
+    }
+    *hold_left = if was_open { hold + RETRIGGER_GAP } else { hold };
+}
+
+/// The gap's end, give or take float: ticks summing to 40 ms leave
+/// `hold_left` a hair over `hold` (0.20000002), and the gap ran a tick long.
+const GAP_EPS: f32 = 1e-4;
+
+/// The gate: open while the hold runs, shut during a retrigger's gap.
+pub(crate) fn gate(hold_left: f32, hold: f32) -> f32 {
+    if hold_left > 0.0 && hold_left <= hold + GAP_EPS {
+        1.0
+    } else {
+        0.0
+    }
+}
+
 /// An envelope follower's next value: towards `raw`, at `attack` on the way
 /// up and `release` on the way down (0 = at once, towards 1 = slower).
 pub(crate) fn follow(prev: f32, raw: f32, attack: f32, release: f32) -> f32 {
@@ -287,6 +320,85 @@ mod tests {
             sources: HashMap::from([(0, v)]),
             ..Default::default()
         }
+    }
+
+    /// Onsets faster than the hold each press anew: the gate closes for a
+    /// frame between them. A busy snare, every 0.1 s (the band's refractory)
+    /// against the default 0.1 s hold, held a pad's one press for ever.
+    #[test]
+    fn each_onset_presses_anew_within_the_hold() {
+        use crate::modulation::ModulationSource;
+        // (frames between onsets, frame length, hold). The last runs the hold
+        // out exactly on an onset's frame (all exact in binary): the gate was
+        // open the frame before, so it still closes for one.
+        for (every, dt, hold) in [
+            (6, 1.0 / 60.0, 0.1),
+            (4, 1.0 / 60.0, 0.1),
+            (4, 0.03125, 0.125),
+        ] {
+            let mut trigger: ModulationSource = serde_json::from_str(&format!(
+                r#"{{"AudioTrigger": {{"band": "Bass", "threshold": 1.3, "hysteresis": 0.3,
+                    "min_interval": 0.05, "hold": {hold}, "source": {{"Onset": "Snare"}}}}}}"#
+            ))
+            .unwrap();
+            let (mut snare, mut prev, mut presses) = (0u32, 0.0, 0);
+            for frame in 0..600 {
+                if frame % every == 0 {
+                    snare += 1;
+                }
+                let v = AudioSourceValues {
+                    onsets: [0, snare, 0, 0, 0, 0],
+                    ..Default::default()
+                };
+                let out = trigger.calculate(0.0, dt, 120.0, f32::NAN, &values(v), 0.0);
+                if out > 0.5 && prev <= 0.5 {
+                    presses += 1;
+                }
+                prev = out;
+            }
+            // The first onset is first sight.
+            let onsets = 600 / every - 1;
+            assert_eq!(
+                presses, onsets,
+                "an onset every {every} frames of {dt} s, hold {hold} s"
+            );
+        }
+    }
+
+    /// As in the app: modulation ticks every event-loop pass, many to a
+    /// render, and a pad reads its trigger once a render. Ticking at 1 kHz
+    /// and read at 60 fps, a busy snare still shows the reader a press per
+    /// snare: a one-tick gap fell between two renders and the pad never let
+    /// go.
+    #[test]
+    fn a_reader_once_a_render_sees_each_press() {
+        use crate::modulation::ModulationSource;
+        let mut trigger: ModulationSource = serde_json::from_str(
+            r#"{"AudioTrigger": {"band": "Bass", "threshold": 1.3, "hysteresis": 0.3,
+                "min_interval": 0.05, "hold": 0.1, "source": {"Onset": "Snare"}}}"#,
+        )
+        .unwrap();
+        let (mut snare, mut prev, mut presses) = (0u32, 0.0, 0);
+        let mut next_render = 0.0;
+        for tick in 0..10_000 {
+            let t = tick as f32 * 0.001;
+            if tick % 100 == 0 {
+                snare += 1;
+            }
+            let v = AudioSourceValues {
+                onsets: [0, snare, 0, 0, 0, 0],
+                ..Default::default()
+            };
+            let out = trigger.calculate(0.0, 0.001, 120.0, f32::NAN, &values(v), 0.0);
+            if t >= next_render {
+                next_render += 1.0 / 60.0;
+                if out > 0.5 && prev <= 0.5 {
+                    presses += 1;
+                }
+                prev = out;
+            }
+        }
+        assert_eq!(presses, snare - 1, "presses a 60 fps reader saw");
     }
 
     /// Through `ModulationSource::calculate`: a source fires the trigger's
