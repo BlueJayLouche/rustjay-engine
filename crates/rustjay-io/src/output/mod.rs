@@ -313,8 +313,11 @@ pub struct OutputManager {
 
     /// Disk recorder (ffmpeg subprocess).
     recorder: Option<recorder::Recorder>,
-    /// What the running take was started with: see [`Self::resize_recording`].
+    /// What the running take was started with, so it can carry on at a new
+    /// size: see [`Self::carry_on_at`].
     take: Option<Take>,
+    /// A size frames have been coming at that isn't the take's, and since when.
+    resized: Option<((u32, u32), std::time::Instant)>,
 
     frame_count: u64,
 }
@@ -336,6 +339,7 @@ impl OutputManager {
             readback_pool: ReadbackPool::new(),
             recorder: None,
             take: None,
+            resized: None,
             frame_count: 0,
         }
     }
@@ -357,7 +361,6 @@ impl OutputManager {
         self.recorder = Some(rec);
         self.take = Some(Take {
             path: path.to_path_buf(),
-            size: (width, height),
             fps,
             codec,
             audio_device: audio_device.map(str::to_owned),
@@ -365,30 +368,11 @@ impl OutputManager {
         Ok(())
     }
 
-    /// A take is encoded at one size. When the frames it records change size
-    /// (a projector going fullscreen, a new render resolution), finish it and
-    /// start the next take at the new size with the same settings; the
-    /// recorder names it `-2`, `-3`, ….
-    pub fn resize_recording(&mut self, width: u32, height: u32) {
-        let Some(take) = self.take.take() else {
-            return;
-        };
-        if take.size == (width, height) {
-            self.take = Some(take);
-            return;
-        }
-        self.stop_recording();
-        let audio = take.audio_device.as_deref();
-        if let Err(e) = self.start_recording(&take.path, width, height, take.fps, take.codec, audio)
-        {
-            log::error!("[OutputManager] recording ended at a resize to {width}x{height}: {e}");
-        }
-    }
-
     /// Stop disk recording; the file finishes in the background (see
     /// [`recorder::wait_for_finishing`]).
     pub fn stop_recording(&mut self) {
         self.take = None;
+        self.resized = None;
         if let Some(rec) = self.recorder.take() {
             rec.finish_in_background();
         }
@@ -620,6 +604,35 @@ impl OutputManager {
         false
     }
 
+    /// A frame of another size than the take's: one still in flight from
+    /// before a resize, or the output has resized. It's skipped. Once frames
+    /// have come at that one size for [`RESIZE_SETTLE`], the take finishes
+    /// and the next starts at it with the same settings, named `-2`, `-3`, ….
+    /// Returns whether the frame goes on to the new take.
+    fn carry_on_at(&mut self, size: (u32, u32)) -> bool {
+        match self.resized {
+            Some((s, since)) if s == size && since.elapsed() >= RESIZE_SETTLE => {}
+            Some((s, _)) if s == size => return false,
+            _ => {
+                self.resized = Some((size, std::time::Instant::now()));
+                return false;
+            }
+        }
+        let Some(take) = self.take.take() else {
+            return false;
+        };
+        self.stop_recording();
+        let (w, h) = size;
+        log::info!(
+            "[OutputManager] frames are {w}x{h} now: the recording carries on in a new file"
+        );
+        let audio = take.audio_device.as_deref();
+        if let Err(e) = self.start_recording(&take.path, w, h, take.fps, take.codec, audio) {
+            log::error!("[OutputManager] the recording ended at a resize to {w}x{h}: {e}");
+        }
+        self.recorder.is_some()
+    }
+
     /// Hand one read-back frame to every CPU-path output, the recorder last.
     fn deliver(&mut self, _data: Vec<u8>, _width: u32, _height: u32) {
         #[cfg(feature = "ndi")]
@@ -650,6 +663,12 @@ impl OutputManager {
 
         // Last, so the others have had their look: the recorder takes
         // the buffer itself rather than copying it.
+        let size = (_width, _height);
+        match self.recorder.as_ref().map(|r| r.size() == size) {
+            Some(false) if !self.carry_on_at(size) => return,
+            Some(true) => self.resized = None,
+            _ => {}
+        }
         if let Some(ref mut rec) = self.recorder
             && !rec.encode_frame(_data)
         {
@@ -768,10 +787,14 @@ impl Drop for OutputManager {
     }
 }
 
-/// What a take was started with, for [`OutputManager::resize_recording`].
+/// How long frames must keep coming at one new size before a take carries on
+/// at it. A window being dragged changes size every frame, and a take per
+/// frame would leave a file per frame.
+const RESIZE_SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// What a take was started with, for [`OutputManager::carry_on_at`].
 struct Take {
     path: std::path::PathBuf,
-    size: (u32, u32),
     fps: f32,
     codec: recorder::RecorderCodec,
     audio_device: Option<String>,
@@ -802,7 +825,11 @@ mod tests {
             .unwrap();
         let stdin = child.stdin.take().unwrap();
         let mut manager = OutputManager::new();
-        manager.recorder = Some(recorder::Recorder::stub(child, &dir.join("take.mp4")));
+        manager.recorder = Some(recorder::Recorder::stub(
+            child,
+            &dir.join("take.mp4"),
+            (1, 1),
+        ));
         let (stopped_tx, stopped) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             manager.stop_recording();
@@ -819,29 +846,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A frame of another size (one still in flight from before a projector
-    /// resized) is skipped: it doesn't end the take.
+    /// A frame of another size than the take's (one still in flight from
+    /// before a projector resized) is skipped: not fatal, and not encoded
+    /// into the take, even with the same byte count.
     #[cfg(unix)]
     #[test]
-    fn a_frame_of_another_size_does_not_end_the_take() {
+    fn a_frame_of_another_size_is_skipped() {
         let dir = std::env::temp_dir().join(format!("rj-size-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let child = std::process::Command::new("true").spawn().unwrap();
         let mut manager = OutputManager::new();
-        manager.recorder = Some(recorder::Recorder::stub(child, &dir.join("take.mp4")));
+        let stub = recorder::Recorder::stub(child, &dir.join("take.mp4"), (2, 2));
+        manager.recorder = Some(stub);
+        // The stub has no writer: a frame that reaches it ends the take.
+        manager.deliver(vec![0; 16], 1, 4);
         manager.deliver(vec![0; 8], 2, 1);
-        assert!(manager.is_recording(), "a stale frame ended the take");
+        assert!(manager.is_recording(), "a stale frame reached the take");
         manager.stop_recording();
         recorder::wait_for_finishing();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A take whose frames change size goes on at the new size, in the next
-    /// file, rather than ending or freezing. Needs ffmpeg; skipped where
-    /// there's none.
+    /// A take whose frames change size carries on at the new size in the
+    /// next file, once the size has held for a moment; a drag, a new size
+    /// every frame, starts no take. Needs ffmpeg; skipped where there's none.
     #[test]
-    fn a_resize_starts_the_next_take_at_the_new_size() {
+    fn a_resize_carries_on_in_a_new_file_once_it_settles() {
         let ffmpeg = crate::ffmpeg_tool("ffmpeg");
         if std::process::Command::new(&ffmpeg)
             .arg("-version")
@@ -859,15 +890,20 @@ mod tests {
         manager
             .start_recording(&dir.join("take.mp4"), 16, 16, 30.0, codec, None)
             .unwrap();
-        manager.resize_recording(32, 32);
-        let size = manager.recorder.as_ref().map(|r| r.size());
-        assert_eq!(
-            size,
-            Some((32, 32)),
-            "the take didn't go on at the new size"
-        );
+        let frame = |s: u32| vec![0u8; (s * s * 4) as usize];
+        let size = |m: &OutputManager| m.recorder.as_ref().map(|r| r.size());
+        manager.deliver(frame(16), 16, 16);
+        for s in [20, 24, 28, 32] {
+            manager.deliver(frame(s), s, s);
+        }
+        assert_eq!(size(&manager), Some((16, 16)), "a drag started a take");
+        std::thread::sleep(RESIZE_SETTLE + std::time::Duration::from_millis(50));
+        manager.deliver(frame(32), 32, 32);
+        assert_eq!(size(&manager), Some((32, 32)), "the take didn't carry on");
         manager.stop_recording();
         recorder::wait_for_finishing();
+        assert!(dir.join("take.mp4").exists(), "the first take was lost");
+        assert!(dir.join("take-2.mp4").exists(), "no second file");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -456,7 +456,6 @@ impl Recorder {
     }
 
     /// The frame size this take encodes.
-    #[cfg(test)]
     pub(crate) fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
@@ -472,19 +471,13 @@ impl Recorder {
     /// framerate, and ffmpeg pads the gap from the wallclock timestamps. A
     /// take's first second has more room, while ffmpeg opens its encoder.
     pub fn encode_frame(&mut self, frame: Vec<u8>) -> bool {
-        // A frame of another size is one still in flight from before the
-        // output resized: skip it, counted, rather than end the take.
         if frame.len() != (self.width * self.height * 4) as usize {
-            let dropped = self.dropped.fetch_add(1, Ordering::Relaxed) + 1;
-            if dropped.is_power_of_two() {
-                log::warn!(
-                    "[Recorder] skipped a {}-byte frame, not {}x{} — {dropped} frame(s) dropped",
-                    frame.len(),
-                    self.width,
-                    self.height
-                );
-            }
-            return true;
+            log::warn!(
+                "[Recorder] frame size mismatch: expected {}, got {}",
+                self.width * self.height * 4,
+                frame.len()
+            );
+            return false;
         }
         if self.failed.load(Ordering::Relaxed) {
             return false;
@@ -912,7 +905,7 @@ impl Drop for Recorder {
 impl Recorder {
     /// A recorder around `child` alone (no writer, no audio), standing in
     /// for ffmpeg in tests.
-    pub(crate) fn stub(child: Child, path: &Path) -> Self {
+    pub(crate) fn stub(child: Child, path: &Path, (width, height): (u32, u32)) -> Self {
         let (_spare_tx, spare) = crossbeam::channel::bounded(1);
         Self {
             child: Some(child),
@@ -922,8 +915,8 @@ impl Recorder {
             writer: None,
             failed: Arc::default(),
             dropped: Arc::default(),
-            width: 1,
-            height: 1,
+            width,
+            height,
             _fps: 60.0,
             frame_count: 1,
             startup_until: Instant::now(),

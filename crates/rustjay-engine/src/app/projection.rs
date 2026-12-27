@@ -171,9 +171,6 @@ impl ProjectorOutput {
             self.surface.configure(device, &self.surface_config);
             // Drop stale record texture so it is recreated at the new size.
             self.record_texture = None;
-            if let Some(manager) = self.record_manager.as_mut() {
-                manager.resize_recording(width, height);
-            }
 
             let format = self.surface_config.format;
             self.textures.clear();

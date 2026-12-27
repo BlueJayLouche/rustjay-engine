@@ -317,7 +317,6 @@ impl<P: EffectPlugin> WgpuEngine<P> {
             *pf = PreviousFrameTexture::new(&self.device, width, height);
         }
         self.plugin_renderer.intermediate_textures.clear();
-        self.output_manager.resize_recording(width, height);
         log::info!("Internal render target resized to {}x{}", width, height);
     }
 
