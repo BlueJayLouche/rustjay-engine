@@ -313,6 +313,8 @@ pub struct OutputManager {
 
     /// Disk recorder (ffmpeg subprocess).
     recorder: Option<recorder::Recorder>,
+    /// What the running take was started with: see [`Self::resize_recording`].
+    take: Option<Take>,
 
     frame_count: u64,
 }
@@ -333,6 +335,7 @@ impl OutputManager {
             led_output: None,
             readback_pool: ReadbackPool::new(),
             recorder: None,
+            take: None,
             frame_count: 0,
         }
     }
@@ -352,12 +355,40 @@ impl OutputManager {
         }
         let rec = recorder::Recorder::start(path, width, height, fps, codec, audio_device)?;
         self.recorder = Some(rec);
+        self.take = Some(Take {
+            path: path.to_path_buf(),
+            size: (width, height),
+            fps,
+            codec,
+            audio_device: audio_device.map(str::to_owned),
+        });
         Ok(())
+    }
+
+    /// A take is encoded at one size. When the frames it records change size
+    /// (a projector going fullscreen, a new render resolution), finish it and
+    /// start the next take at the new size with the same settings; the
+    /// recorder names it `-2`, `-3`, ….
+    pub fn resize_recording(&mut self, width: u32, height: u32) {
+        let Some(take) = self.take.take() else {
+            return;
+        };
+        if take.size == (width, height) {
+            self.take = Some(take);
+            return;
+        }
+        self.stop_recording();
+        let audio = take.audio_device.as_deref();
+        if let Err(e) = self.start_recording(&take.path, width, height, take.fps, take.codec, audio)
+        {
+            log::error!("[OutputManager] recording ended at a resize to {width}x{height}: {e}");
+        }
     }
 
     /// Stop disk recording; the file finishes in the background (see
     /// [`recorder::wait_for_finishing`]).
     pub fn stop_recording(&mut self) {
+        self.take = None;
         if let Some(rec) = self.recorder.take() {
             rec.finish_in_background();
         }
@@ -737,6 +768,15 @@ impl Drop for OutputManager {
     }
 }
 
+/// What a take was started with, for [`OutputManager::resize_recording`].
+struct Take {
+    path: std::path::PathBuf,
+    size: (u32, u32),
+    fps: f32,
+    codec: recorder::RecorderCodec,
+    audio_device: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -776,6 +816,58 @@ mod tests {
         assert!(returned, "stopping waited for ffmpeg to exit");
         recorder::wait_for_finishing();
         assert!(done.exists(), "quit returned before the file was finished");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A frame of another size (one still in flight from before a projector
+    /// resized) is skipped: it doesn't end the take.
+    #[cfg(unix)]
+    #[test]
+    fn a_frame_of_another_size_does_not_end_the_take() {
+        let dir = std::env::temp_dir().join(format!("rj-size-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let child = std::process::Command::new("true").spawn().unwrap();
+        let mut manager = OutputManager::new();
+        manager.recorder = Some(recorder::Recorder::stub(child, &dir.join("take.mp4")));
+        manager.deliver(vec![0; 8], 2, 1);
+        assert!(manager.is_recording(), "a stale frame ended the take");
+        manager.stop_recording();
+        recorder::wait_for_finishing();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A take whose frames change size goes on at the new size, in the next
+    /// file, rather than ending or freezing. Needs ffmpeg; skipped where
+    /// there's none.
+    #[test]
+    fn a_resize_starts_the_next_take_at_the_new_size() {
+        let ffmpeg = crate::ffmpeg_tool("ffmpeg");
+        if std::process::Command::new(&ffmpeg)
+            .arg("-version")
+            .output()
+            .is_err()
+        {
+            eprintln!("no ffmpeg, skipping the resize test");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("rj-resize-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut manager = OutputManager::new();
+        let codec = recorder::RecorderCodec::H264;
+        manager
+            .start_recording(&dir.join("take.mp4"), 16, 16, 30.0, codec, None)
+            .unwrap();
+        manager.resize_recording(32, 32);
+        let size = manager.recorder.as_ref().map(|r| r.size());
+        assert_eq!(
+            size,
+            Some((32, 32)),
+            "the take didn't go on at the new size"
+        );
+        manager.stop_recording();
+        recorder::wait_for_finishing();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -455,6 +455,12 @@ impl Recorder {
         self.stash.take().or_else(|| self.spare.try_recv().ok())
     }
 
+    /// The frame size this take encodes.
+    #[cfg(test)]
+    pub(crate) fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
     /// Queue one BGRA frame for the writer thread.
     ///
     /// `frame` must be `width * height * 4` bytes in BGRA order, and is taken
@@ -466,13 +472,19 @@ impl Recorder {
     /// framerate, and ffmpeg pads the gap from the wallclock timestamps. A
     /// take's first second has more room, while ffmpeg opens its encoder.
     pub fn encode_frame(&mut self, frame: Vec<u8>) -> bool {
+        // A frame of another size is one still in flight from before the
+        // output resized: skip it, counted, rather than end the take.
         if frame.len() != (self.width * self.height * 4) as usize {
-            log::warn!(
-                "[Recorder] frame size mismatch: expected {}, got {}",
-                self.width * self.height * 4,
-                frame.len()
-            );
-            return false;
+            let dropped = self.dropped.fetch_add(1, Ordering::Relaxed) + 1;
+            if dropped.is_power_of_two() {
+                log::warn!(
+                    "[Recorder] skipped a {}-byte frame, not {}x{} — {dropped} frame(s) dropped",
+                    frame.len(),
+                    self.width,
+                    self.height
+                );
+            }
+            return true;
         }
         if self.failed.load(Ordering::Relaxed) {
             return false;
