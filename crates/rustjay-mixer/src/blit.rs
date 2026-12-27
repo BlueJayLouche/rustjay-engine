@@ -12,6 +12,8 @@ pub struct BlitPipeline {
     pipeline_opaque: wgpu::RenderPipeline,
     /// Same blit, premultiplying — see [`BlitPipeline::blit_premultiplied`].
     pipeline_premultiplied: wgpu::RenderPipeline,
+    /// Same blit, scaling colour by a gain — see [`BlitPipeline::blit_gain`].
+    pipeline_gain: wgpu::RenderPipeline,
     /// Unpacks packed 4:2:2 — see [`BlitPipeline::blit_uyvy`].
     pipeline_uyvy: wgpu::RenderPipeline,
     /// Combines two NV12 planes — see [`BlitPipeline::blit_nv12`].
@@ -172,6 +174,26 @@ impl BlitPipeline {
             "fs_premultiplied",
         );
 
+        // Colour times the blend constant, alpha as it is: a gain with no
+        // uniform, so the bind group stays the plain blit's.
+        let gain = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Constant,
+                dst_factor: wgpu::BlendFactor::Zero,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent::REPLACE,
+        };
+        let pipeline_gain = render_pipeline_blended(
+            device,
+            &shader,
+            &pipeline_layout,
+            format,
+            "Mixer Blit Pipeline (gain)",
+            "fs_main",
+            Some(gain),
+        );
+
         let pipeline_uyvy = render_pipeline(
             device,
             &shader,
@@ -222,6 +244,7 @@ impl BlitPipeline {
             pipeline,
             pipeline_opaque,
             pipeline_premultiplied,
+            pipeline_gain,
             pipeline_uyvy,
             pipeline_nv12,
             nv12_layout,
@@ -239,7 +262,36 @@ impl BlitPipeline {
         dest: &wgpu::TextureView,
         vertex_buffer: &wgpu::Buffer,
     ) {
-        self.blit_with(device, encoder, source, dest, vertex_buffer, &self.pipeline);
+        self.blit_with(
+            device,
+            encoder,
+            source,
+            dest,
+            vertex_buffer,
+            (&self.pipeline, None),
+        );
+    }
+
+    /// Copy `source` to `dest` with its colour scaled by `gain` (alpha kept):
+    /// a dimmer.
+    pub fn blit_gain(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &wgpu::TextureView,
+        dest: &wgpu::TextureView,
+        vertex_buffer: &wgpu::Buffer,
+        gain: f32,
+    ) {
+        let pipeline = &self.pipeline_gain;
+        self.blit_with(
+            device,
+            encoder,
+            source,
+            dest,
+            vertex_buffer,
+            (pipeline, Some(gain)),
+        );
     }
 
     /// Copy `source` to `dest`, forcing alpha to 1.
@@ -262,7 +314,7 @@ impl BlitPipeline {
             source,
             dest,
             vertex_buffer,
-            &self.pipeline_opaque,
+            (&self.pipeline_opaque, None),
         );
     }
 
@@ -286,7 +338,7 @@ impl BlitPipeline {
             source,
             dest,
             vertex_buffer,
-            &self.pipeline_premultiplied,
+            (&self.pipeline_premultiplied, None),
         );
     }
 
@@ -310,7 +362,7 @@ impl BlitPipeline {
             source,
             dest,
             vertex_buffer,
-            &self.pipeline_uyvy,
+            (&self.pipeline_uyvy, None),
         );
     }
 
@@ -375,7 +427,7 @@ impl BlitPipeline {
         source: &wgpu::TextureView,
         dest: &wgpu::TextureView,
         vertex_buffer: &wgpu::Buffer,
-        pipeline: &wgpu::RenderPipeline,
+        (pipeline, gain): (&wgpu::RenderPipeline, Option<f32>),
     ) {
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Mixer Blit Bind Group"),
@@ -409,6 +461,15 @@ impl BlitPipeline {
             multiview_mask: None,
         });
         pass.set_pipeline(pipeline);
+        if let Some(g) = gain {
+            let g = f64::from(g);
+            pass.set_blend_constant(wgpu::Color {
+                r: g,
+                g,
+                b: g,
+                a: 1.0,
+            });
+        }
         pass.set_vertex_buffer(0, vertex_buffer.slice(..));
         pass.set_bind_group(0, &bind_group, &[]);
         pass.draw(0..6, 0..1);
@@ -423,6 +484,18 @@ fn render_pipeline(
     format: wgpu::TextureFormat,
     label: &str,
     entry: &str,
+) -> wgpu::RenderPipeline {
+    render_pipeline_blended(device, shader, layout, format, label, entry, None)
+}
+
+fn render_pipeline_blended(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    format: wgpu::TextureFormat,
+    label: &str,
+    entry: &str,
+    blend: Option<wgpu::BlendState>,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
@@ -439,7 +512,7 @@ fn render_pipeline(
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
-                blend: None,
+                blend,
                 write_mask: wgpu::ColorWrites::ALL,
             })],
         }),

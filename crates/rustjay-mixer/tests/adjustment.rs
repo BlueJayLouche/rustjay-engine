@@ -275,3 +275,31 @@ fn an_adjustment_channel_processes_only_what_lies_beneath_it() {
         assert_eq!(renders.load(Ordering::Relaxed), 2, "grouped={grouped}");
     }
 }
+
+/// Master Dim 0 is black on every output, even with a master effect that
+/// lights a black picture (Invert, Levels, a generator): the dim comes after
+/// the master chain, not before it (kovvbojAV/kovvboj#64). Half dim halves.
+#[test]
+fn master_dim_comes_after_the_master_chain() {
+    let Some(gpu) = init_gpu() else { return };
+    let engine = EngineState::new();
+    let mut mixer = Mixer::new();
+    mixer.use_crossfader = false;
+    let layer = Channel::new("l", "l", Box::new(SolidSource::new(&gpu, 0x80)));
+    mixer.add_channel(layer).unwrap();
+    mixer.add_master_effect(Box::new(SolidSource::new(&gpu, 0xFF)));
+
+    mixer.master_dim = 0.0;
+    let px = render_and_read(&gpu, &mut mixer, &engine);
+    assert!(
+        px[0] <= 1,
+        "Dim 0 with a master effect lit the output: {px:?}"
+    );
+
+    mixer.master_dim = 0.5;
+    let px = render_and_read(&gpu, &mut mixer, &engine);
+    assert!(
+        px[0].abs_diff(0x80) <= 2,
+        "half dim of white is mid grey: {px:?}"
+    );
+}
