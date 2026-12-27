@@ -14,6 +14,9 @@ pub struct SyphonInputReceiver {
     #[cfg(target_os = "macos")]
     inner: Option<syphon_wgpu::SyphonWgpuInput>,
     server_name: Option<String>,
+    /// The UUID of the server connected to: the saved one, or the one a
+    /// restarted publisher came back with.
+    connected_uuid: Option<String>,
     resolution: (u32, u32),
 }
 
@@ -25,6 +28,7 @@ impl SyphonInputReceiver {
             #[cfg(target_os = "macos")]
             inner: None,
             server_name: None,
+            connected_uuid: None,
             resolution: (1920, 1080),
         }
     }
@@ -106,21 +110,29 @@ impl SyphonInputReceiver {
 
             // A Syphon UUID belongs to one *run* of a publisher, so a saved
             // layer stops matching the moment that app restarts. The name
-            // survives, so fall back to it rather than losing the source.
+            // survives, so fall back to it rather than losing the source,
+            // but only to the one server with exactly that name.
+            let mut uuid = server_uuid.clone();
             if inner.connect_by_info(&info).is_err() {
-                inner.connect(&server_name).map_err(|e| {
+                let servers = syphon_core::SyphonServerDirectory::servers();
+                let found = fallback_by_name(&servers, &server_name).ok_or_else(|| {
                     anyhow::anyhow!(
-                        "Failed to connect to '{}' (uuid={}): {:?}",
-                        server_name,
-                        server_uuid,
-                        e
+                        "'{server_name}' (uuid={server_uuid}) is gone, and no single server has its name"
+                    )
+                })?;
+                inner.connect_by_info(found).map_err(|e| {
+                    anyhow::anyhow!(
+                        "Failed to connect to '{server_name}' (uuid={}): {e:?}",
+                        found.uuid
                     )
                 })?;
                 log::info!(
                     "[Syphon Input] '{}' has a new UUID since it was saved — matched by name",
                     server_name
                 );
+                uuid = found.uuid.clone();
             }
+            self.connected_uuid = Some(uuid);
         }
 
         self.server_name = Some(server_name);
@@ -169,6 +181,13 @@ impl SyphonInputReceiver {
             }
         }
         self.server_name = None;
+        self.connected_uuid = None;
+    }
+
+    /// The UUID of the server connected to, which a restarted publisher
+    /// changes: what to look for in the directory to tell it's still there.
+    pub fn connected_uuid(&self) -> Option<&str> {
+        self.connected_uuid.as_deref()
     }
 
     /// Check if connected to a server
@@ -204,6 +223,23 @@ impl Drop for SyphonInputReceiver {
     }
 }
 
+/// The one listed server a saved layer falls back to when its UUID is gone (a
+/// restarted publisher gets a new one): the server with exactly that name, if
+/// exactly one has it. Syphon names can be empty and aren't unique, and
+/// connecting by name also matches app names, which switched a layer to
+/// another app's output (kovvbojAV/kovvboj#48).
+pub fn fallback_by_name<'a>(
+    servers: &'a [SyphonServerInfo],
+    name: &str,
+) -> Option<&'a SyphonServerInfo> {
+    if name.is_empty() {
+        return None;
+    }
+    let mut named = servers.iter().filter(|s| s.name == name);
+    let one = named.next()?;
+    named.next().is_none().then_some(one)
+}
+
 /// Syphon server discovery
 pub struct SyphonDiscovery;
 
@@ -222,5 +258,40 @@ impl SyphonDiscovery {
 impl Default for SyphonDiscovery {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn server(name: &str, app: &str, uuid: &str) -> SyphonServerInfo {
+        SyphonServerInfo {
+            name: name.into(),
+            app_name: app.into(),
+            uuid: uuid.into(),
+            bundle_id: String::new(),
+        }
+    }
+
+    /// A layer falls back only to the one server with exactly its name: not
+    /// to an unnamed server, another app of that name, or one of two.
+    #[test]
+    fn a_saved_layer_falls_back_only_to_its_own_name() {
+        let up = [server("Main", "Resolume", "u2"), server("", "VDMX", "u3")];
+        assert_eq!(fallback_by_name(&up, "Main").map(|s| &*s.uuid), Some("u2"));
+        assert!(
+            fallback_by_name(&up, "").is_none(),
+            "an unnamed server was taken"
+        );
+        assert!(
+            fallback_by_name(&up, "VDMX").is_none(),
+            "matched an app name"
+        );
+        let two = [server("Main", "A", "u4"), server("Main", "B", "u5")];
+        assert!(
+            fallback_by_name(&two, "Main").is_none(),
+            "picked one of two"
+        );
     }
 }
