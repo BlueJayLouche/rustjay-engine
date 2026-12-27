@@ -92,6 +92,8 @@ fn build_uniforms(&self, s: &MyState, engine: &EngineState) -> MyUniforms {
   - **Beat:** the steady clock that tempo-synced LFOs snap to. That's Link, ProDJ, or the audio tracker once it's sure; with no steady clock, nothing fires.
   - **Downbeat:** the audio tracker's 1, with the Audio sync source and once the tracker is sure of its tempo.
 
+  Each hit is its own press: a hit while the gate is still open closes it for one frame and opens it again, so a pad or an envelope retriggers on every hit rather than holding one press. **Min gap** drops hits closer than it to the last; with the bands, about half a beat keeps the kick and drops the bass ripple after it.
+
   Set an ADSR's gate to the trigger for an envelope on every kick or every bar.
 - **Older releases:**
   - A preset with a Stem source doesn't load at all in a release from before this one (in KOVVBOJ, the whole set doesn't). Saving a preset of the same name there replaces it.

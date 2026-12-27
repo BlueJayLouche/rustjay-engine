@@ -289,6 +289,49 @@ mod tests {
         }
     }
 
+    /// Onsets faster than the hold each press anew: the gate closes for a
+    /// frame between them. A busy snare, every 0.1 s (the band's refractory)
+    /// against the default 0.1 s hold, held a pad's one press for ever.
+    #[test]
+    fn each_onset_presses_anew_within_the_hold() {
+        use crate::modulation::ModulationSource;
+        // (frames between onsets, frame length, hold). The last runs the hold
+        // out exactly on an onset's frame (all exact in binary): the gate was
+        // open the frame before, so it still closes for one.
+        for (every, dt, hold) in [
+            (6, 1.0 / 60.0, 0.1),
+            (4, 1.0 / 60.0, 0.1),
+            (4, 0.03125, 0.125),
+        ] {
+            let mut trigger: ModulationSource = serde_json::from_str(&format!(
+                r#"{{"AudioTrigger": {{"band": "Bass", "threshold": 1.3, "hysteresis": 0.3,
+                    "min_interval": 0.05, "hold": {hold}, "source": {{"Onset": "Snare"}}}}}}"#
+            ))
+            .unwrap();
+            let (mut snare, mut prev, mut presses) = (0u32, 0.0, 0);
+            for frame in 0..600 {
+                if frame % every == 0 {
+                    snare += 1;
+                }
+                let v = AudioSourceValues {
+                    onsets: [0, snare, 0, 0, 0, 0],
+                    ..Default::default()
+                };
+                let out = trigger.calculate(0.0, dt, 120.0, f32::NAN, &values(v), 0.0);
+                if out > 0.5 && prev <= 0.5 {
+                    presses += 1;
+                }
+                prev = out;
+            }
+            // The first onset is first sight.
+            let onsets = 600 / every - 1;
+            assert_eq!(
+                presses, onsets,
+                "an onset every {every} frames of {dt} s, hold {hold} s"
+            );
+        }
+    }
+
     /// Through `ModulationSource::calculate`: a source fires the trigger's
     /// gate for `hold`, as the band did, and the band no longer does.
     #[test]

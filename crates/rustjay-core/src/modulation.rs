@@ -546,6 +546,8 @@ impl ModulationSource {
                 count_seen,
                 phase_seen,
             } => {
+                // Open last frame: a hit now must close it for a frame.
+                let was_open = *hold_left > 0.0;
                 if let Some(source) = source {
                     *since_fire += dt;
                     *hold_left = (*hold_left - dt).max(0.0);
@@ -553,7 +555,9 @@ impl ModulationSource {
                         && *since_fire >= *min_interval
                     {
                         *since_fire = 0.0;
-                        *hold_left = *hold;
+                        if press(hold_left, *hold, dt, was_open) {
+                            return 0.0;
+                        }
                     }
                     return if *hold_left > 0.0 { 1.0 } else { 0.0 };
                 }
@@ -578,7 +582,9 @@ impl ModulationSource {
                 if *armed && energy > fire_at && *since_fire >= *min_interval {
                     *armed = false;
                     *since_fire = 0.0;
-                    *hold_left = *hold;
+                    if press(hold_left, *hold, dt, was_open) {
+                        return 0.0;
+                    }
                 } else if !*armed && energy < fire_at * (1.0 - *hysteresis).clamp(0.0, 1.0) {
                     // Re-arm only once the hit has decayed well below where it
                     // fired, or the tail retriggers it.
@@ -1442,6 +1448,16 @@ impl ModulationEngine {
 }
 
 // ─── Tests ─────────────────────────────────────────────────────────────────
+
+/// A trigger's hit: the gate opens for `hold`. A hit while it was open last
+/// frame closes it for this one (returns true) and opens it for the full
+/// hold from the next, so whatever reads it sees a new press: a pad on a
+/// busy snare, onsets faster than the hold, got one press that never
+/// released.
+fn press(hold_left: &mut f32, hold: f32, dt: f32, was_open: bool) -> bool {
+    *hold_left = hold + if was_open { dt } else { 0.0 };
+    was_open
+}
 
 /// The parameters `apply_mod_on_mod` offsets, put back from `base`: the
 /// evaluated copy keeps everything else. Lists the same fields it does.
@@ -3058,88 +3074,6 @@ mod tests {
 
 #[cfg(test)]
 mod trigger_tests;
-
-#[cfg(test)]
-mod manual_gate_tests {
-    use super::*;
-    use crate::routing::FftBand;
-
-    fn quiet_update(engine: &mut ModulationEngine, t: f32) {
-        let vals = AudioSourceValues {
-            fft: &[0.0005; 64],
-            level: 0.0005,
-            sample_rate: 44100.0,
-            ..Default::default()
-        };
-        let mut sources = HashMap::new();
-        sources.insert(0u32, vals);
-        engine.update(t, 120.0, 0.0, &AudioValues::from(sources));
-    }
-
-    fn adsr(gate_source: Option<String>) -> ModulationSource {
-        ModulationSource::ADSR {
-            gate_source,
-            attack: 0.05,
-            decay: 0.1,
-            sustain: 0.8,
-            release: 0.2,
-            stage: ADSRStage::Idle,
-            stage_time: 0.0,
-            gate: false,
-            current_level: 0.0,
-        }
-    }
-
-    /// Firing by hand works while nothing else drives the envelope.
-    #[test]
-    fn the_manual_gate_works_without_a_trigger() {
-        let mut engine = ModulationEngine::new();
-        let a = engine.add_source(adsr(None));
-        engine.assign("spin", &a, 1.0, None);
-        engine.trigger_adsr(&a);
-        let mut t = 0.0;
-        for _ in 0..5 {
-            t += 0.016;
-            quiet_update(&mut engine, t);
-        }
-        assert!(engine.get_modulation("spin") > 0.0, "the envelope opened");
-    }
-
-    /// With a trigger attached, the gate is re-applied from that trigger every
-    /// frame — so pressing the button by hand is undone immediately.
-    #[test]
-    fn the_manual_gate_is_overridden_by_a_trigger_source() {
-        let mut engine = ModulationEngine::new();
-        let trig = engine.add_source(ModulationSource::AudioTrigger {
-            band: FftBand::Bass,
-            threshold: 1.3,
-            hysteresis: 0.3,
-            min_interval: 0.05,
-            hold: 0.1,
-            floor: 0.9,
-            source: None,
-            armed: true,
-            since_fire: 10.0,
-            hold_left: 0.0,
-            average: 0.0,
-            count_seen: None,
-            phase_seen: None,
-        });
-        let a = engine.add_source(adsr(Some(trig)));
-        engine.assign("spin", &a, 1.0, None);
-        engine.trigger_adsr(&a);
-        let mut t = 0.0;
-        for _ in 0..5 {
-            t += 0.016;
-            quiet_update(&mut engine, t);
-        }
-        assert_eq!(
-            engine.get_modulation("spin"),
-            0.0,
-            "the trigger closed the gate the button opened"
-        );
-    }
-}
 
 #[cfg(test)]
 mod unipolar_range_tests {
