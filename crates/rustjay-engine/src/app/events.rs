@@ -18,6 +18,8 @@ const UI_RENDER_INTERVAL: std::time::Duration = std::time::Duration::from_millis
 /// a broken device causes CPAL to enumerate + re-init every frame (~16 ms),
 /// spawning threads and hammering CoreAudio.
 const AUDIO_RECONNECT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+/// The longest wait between reconnects while the input stays dead.
+const AUDIO_RECONNECT_MAX: std::time::Duration = std::time::Duration::from_secs(16);
 
 #[cfg(debug_assertions)]
 std::thread_local! {
@@ -89,13 +91,28 @@ impl<P: EffectPlugin> App<P> {
         // no retry once the interval is over.
         if self
             .last_audio_reconnect_attempt
-            .is_some_and(|t| t.elapsed() < AUDIO_RECONNECT_INTERVAL)
-            || !analyzer.take_stream_ended()
+            .is_some_and(|t| t.elapsed() < self.audio_reconnect_interval)
         {
+            return;
+        }
+        // An error that ended the stream, or none but nothing published for a
+        // second: a stream that stopped silently, a dead analysis thread, or
+        // a reconnect that failed (#398).
+        let ended = analyzer.take_stream_ended();
+        if !ended && !analyzer.stalled() {
+            // Back to the minimum once audio flows: not in a start's grace,
+            // or a device that opens but never delivers restarts every second.
+            if analyzer.publishing() {
+                self.audio_reconnect_interval = AUDIO_RECONNECT_INTERVAL;
+            }
             return;
         }
 
         self.last_audio_reconnect_attempt = Some(std::time::Instant::now());
+        // Back off while it stays dead (an unplugged device), so the log
+        // isn't a line a second.
+        self.audio_reconnect_interval =
+            (self.audio_reconnect_interval * 2).min(AUDIO_RECONNECT_MAX);
         let device = self
             .shared_state
             .lock()
@@ -104,7 +121,12 @@ impl<P: EffectPlugin> App<P> {
             .selected_device
             .clone();
         log::warn!(
-            "[Audio] Stream error — attempting reconnect (device: {:?})",
+            "[Audio] {} — attempting reconnect (device: {:?})",
+            if ended {
+                "Stream error"
+            } else {
+                "No audio for a second"
+            },
             device
         );
         if let Some(ref mut analyzer) = self.audio_analyzer {
