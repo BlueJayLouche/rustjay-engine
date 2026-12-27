@@ -290,10 +290,14 @@ mod tests {
         running.store(false, Ordering::Release);
         capture(&[0.25f32; 4], 1, &running, &queue, &dropped);
         assert!(queue.is_empty());
-        // A full queue keeps what fits and counts the rest.
+        // Mono, through a full queue: it keeps the first 8 as they came and
+        // counts the 3 that didn't fit (a stereo-only downmix, or a queue
+        // that kept the newest, would read otherwise).
         running.store(true, Ordering::Release);
-        capture(&[0.25f32; 11], 1, &running, &queue, &dropped);
-        assert_eq!((queue.len(), dropped.load(Ordering::Relaxed)), (8, 3));
+        let ramp: Vec<f32> = (0..11).map(|i| i as f32).collect();
+        capture(&ramp, 1, &running, &queue, &dropped);
+        assert_eq!(dropped.load(Ordering::Relaxed), 3);
+        assert_eq!(drain(&queue), [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
     }
 
     /// One NaN, inf or ~1e20 sample from a broken driver: the bands, the
