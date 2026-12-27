@@ -276,30 +276,41 @@ fn an_adjustment_channel_processes_only_what_lies_beneath_it() {
     }
 }
 
-/// Master Dim 0 is black on every output, even with a master effect that
-/// lights a black picture (Invert, Levels, a generator): the dim comes after
-/// the master chain, not before it (kovvbojAV/kovvboj#64). Half dim halves.
+/// Master Dim 0 is black and transparent on every output, even with a master
+/// effect that lights a black picture (Invert, Levels, a generator): the dim
+/// comes after the master chain, not before it (kovvbojAV/kovvboj#64). Half
+/// dim halves colour and alpha, with a master effect and without one (the two
+/// buffers the dimmed copy can land in).
 #[test]
 fn master_dim_comes_after_the_master_chain() {
     let Some(gpu) = init_gpu() else { return };
     let engine = EngineState::new();
     let mut mixer = Mixer::new();
     mixer.use_crossfader = false;
-    let layer = Channel::new("l", "l", Box::new(SolidSource::new(&gpu, 0x80)));
+    let layer = Channel::new("l", "l", Box::new(SolidSource::new(&gpu, 0xC0)));
     mixer.add_channel(layer).unwrap();
-    mixer.add_master_effect(Box::new(SolidSource::new(&gpu, 0xFF)));
 
+    // No master effect: the layer, halved.
+    mixer.master_dim = 0.5;
+    let px = render_and_read(&gpu, &mut mixer, &engine);
+    assert!(px[0].abs_diff(0x60) <= 2, "half dim of 0xC0: {px:?}");
+    assert!(px[3].abs_diff(0x80) <= 2, "half dim fades alpha: {px:?}");
+
+    // A master effect painting white over whatever it gets.
+    mixer.add_master_effect(Box::new(SolidSource::new(&gpu, 0xFF)));
     mixer.master_dim = 0.0;
     let px = render_and_read(&gpu, &mut mixer, &engine);
     assert!(
-        px[0] <= 1,
+        px[0] <= 1 && px[3] <= 1,
         "Dim 0 with a master effect lit the output: {px:?}"
     );
-
     mixer.master_dim = 0.5;
     let px = render_and_read(&gpu, &mut mixer, &engine);
     assert!(
         px[0].abs_diff(0x80) <= 2,
-        "half dim of white is mid grey: {px:?}"
+        "half dim of the master's white: {px:?}"
     );
+    mixer.master_dim = 1.0;
+    let px = render_and_read(&gpu, &mut mixer, &engine);
+    assert_eq!(px, [0xFF; 4], "full level is the master's own picture");
 }

@@ -127,8 +127,8 @@ impl BlitPipeline {
             })
         };
         let pipeline = make("Projection Blit Pipeline", None);
-        // Colour times the blend constant, alpha as it is: a gain without
-        // touching the uniform other stages share the layout of.
+        // Colour and alpha times the blend constant: a gain without touching
+        // the uniform other stages share the layout of.
         let pipeline_gain = make(
             "Projection Blit Pipeline (gain)",
             Some(wgpu::BlendState {
@@ -137,7 +137,11 @@ impl BlitPipeline {
                     dst_factor: wgpu::BlendFactor::Zero,
                     operation: wgpu::BlendOperation::Add,
                 },
-                alpha: wgpu::BlendComponent::REPLACE,
+                alpha: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Constant,
+                    dst_factor: wgpu::BlendFactor::Zero,
+                    operation: wgpu::BlendOperation::Add,
+                },
             }),
         );
 
@@ -176,7 +180,7 @@ impl BlitPipeline {
         }
     }
 
-    /// Scale the colour of every later blit by `gain` (alpha kept): Master
+    /// Scale the colour and alpha of every later blit by `gain`: Master
     /// Dim on a picture that wasn't dimmed upstream, such as a layer's own
     /// texture (kovvbojAV/kovvboj#69). 1.0, the default, is a plain copy.
     pub fn set_gain(&mut self, gain: f32) {
@@ -303,7 +307,7 @@ impl BlitPipeline {
                 r: g,
                 g,
                 b: g,
-                a: 1.0,
+                a: g,
             });
         } else {
             pass.set_pipeline(&self.pipeline);
@@ -403,7 +407,7 @@ mod tests {
     use crate::test_harness::init_wgpu;
     use rustjay_core::RenderCtx;
 
-    /// A gain scales the blit's colour and keeps its alpha: Master Dim on a
+    /// A gain scales the blit's colour and alpha: Master Dim on a
     /// headless output fed from a layer (kovvbojAV/kovvboj#69).
     #[test]
     fn a_gain_dims_the_blit() {
@@ -423,7 +427,7 @@ mod tests {
             queue.submit([encoder.finish()]);
             let px = crate::test_harness::readback_rgba8(&device, &queue, &out, 2, 2);
             assert!(
-                px[0].abs_diff(want) <= 1 && px[3] == 255,
+                px[0].abs_diff(want) <= 1 && px[3].abs_diff(want) <= 1,
                 "gain {gain}: {:?}",
                 &px[..4]
             );

@@ -174,15 +174,21 @@ impl BlitPipeline {
             "fs_premultiplied",
         );
 
-        // Colour times the blend constant, alpha as it is: a gain with no
-        // uniform, so the bind group stays the plain blit's.
+        // Colour and alpha times the blend constant: a gain with no uniform,
+        // so the bind group stays the plain blit's. Alpha fades too, so a
+        // dimmed-out output is transparent where it's composited (Syphon,
+        // NDI with alpha) and black where alpha is ignored.
         let gain = wgpu::BlendState {
             color: wgpu::BlendComponent {
                 src_factor: wgpu::BlendFactor::Constant,
                 dst_factor: wgpu::BlendFactor::Zero,
                 operation: wgpu::BlendOperation::Add,
             },
-            alpha: wgpu::BlendComponent::REPLACE,
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Constant,
+                dst_factor: wgpu::BlendFactor::Zero,
+                operation: wgpu::BlendOperation::Add,
+            },
         };
         let pipeline_gain = render_pipeline_blended(
             device,
@@ -272,8 +278,8 @@ impl BlitPipeline {
         );
     }
 
-    /// Copy `source` to `dest` with its colour scaled by `gain` (alpha kept):
-    /// a dimmer.
+    /// Copy `source` to `dest` with its colour and alpha scaled by `gain`: a
+    /// dimmer.
     pub fn blit_gain(
         &self,
         device: &wgpu::Device,
@@ -467,7 +473,7 @@ impl BlitPipeline {
                 r: g,
                 g,
                 b: g,
-                a: 1.0,
+                a: g,
             });
         }
         pass.set_vertex_buffer(0, vertex_buffer.slice(..));

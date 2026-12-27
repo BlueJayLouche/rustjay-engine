@@ -550,7 +550,8 @@ pub struct Mixer {
     /// crossfade. Defaults to `true`, preserving the A/B behaviour every
     /// existing host relies on.
     pub use_crossfader: bool,
-    /// Scales every channel's effective opacity — a master dimmer / blackout.
+    /// A master dimmer / blackout: scales the finished picture, master chain
+    /// included, colour and alpha alike (see `render`).
     ///
     /// 1.0 is unity, so hosts that never touch it are unaffected.
     pub master_dim: f32,
@@ -703,13 +704,10 @@ impl Mixer {
     /// Effective per-channel opacity for the current frame (REQ-02.4).
     ///
     /// With exactly 2 channels the crossfader scales the two opacities; otherwise
-    /// each channel's own opacity is used directly.
+    /// each channel's own opacity is used directly. Master Dim isn't in it: it
+    /// scales the finished picture, not each channel.
     pub fn effective_opacities(&self) -> Vec<f32> {
-        let dim = self.master_dim.clamp(0.0, 1.0);
         self.raw_effective_opacities()
-            .iter()
-            .map(|o| o * dim)
-            .collect()
     }
 
     /// Whether anything is soloed anywhere.
@@ -1595,9 +1593,8 @@ impl EffectInstance for Mixer {
         // it carries modulation offsets, so writing it back would let modulation
         // ratchet the base value frame after frame.
         //
-        // Before the master dimmer: a grouped member is blended into its group
-        // with this, and the group itself is dimmed once when it joins the
-        // master stack. Dimming here too would dim a grouped layer twice.
+        // Master Dim isn't in these: it scales the finished picture, after
+        // the master chain.
         let eff: Vec<f32> = self.raw_opacities(crossfader, |ch| {
             engine.get_param(&ch.opacity_key).unwrap_or(ch.opacity)
         });
