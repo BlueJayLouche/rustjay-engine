@@ -78,7 +78,7 @@ Panels write commands via `POST /<app>/cmd` with a JSON body. The outer `type` f
 **LFO / modulation:**
 ```json
 {"type":"modulation","action":"lfo_enable","slot":0,"enabled":true}
-{"type":"modulation","action":"lfo_set","slot":0,"config":{"index":0,"enabled":true,"target":"HueShift","waveform":"Sine","amplitude":0.5,"tempo_sync":true,"division":4,"rate":1.0,"phase_offset":0.0}}
+{"type":"modulation","action":"lfo_set","slot":0,"config":{"index":0,"enabled":true,"target":{"Custom":"flow_scale"},"waveform":"Sine","amplitude":0.5,"tempo_sync":true,"division":4,"rate":1.0,"phase_offset":0.0}}
 {"type":"modulation","action":"tap_tempo"}
 ```
 

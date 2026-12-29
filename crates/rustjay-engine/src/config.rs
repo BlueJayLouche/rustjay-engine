@@ -73,14 +73,44 @@ impl Default for OscConfig {
     }
 }
 
+/// See [`AppSettings::hsb_params`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct LegacyHsb {
+    hue_shift: f32,
+    saturation: f32,
+    brightness: f32,
+}
+
+impl Default for LegacyHsb {
+    fn default() -> Self {
+        Self {
+            hue_shift: 0.0,
+            saturation: 1.0,
+            brightness: 1.0,
+        }
+    }
+}
+
+fn legacy_color_enabled() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct AppSettings {
     pub output_width: u32,
     pub output_height: u32,
     pub internal_width: u32,
     pub internal_height: u32,
-    // `hsb_params` and `color_enabled`, from the removed global HSB stage
-    // (#419), may still be in old configs; serde skips them.
+    /// The removed global HSB stage (#419). Engines up to d81d56d require
+    /// both fields, and without them start on defaults and then save over
+    /// the file, so they're still written, at identity. A loaded value is
+    /// only reported (see `apply_to_state`).
+    // ponytail: drop once no supported build predates #419.
+    #[serde(default)]
+    hsb_params: LegacyHsb,
+    #[serde(default = "legacy_color_enabled")]
+    color_enabled: bool,
     pub audio_enabled: bool,
     pub audio_amplitude: f32,
     pub audio_smoothing: f32,
@@ -144,6 +174,8 @@ impl Default for AppSettings {
             output_height: 1080,
             internal_width: 1920,
             internal_height: 1080,
+            hsb_params: LegacyHsb::default(),
+            color_enabled: true,
             audio_enabled: true,
             audio_amplitude: 1.0,
             audio_smoothing: 0.5,
@@ -282,6 +314,13 @@ impl AppSettings {
             resolve_hide_main_output(self.hide_main_output, hide_main_output_by_default);
         state.resolution.internal_width = self.internal_width;
         state.resolution.internal_height = self.internal_height;
+        if self.color_enabled && self.hsb_params != LegacyHsb::default() {
+            log::warn!(
+                "Settings carry a hue/saturation/brightness grade ({:?}); the global HSB \
+                 stage was removed (#419), so it no longer applies. Grade with an effect.",
+                self.hsb_params
+            );
+        }
         state.audio.enabled = self.audio_enabled;
         state.audio.amplitude = self.audio_amplitude;
         state.audio.smoothing = self.audio_smoothing;
@@ -372,6 +411,8 @@ impl AppSettings {
             output_height: state.output_height,
             internal_width: state.resolution.internal_width,
             internal_height: state.resolution.internal_height,
+            hsb_params: LegacyHsb::default(),
+            color_enabled: true,
             audio_enabled: state.audio.enabled,
             audio_amplitude: state.audio.amplitude,
             audio_smoothing: state.audio.smoothing,
@@ -459,6 +500,19 @@ impl ConfigManager {
 mod tests {
     use super::{AppSettings, resolve_hide_main_output};
     use rustjay_core::EngineState;
+
+    /// #419: settings written now still open on engines up to d81d56d, which
+    /// require `hsb_params` and `color_enabled` and save defaults over the
+    /// file without them.
+    #[test]
+    fn settings_keep_the_fields_old_engines_require() {
+        let json = serde_json::to_value(AppSettings::from_state(&EngineState::new())).unwrap();
+        assert_eq!(
+            json["hsb_params"],
+            serde_json::json!({"hue_shift": 0.0, "saturation": 1.0, "brightness": 1.0})
+        );
+        assert_eq!(json["color_enabled"], true);
+    }
 
     /// The model switches: a config from before them loads with both off; one
     /// from before the onset switch keeps the beat model's onsets; new

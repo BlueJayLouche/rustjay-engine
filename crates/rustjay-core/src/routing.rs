@@ -606,6 +606,33 @@ pub struct AudioRoutingState {
     /// Selected target for new route
     #[serde(skip)]
     pub selected_target: usize,
+    /// The removed global HSB stage's `base_*` values (#419). Engines up to
+    /// d81d56d require them to open a file, so they're kept as loaded and
+    /// written back (identity for a new state). Nothing reads them.
+    // ponytail: drop once no supported build predates #419.
+    #[doc(hidden)]
+    #[serde(flatten)]
+    pub legacy_hsb: LegacyHsbBases,
+}
+
+/// See [`AudioRoutingState::legacy_hsb`].
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LegacyHsbBases {
+    base_hue: f32,
+    base_saturation: f32,
+    base_brightness: f32,
+}
+
+impl Default for LegacyHsbBases {
+    fn default() -> Self {
+        Self {
+            base_hue: 0.0,
+            base_saturation: 1.0,
+            base_brightness: 1.0,
+        }
+    }
 }
 
 impl Default for AudioRoutingState {
@@ -623,6 +650,7 @@ impl AudioRoutingState {
             show_window: false,
             selected_band: 1, // Bass
             selected_target: 0,
+            legacy_hsb: LegacyHsbBases::default(),
         }
     }
 
@@ -696,6 +724,18 @@ mod tests {
                 .add_route(FftBand::Bass, ModulationTarget::Custom("glow".to_string()))
                 .is_none()
         );
+    }
+
+    /// #419: a routing state written now still opens on engines up to
+    /// d81d56d, which require the `base_*` fields.
+    #[test]
+    fn a_routing_state_keeps_the_fields_old_engines_require() {
+        let json = serde_json::to_value(AudioRoutingState::new()).unwrap();
+        assert_eq!(json["base_hue"], 0.0);
+        assert_eq!(json["base_saturation"], 1.0);
+        assert_eq!(json["base_brightness"], 1.0);
+        let back: AudioRoutingState = serde_json::from_value(json).unwrap();
+        assert_eq!(back.legacy_hsb, LegacyHsbBases::default());
     }
 
     /// #419: a file saved with routes to the removed HSB targets still loads.

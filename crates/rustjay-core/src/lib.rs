@@ -5,6 +5,7 @@ pub mod format;
 pub mod instance;
 pub mod lfo;
 pub mod modulation;
+mod modulation_file;
 pub mod params;
 pub mod plugin;
 pub mod routing;
