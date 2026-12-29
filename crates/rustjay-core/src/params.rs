@@ -138,7 +138,7 @@ impl ParameterDescriptor {
 /// Parameter category — drives which built-in tab renders the parameter.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ParamCategory {
-    /// Color / HSB adjustment parameters → Color tab.
+    /// Colour parameters → Color tab.
     Color,
     /// Motion / spatial effect parameters → Motion tab.
     Motion,

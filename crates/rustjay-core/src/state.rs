@@ -365,34 +365,6 @@ pub struct InputState {
     pub available_devices: Vec<InputDeviceInfo>,
 }
 
-/// HSB (Hue / Saturation / Brightness) colour adjustment parameters.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-pub struct HsbParams {
-    /// Hue shift in degrees (-180 to 180).
-    pub hue_shift: f32,
-    /// Saturation multiplier (0 to 2).
-    pub saturation: f32,
-    /// Brightness multiplier (0 to 2).
-    pub brightness: f32,
-}
-
-impl Default for HsbParams {
-    fn default() -> Self {
-        Self {
-            hue_shift: 0.0,
-            saturation: 1.0,
-            brightness: 1.0,
-        }
-    }
-}
-
-impl HsbParams {
-    /// Reset to defaults (no shift, unity saturation and brightness).
-    pub fn reset(&mut self) {
-        *self = Self::default();
-    }
-}
-
 /// Selects which external source drives the engine's tempo and beat phase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum SyncSource {
@@ -683,7 +655,7 @@ pub enum GuiTab {
     /// Video input selection.
     #[default]
     Input,
-    /// Colour / HSB adjustment.
+    /// Colour parameters an effect declares (`ParamCategory::Color`).
     Color,
     /// Motion / spatial effect parameters.
     Motion,
@@ -844,13 +816,6 @@ pub struct EngineState {
     pub picked_color: Option<[f32; 3]>,
     /// Whether pixel-pick is armed (used by preview window to show crosshair).
     pub pixel_pick_armed: bool,
-
-    /// HSB colour parameters.
-    pub hsb_params: HsbParams,
-    /// Base HSB colour parameters (before LFO modulation).
-    pub hsb_param_bases: HsbParams,
-    /// Whether HSB colour adjustment is enabled.
-    pub color_enabled: bool,
 
     /// Audio analysis state.
     pub audio: AudioState,
@@ -1137,9 +1102,6 @@ impl EngineState {
             pick_request: None,
             picked_color: None,
             pixel_pick_armed: false,
-            hsb_params: HsbParams::default(),
-            hsb_param_bases: HsbParams::default(),
-            color_enabled: true,
             audio: AudioState {
                 enabled: true,
                 amplitude: 1.0,
@@ -1231,13 +1193,6 @@ impl EngineState {
                     };
                     let uuid = format!("lfo_{}", i);
                     eng.add_source_with_uuid(uuid, source);
-                    // Default assignments for the first three LFOs (HSB)
-                    match i {
-                        0 => eng.assign("hue_shift", "lfo_0", 1.0, None),
-                        1 => eng.assign("saturation", "lfo_1", 1.0, None),
-                        2 => eng.assign("brightness", "lfo_2", 1.0, None),
-                        _ => {}
-                    }
                 }
                 Arc::new(Mutex::new(eng))
             },
@@ -1350,11 +1305,6 @@ impl EngineState {
         self.param_descriptors.iter().position(|d| d.id == id)
     }
 
-    /// Get the modulated value of a parameter (custom or HSB).
-    ///
-    /// For HSB params (`hue_shift`, `saturation`, `brightness`) returns
-    /// `hsb_param_bases + modulation_offset`.
-    ///
     /// Linear-scan helper for `modulation_offsets` (small Vec, faster than HashMap for < 10 entries).
     fn modulation_offset(&self, id: &str) -> f32 {
         self.modulation_offsets
@@ -1364,10 +1314,12 @@ impl EngineState {
             .unwrap_or(0.0)
     }
 
-    /// For custom params: `base + offset * range`, where `offset` is the sum of
+    /// Get the modulated value of a registered parameter: `base + offset *
+    /// range`, where `offset` is the sum of
     /// this parameter's modulation assignments (pre-computed per frame in
     /// [`modulation_offsets`](Self::modulation_offsets)). With no assignments the
-    /// base value is returned unchanged.
+    /// base value is returned unchanged. An unregistered id is `None`, so the
+    /// caller falls back to its own value.
     ///
     /// If [`param_lookup_prefix`](Self::param_lookup_prefix) is set, the prefix
     /// is prepended to `id` first. This lets nested effects (e.g. a channel's
@@ -1384,26 +1336,6 @@ impl EngineState {
         } else {
             id.to_string()
         };
-
-        // HSB params — engine-owned, no descriptor lookup needed
-        match resolved.as_str() {
-            "hue_shift" => {
-                let base = self.hsb_param_bases.hue_shift;
-                let offset = self.modulation_offset("hue_shift") * 180.0;
-                return Some((base + offset).clamp(-180.0, 180.0));
-            }
-            "saturation" => {
-                let base = self.hsb_param_bases.saturation;
-                let offset = self.modulation_offset("saturation");
-                return Some((base + offset).clamp(0.0, 2.0));
-            }
-            "brightness" => {
-                let base = self.hsb_param_bases.brightness;
-                let offset = self.modulation_offset("brightness");
-                return Some((base + offset).clamp(0.0, 2.0));
-            }
-            _ => {}
-        }
 
         // Custom effect params. `custom_params[i]` is the base value: the
         // routing matrix no longer bakes its contribution in here (U3), so a
@@ -1422,18 +1354,10 @@ impl EngineState {
 
     /// Get the base (unmodulated) value of a parameter.
     ///
-    /// For known engine-owned params (`hue_shift`, `saturation`, `brightness`) returns
-    /// the `hsb_param_bases` value. For custom params returns `custom_param_bases[i]`.
-    /// For unrecognised keys returns `None`.
+    /// Returns `custom_param_bases[i]`, or `None` for an unregistered id.
     pub fn get_param_base(&self, id: &str) -> Option<f32> {
-        match id {
-            "hue_shift" => Some(self.hsb_param_bases.hue_shift),
-            "saturation" => Some(self.hsb_param_bases.saturation),
-            "brightness" => Some(self.hsb_param_bases.brightness),
-            _ => self
-                .param_index(id)
-                .and_then(|i| self.custom_param_bases.get(i).copied()),
-        }
+        self.param_index(id)
+            .and_then(|i| self.custom_param_bases.get(i).copied())
     }
 
     /// Set the base value of a custom parameter.
@@ -1517,6 +1441,29 @@ mod tests {
 
     fn dummy_descriptor(id: &str) -> ParameterDescriptor {
         ParameterDescriptor::float(id, id, ParamCategory::Motion, 0.0, 1.0, 0.5, 1.0)
+    }
+
+    /// #419: `hue_shift`, `saturation` and `brightness` are ordinary names. An
+    /// unprefixed lookup with no descriptor (a library scan, a bench) must
+    /// return `None`, so the caller falls back to the effect's own value, and
+    /// a descriptor with one of those names must resolve to itself.
+    #[test]
+    fn the_old_hsb_names_are_ordinary_params() {
+        let mut state = EngineState::new();
+        for id in ["hue_shift", "saturation", "brightness"] {
+            assert_eq!(state.get_param(id), None, "{id} with no descriptor");
+            assert_eq!(
+                state.get_param_base(id),
+                None,
+                "{id} base with no descriptor"
+            );
+        }
+
+        state.param_descriptors = Arc::new(vec![dummy_descriptor("saturation")]);
+        state.custom_param_bases = vec![0.3];
+        state.custom_params = vec![0.3];
+        assert_eq!(state.get_param("saturation"), Some(0.3));
+        assert_eq!(state.get_param_base("saturation"), Some(0.3));
     }
 
     #[test]

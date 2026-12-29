@@ -162,12 +162,6 @@ impl OscState {
 
     /// Auto-register parameters based on the application structure
     pub fn register_default_parameters(&mut self) {
-        // Color/HSB parameters
-        self.register_parameter("/color/hue_shift", "Hue Shift", "color", -180.0, 180.0);
-        self.register_parameter("/color/saturation", "Saturation", "color", 0.0, 2.0);
-        self.register_parameter("/color/brightness", "Brightness", "color", 0.0, 2.0);
-        self.register_parameter("/color/enabled", "Color Enabled", "color", 0.0, 1.0);
-
         // Audio parameters
         self.register_parameter("/audio/amplitude", "Audio Amplitude", "audio", 0.0, 5.0);
         self.register_parameter("/audio/smoothing", "Audio Smoothing", "audio", 0.0, 1.0);

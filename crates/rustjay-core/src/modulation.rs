@@ -1409,12 +1409,7 @@ impl ModulationEngine {
                         .find(|m| m.source_id == entry.uuid)
                         .map(|_| param_id.as_str())
                 })
-                .map(|pid| match pid {
-                    "hue_shift" => LfoTarget::HueShift,
-                    "saturation" => LfoTarget::Saturation,
-                    "brightness" => LfoTarget::Brightness,
-                    _ => LfoTarget::Custom(pid.to_string()),
-                })
+                .map(|pid| LfoTarget::Custom(pid.to_string()))
                 .unwrap_or(LfoTarget::None);
 
             let waveform = match wf {
@@ -2897,21 +2892,25 @@ mod tests {
     }
 
     #[test]
-    fn lfo_bank_adapter_maps_default_targets() {
-        let bank = crate::LfoBank::new();
-        let engine = bank.to_modulation_engine(120.0);
-        assert!(engine.has_modulation("hue_shift"));
-        assert!(engine.has_modulation("saturation"));
-        assert!(engine.has_modulation("brightness"));
+    fn lfo_bank_adapter_maps_targets() {
+        let mut bank = crate::LfoBank::new();
+        assert!(
+            bank.to_modulation_engine(120.0).assignments.is_empty(),
+            "a fresh bank targets nothing"
+        );
+        bank.lfos[0].target = crate::LfoTarget::Custom("spin".to_string());
+        assert!(bank.to_modulation_engine(120.0).has_modulation("spin"));
     }
 
     #[test]
     fn routing_matrix_adapter_maps_routes() {
-        let matrix = crate::RoutingMatrix::with_defaults();
+        use crate::routing::{FftBand, ModulationTarget};
+        let mut matrix = crate::RoutingMatrix::new();
+        matrix.add_route(FftBand::Bass, ModulationTarget::Custom("glow".to_string()));
+        matrix.add_route(FftBand::High, ModulationTarget::Custom("tint".to_string()));
         let engine = matrix.to_modulation_engine();
-        // with_defaults() adds Bass→Brightness and High→Saturation
-        assert!(engine.has_modulation("brightness"));
-        assert!(engine.has_modulation("saturation"));
+        assert!(engine.has_modulation("glow"));
+        assert!(engine.has_modulation("tint"));
     }
 
     // ── Enabled / web-remote integration tests (F2 + S2) ─────────────

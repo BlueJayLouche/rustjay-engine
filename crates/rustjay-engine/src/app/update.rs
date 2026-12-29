@@ -331,7 +331,7 @@ impl<P: EffectPlugin> App<P> {
         // Tick the unified modulation engine without holding shared_state.
         // Wall-clock time avoids the clamped frame_delta_time accumulator.
         let mod_time = frame.time_seconds;
-        let offsets = {
+        {
             let mut mod_eng = frame.modulation.lock().unwrap_or_else(|e| e.into_inner());
             log::debug!(
                 "[update_lfo] mod_time={:.3} bpm={:.1} beat_phase={:.2}",
@@ -347,12 +347,7 @@ impl<P: EffectPlugin> App<P> {
                 offsets.push((param_id.clone(), offset));
             }
             offsets
-        };
-
-        // NOTE: HSB params are no longer pre-computed here.
-        // get_param("hue_shift"|"saturation"|"brightness") reads modulation_offsets
-        // on demand, eliminating the double-modulation bug (F4).
-        offsets
+        }
     }
 
     #[cfg(feature = "link")]
@@ -477,9 +472,6 @@ impl<P: EffectPlugin> App<P> {
 
             for (path, value) in &self.midi_dirty_scratch {
                 match path.as_str() {
-                    "color/hue_shift" => state.hsb_params.hue_shift = value.clamp(-180.0, 180.0),
-                    "color/saturation" => state.hsb_params.saturation = value.clamp(0.0, 2.0),
-                    "color/brightness" => state.hsb_params.brightness = value.clamp(0.0, 2.0),
                     "audio/amplitude" => state.audio.amplitude = value.clamp(0.0, 5.0),
                     "audio/smoothing" => state.audio.smoothing = value.clamp(0.0, 1.0),
                     p if state.press_tracker_button(p, *value) => {}
@@ -504,18 +496,6 @@ impl<P: EffectPlugin> App<P> {
         if let Some(ref server) = self.osc_server
             && let Ok(mut osc_state) = server.state().lock()
         {
-            if let Some(v) = osc_state.get_value_if_dirty("/rustjay/color/hue_shift") {
-                shared.hsb_params.hue_shift = v.clamp(-180.0, 180.0);
-            }
-            if let Some(v) = osc_state.get_value_if_dirty("/rustjay/color/saturation") {
-                shared.hsb_params.saturation = v.clamp(0.0, 2.0);
-            }
-            if let Some(v) = osc_state.get_value_if_dirty("/rustjay/color/brightness") {
-                shared.hsb_params.brightness = v.clamp(0.0, 2.0);
-            }
-            if let Some(v) = osc_state.get_value_if_dirty("/rustjay/color/enabled") {
-                shared.color_enabled = v > 0.5;
-            }
             if let Some(v) = osc_state.get_value_if_dirty("/rustjay/audio/amplitude") {
                 shared.audio.amplitude = v.clamp(0.0, 5.0);
             }
@@ -565,13 +545,6 @@ impl<P: EffectPlugin> App<P> {
             // changes.
             #[cfg(feature = "osc-feedback")]
             {
-                osc_state.set_value("/rustjay/color/hue_shift", shared.hsb_params.hue_shift);
-                osc_state.set_value("/rustjay/color/saturation", shared.hsb_params.saturation);
-                osc_state.set_value("/rustjay/color/brightness", shared.hsb_params.brightness);
-                osc_state.set_value(
-                    "/rustjay/color/enabled",
-                    if shared.color_enabled { 1.0 } else { 0.0 },
-                );
                 osc_state.set_value("/rustjay/audio/amplitude", shared.audio.amplitude);
                 osc_state.set_value("/rustjay/audio/smoothing", shared.audio.smoothing);
                 for (i, desc) in descriptors.iter().enumerate() {
@@ -594,10 +567,6 @@ impl<P: EffectPlugin> App<P> {
             if !server.is_running() {
                 return None;
             }
-            server.update_parameter("color/hue_shift", state.hsb_params.hue_shift);
-            server.update_parameter("color/saturation", state.hsb_params.saturation);
-            server.update_parameter("color/brightness", state.hsb_params.brightness);
-            server.update_parameter("color/enabled", if state.color_enabled { 1.0 } else { 0.0 });
             server.update_parameter("audio/amplitude", state.audio.amplitude);
             server.update_parameter("audio/smoothing", state.audio.smoothing);
             server.update_parameter("audio/enabled", if state.audio.enabled { 1.0 } else { 0.0 });

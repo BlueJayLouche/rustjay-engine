@@ -478,46 +478,8 @@ impl WebServer {
         }
     }
 
-    /// Register default parameters (color, audio, etc.)
+    /// Register default parameters (audio, etc.)
     pub fn register_default_parameters(&mut self) {
-        // Color parameters
-        self.register_parameter(
-            "color/hue_shift",
-            "Hue Shift",
-            "Color",
-            -180.0,
-            180.0,
-            0.0,
-            1.0,
-        );
-        self.register_parameter(
-            "color/saturation",
-            "Saturation",
-            "Color",
-            0.0,
-            2.0,
-            1.0,
-            0.01,
-        );
-        self.register_parameter(
-            "color/brightness",
-            "Brightness",
-            "Color",
-            0.0,
-            2.0,
-            1.0,
-            0.01,
-        );
-        self.register_parameter(
-            "color/enabled",
-            "Color Enabled",
-            "Color",
-            0.0,
-            1.0,
-            1.0,
-            1.0,
-        );
-
         // Audio parameters
         self.register_parameter("audio/amplitude", "Amplitude", "Audio", 0.0, 5.0, 1.0, 0.01);
         self.register_parameter("audio/smoothing", "Smoothing", "Audio", 0.0, 1.0, 0.5, 0.01);

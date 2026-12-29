@@ -191,7 +191,6 @@ pub struct EngineSnapshot {
     pub input: InputSnapshot,
     pub second_input: InputSnapshot,
     pub audio: AudioSnapshot,
-    pub color: ColorSnapshot,
     pub midi: MidiSnapshot,
     pub osc: OscSnapshot,
     pub presets: PresetSnapshot,
@@ -246,17 +245,6 @@ pub struct AudioSnapshot {
     pub pink_noise_shaping: bool,
     pub fft_size: usize,
     pub tap_tempo_info: String,
-}
-
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
-pub struct ColorSnapshot {
-    /// Degrees, -180 to 180.
-    pub hue_shift: f32,
-    /// Multiplier, 0–2.
-    pub saturation: f32,
-    /// Multiplier, 0–2.
-    pub brightness: f32,
-    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -399,12 +387,6 @@ pub fn build_snapshot(state: &rustjay_core::EngineState) -> EngineSnapshot {
             pink_noise_shaping: state.audio.pink_noise_shaping,
             fft_size: state.audio.fft_size,
             tap_tempo_info: state.audio.tap_tempo_info.clone(),
-        },
-        color: ColorSnapshot {
-            hue_shift: state.hsb_params.hue_shift,
-            saturation: state.hsb_params.saturation,
-            brightness: state.hsb_params.brightness,
-            enabled: state.color_enabled,
         },
         midi: MidiSnapshot {
             enabled: state.midi_enabled,

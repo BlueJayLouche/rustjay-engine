@@ -1,7 +1,6 @@
 //! # LFO (Low Frequency Oscillator) System
 //!
-//! 3 LFOs - one for each HSB parameter (Hue, Saturation, Brightness)
-//! Tempo-syncable with phase offset support
+//! Tempo-syncable LFOs with phase offset support.
 
 use crate::params::{ParamType, ParameterDescriptor};
 use serde::{Deserialize, Serialize};
@@ -75,26 +74,17 @@ impl Waveform {
 }
 
 /// Target parameter for LFO modulation.
-///
-/// Uses `#[repr(i8)]` so that explicit discriminants work alongside
-/// the `Custom(String)` variant.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[repr(i8)]
-#[derive(Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum LfoTarget {
     /// No modulation target.
     #[default]
-    None = -1,
-    /// Modulate hue shift.
-    HueShift = 0,
-    /// Modulate saturation.
-    Saturation = 1,
-    /// Modulate brightness.
-    Brightness = 2,
+    None,
     /// Modulate an effect-declared custom parameter.
     Custom(String),
-    /// Unrecognised target from an older preset file.
-    /// Treated as `None` — the LFO is preserved but has no effect.
+    /// Unrecognised target from an older preset file, including the
+    /// `HueShift` / `Saturation` / `Brightness` targets of the removed global
+    /// HSB stage (#419). Treated as `None`: the LFO is preserved but has no
+    /// effect.
     #[serde(other)]
     Unknown,
 }
@@ -104,28 +94,15 @@ impl LfoTarget {
     pub fn name(&self) -> String {
         match self {
             LfoTarget::None => "None".to_string(),
-            LfoTarget::HueShift => "Hue Shift".to_string(),
-            LfoTarget::Saturation => "Saturation".to_string(),
-            LfoTarget::Brightness => "Brightness".to_string(),
             LfoTarget::Custom(id) => id.clone(),
             LfoTarget::Unknown => "(unknown)".to_string(),
         }
     }
 
-    /// All static modulation targets (HSB only, excludes `None` and `Unknown`).
-    /// For backward compatibility.
-    pub fn all() -> &'static [LfoTarget] {
-        &[
-            LfoTarget::HueShift,
-            LfoTarget::Saturation,
-            LfoTarget::Brightness,
-        ]
-    }
-
     /// Generate the full list of LFO targets for a set of parameter descriptors.
-    /// Includes HSB targets + one target per modulatable custom parameter.
+    /// One target per modulatable custom parameter, then `None`.
     pub fn all_for(descriptors: &[ParameterDescriptor]) -> Vec<LfoTarget> {
-        let mut targets: Vec<LfoTarget> = Self::all().to_vec();
+        let mut targets = Vec::new();
         for d in descriptors {
             if matches!(d.param_type, ParamType::Float | ParamType::Int) {
                 targets.push(LfoTarget::Custom(d.id.clone()));
@@ -138,9 +115,6 @@ impl LfoTarget {
     /// Get the parameter id for this target (if it's a custom target).
     pub fn param_id(&self) -> Option<&str> {
         match self {
-            LfoTarget::HueShift => Some("hue_shift"),
-            LfoTarget::Saturation => Some("saturation"),
-            LfoTarget::Brightness => Some("brightness"),
             LfoTarget::Custom(id) => Some(id),
             _ => None,
         }
@@ -182,17 +156,10 @@ pub struct Lfo {
 impl Lfo {
     /// Create a new LFO with default settings
     pub fn new(index: usize) -> Self {
-        let target = match index {
-            0 => LfoTarget::HueShift,
-            1 => LfoTarget::Saturation,
-            2 => LfoTarget::Brightness,
-            _ => LfoTarget::None,
-        };
-
         Self {
             index,
             enabled: false,
-            target,
+            target: LfoTarget::None,
             waveform: Waveform::Sine,
             amplitude: 0.5,
             tempo_sync: true,
@@ -516,6 +483,21 @@ impl LfoState {
 mod tests {
     use super::*;
 
+    /// #419: an LFO saved targeting the removed HSB stage loads as `Unknown`,
+    /// which modulates nothing.
+    #[test]
+    fn an_old_hsb_lfo_target_loads_inert() {
+        for old in ["HueShift", "Saturation", "Brightness"] {
+            let json = format!(
+                r#"{{"index":0,"enabled":true,"target":"{old}","waveform":"Sine","amplitude":0.5,
+                    "tempo_sync":true,"division":2,"rate":1.0,"phase_offset":0.0}}"#
+            );
+            let lfo: Lfo = serde_json::from_str(&json).expect("old LFO loads");
+            assert_eq!(lfo.target, LfoTarget::Unknown, "{old}");
+            assert_eq!(lfo.target.param_id(), None, "{old}");
+        }
+    }
+
     #[test]
     fn test_sine_waveform() {
         assert!((Lfo::calculate_value(0.0, Waveform::Sine) - 0.0).abs() < 0.001);
@@ -537,6 +519,7 @@ mod tests {
         // `EngineState::stable_beat_phase()` is NaN with no steady clock.
         let mut lfo = Lfo::new(0);
         lfo.enabled = true;
+        lfo.target = LfoTarget::Custom("spin".to_string());
         lfo.update(120.0, 0.0625, 0.5);
         lfo.update(120.0, 0.0625, f32::NAN);
         assert!(lfo.output > 0.1, "the LFO stopped: {}", lfo.output);
@@ -546,6 +529,7 @@ mod tests {
     fn test_lfo_update() {
         let mut lfo = Lfo::new(0);
         lfo.enabled = true;
+        lfo.target = LfoTarget::Custom("spin".to_string());
         lfo.tempo_sync = false;
         lfo.rate = 1.0; // 1 Hz = 1 cycle per second
 

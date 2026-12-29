@@ -1,4 +1,4 @@
-use rustjay_core::{EngineState, HsbParams};
+use rustjay_core::EngineState;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -79,8 +79,8 @@ pub(crate) struct AppSettings {
     pub output_height: u32,
     pub internal_width: u32,
     pub internal_height: u32,
-    pub hsb_params: HsbParams,
-    pub color_enabled: bool,
+    // `hsb_params` and `color_enabled`, from the removed global HSB stage
+    // (#419), may still be in old configs; serde skips them.
     pub audio_enabled: bool,
     pub audio_amplitude: f32,
     pub audio_smoothing: f32,
@@ -144,8 +144,6 @@ impl Default for AppSettings {
             output_height: 1080,
             internal_width: 1920,
             internal_height: 1080,
-            hsb_params: HsbParams::default(),
-            color_enabled: true,
             audio_enabled: true,
             audio_amplitude: 1.0,
             audio_smoothing: 0.5,
@@ -284,14 +282,6 @@ impl AppSettings {
             resolve_hide_main_output(self.hide_main_output, hide_main_output_by_default);
         state.resolution.internal_width = self.internal_width;
         state.resolution.internal_height = self.internal_height;
-        state.hsb_params = self.hsb_params;
-        state.hsb_param_bases = self.hsb_params;
-        state.audio_routing.update_base_values(
-            self.hsb_params.hue_shift,
-            self.hsb_params.saturation,
-            self.hsb_params.brightness,
-        );
-        state.color_enabled = self.color_enabled;
         state.audio.enabled = self.audio_enabled;
         state.audio.amplitude = self.audio_amplitude;
         state.audio.smoothing = self.audio_smoothing;
@@ -382,8 +372,6 @@ impl AppSettings {
             output_height: state.output_height,
             internal_width: state.resolution.internal_width,
             internal_height: state.resolution.internal_height,
-            hsb_params: state.hsb_params,
-            color_enabled: state.color_enabled,
             audio_enabled: state.audio.enabled,
             audio_amplitude: state.audio.amplitude,
             audio_smoothing: state.audio.smoothing,

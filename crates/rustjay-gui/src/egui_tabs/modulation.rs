@@ -36,16 +36,8 @@ impl EguiControlGui {
             let state = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
             let mod_arc = state.modulation.clone();
             let bpm = state.effective_bpm();
-            let mut ids = vec![
-                "hue_shift".to_string(),
-                "saturation".to_string(),
-                "brightness".to_string(),
-            ];
-            let mut names = vec![
-                ("hue_shift".to_string(), "Hue Shift".to_string()),
-                ("saturation".to_string(), "Saturation".to_string()),
-                ("brightness".to_string(), "Brightness".to_string()),
-            ];
+            let mut ids = Vec::new();
+            let mut names = Vec::new();
             for d in state.param_descriptors.iter() {
                 if d.is_modulatable() {
                     ids.push(d.id.clone());
