@@ -72,11 +72,7 @@ When an LFO's configuration is changed via the web Modulation panel, the engine 
 
 ## Targeting effect-declared parameters
 
-LFO targets fall into two groups:
-
-**Built-in targets** — `HueShift`, `Saturation`, `Brightness`. These modulate the HSB colour correction layer common to all effects.
-
-**Custom targets** — any parameter declared by the effect via `ParameterDescriptor`. In the web Modulation panel, all current effect parameters appear in the Target dropdown under their category name (e.g. *Flux / Flow Scale*). Internally, these are stored as `LfoTarget::Custom("flow_scale")` using the bare parameter ID — the category prefix is stripped before storage.
+An LFO targets any parameter declared by the effect via `ParameterDescriptor`. In the web Modulation panel, all current effect parameters appear in the Target dropdown under their category name (e.g. *Flux / Flow Scale*). Internally, these are stored as `LfoTarget::Custom("flow_scale")` using the bare parameter ID — the category prefix is stripped before storage.
 
 ## Multiple LFOs on one parameter
 

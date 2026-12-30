@@ -18,9 +18,8 @@ pub use app::projection::ProjectionSubsystem;
 #[cfg(feature = "prodj")]
 pub use rustjay_core::{CdjDevice, ProDjCommand, ProDjState};
 pub use rustjay_core::{
-    EffectPlugin, EngineState, GuiTab, HsbParams, InputCommand, MeshDescriptor, MeshTopology,
-    OutputCommand, ParamCategory, ParamType, ParameterDescriptor, Pass, PassInput, RenderGraph,
-    RenderHookCtx,
+    EffectPlugin, EngineState, GuiTab, InputCommand, MeshDescriptor, MeshTopology, OutputCommand,
+    ParamCategory, ParamType, ParameterDescriptor, Pass, PassInput, RenderGraph, RenderHookCtx,
 };
 #[cfg(feature = "link")]
 pub use rustjay_core::{LinkCommand, LinkState};
@@ -327,7 +326,7 @@ pub mod prelude {
     pub use crate::{run_with_projection_egui_shell, run_with_projection_egui_tabs};
     pub use rustjay_core::{
         AudioCommand, BEAT_DIVISION_NAMES, BEAT_DIVISIONS, EffectPlugin, EngineState, GuiTab,
-        HsbParams, InputCommand, InputType, Lfo, LfoBank, LfoTarget, LinkCommand, MeshDescriptor,
+        InputCommand, InputType, Lfo, LfoBank, LfoTarget, LinkCommand, MeshDescriptor,
         MeshTopology, MidiCommand, ModulationSource, OscCommand, OutputCommand, ParamCategory,
         ParamType, ParameterDescriptor, Pass, PassInput, PresetCommand, ProDjCommand, RenderGraph,
         RenderHookCtx, Vertex, Waveform, WebCommand, beat_division_to_hz, working_format,

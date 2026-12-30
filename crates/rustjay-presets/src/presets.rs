@@ -1,6 +1,5 @@
 use rustjay_core::{
-    EngineState, HsbParams, LfoBank, MidiCommand, MidiMappingSnapshot, ModulationEngine,
-    RoutingMatrix,
+    EngineState, LfoBank, MidiCommand, MidiMappingSnapshot, ModulationEngine, RoutingMatrix,
 };
 use serde::{Deserialize, Serialize};
 
@@ -18,11 +17,8 @@ pub struct Preset {
     pub timestamp: u64,
     pub description: String,
 
-    #[serde(default)]
-    pub hsb_params: HsbParams,
-    #[serde(default)]
-    pub color_enabled: bool,
-
+    // `hsb_params` and `color_enabled`, from the removed global HSB stage
+    // (#419), may still be in old files; serde skips them.
     #[serde(default)]
     pub audio_amplitude: f32,
     #[serde(default)]
@@ -68,12 +64,6 @@ impl Preset {
                 .unwrap_or_default()
                 .as_secs(),
             description: String::new(),
-            hsb_params: HsbParams {
-                hue_shift: state.audio_routing.base_hue,
-                saturation: state.audio_routing.base_saturation,
-                brightness: state.audio_routing.base_brightness,
-            },
-            color_enabled: state.color_enabled,
             audio_amplitude: state.audio.amplitude,
             audio_smoothing: state.audio.smoothing,
             audio_normalize: state.audio.normalize,
@@ -102,14 +92,6 @@ impl Preset {
     }
 
     pub fn apply_to_state(&self, state: &mut EngineState) {
-        state.hsb_params = self.hsb_params;
-        state.hsb_param_bases = self.hsb_params;
-        state.audio_routing.update_base_values(
-            self.hsb_params.hue_shift,
-            self.hsb_params.saturation,
-            self.hsb_params.brightness,
-        );
-        state.color_enabled = self.color_enabled;
         state.audio.amplitude = self.audio_amplitude;
         state.audio.smoothing = self.audio_smoothing;
         state.audio.normalize = self.audio_normalize;

@@ -1,7 +1,7 @@
 //! # Audio Routing System
 //!
 //! Routes audio FFT bands to various parameters for audio-reactive visuals.
-//! Adapted from rustjay-delta for HSB color parameters.
+//! Adapted from rustjay-delta.
 
 use crate::params::{ParamType, ParameterDescriptor};
 use serde::{Deserialize, Serialize};
@@ -105,12 +105,6 @@ impl FftBand {
 /// Parameters that can be modulated by audio.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ModulationTarget {
-    /// Hue shift parameter.
-    HueShift,
-    /// Saturation parameter.
-    Saturation,
-    /// Brightness parameter.
-    Brightness,
     /// Internal render width.
     InternalWidth,
     /// Internal render height.
@@ -125,8 +119,10 @@ pub enum ModulationTarget {
     OutputOpacity,
     /// Modulate an effect-declared custom parameter.
     Custom(String),
-    /// Unrecognised variant from an older preset file.
-    /// The route is preserved in the preset bank but has no effect.
+    /// Unrecognised variant from an older preset file, including the
+    /// `HueShift` / `Saturation` / `Brightness` targets of the removed global
+    /// HSB stage (#419). The route is preserved in the preset bank but has no
+    /// effect.
     #[serde(other)]
     Unknown,
 }
@@ -135,9 +131,6 @@ impl ModulationTarget {
     /// Human-readable target name.
     pub fn name(&self) -> String {
         match self {
-            ModulationTarget::HueShift => "Hue Shift".to_string(),
-            ModulationTarget::Saturation => "Saturation".to_string(),
-            ModulationTarget::Brightness => "Brightness".to_string(),
             ModulationTarget::InternalWidth => "Internal Width".to_string(),
             ModulationTarget::InternalHeight => "Internal Height".to_string(),
             ModulationTarget::AudioAmplitude => "Audio Amplitude".to_string(),
@@ -166,9 +159,6 @@ impl ModulationTarget {
     /// For backward compatibility.
     pub fn all() -> &'static [ModulationTarget] {
         &[
-            ModulationTarget::HueShift,
-            ModulationTarget::Saturation,
-            ModulationTarget::Brightness,
             ModulationTarget::InternalWidth,
             ModulationTarget::InternalHeight,
             ModulationTarget::AudioAmplitude,
@@ -192,9 +182,6 @@ impl ModulationTarget {
     /// Get the parameter id for this target (if it's a parameter target).
     pub fn param_id(&self) -> Option<&str> {
         match self {
-            ModulationTarget::HueShift => Some("hue_shift"),
-            ModulationTarget::Saturation => Some("saturation"),
-            ModulationTarget::Brightness => Some("brightness"),
             ModulationTarget::InternalWidth => Some("internal_width"),
             ModulationTarget::InternalHeight => Some("internal_height"),
             ModulationTarget::AudioAmplitude => Some("audio_amplitude"),
@@ -317,17 +304,6 @@ impl RoutingMatrix {
         }
     }
 
-    /// Create with default routes
-    pub fn with_defaults() -> Self {
-        let mut matrix = Self::new();
-
-        // Add some default routes
-        matrix.add_route(FftBand::Bass, ModulationTarget::Brightness);
-        matrix.add_route(FftBand::High, ModulationTarget::Saturation);
-
-        matrix
-    }
-
     /// Add a new route
     ///
     /// Returns the ID of the new route, or None if at max capacity
@@ -434,21 +410,6 @@ impl RoutingMatrix {
             }
         }
         map
-    }
-
-    /// Apply modulations to HSB parameters.
-    #[deprecated(note = "Routes migrate into the modulation engine on load; use ModulationEngine.")]
-    pub fn apply_to_hsb(&self, base_hue: f32, base_sat: f32, base_bright: f32) -> (f32, f32, f32) {
-        let hue_mod = self.get_modulation(ModulationTarget::HueShift);
-        let sat_mod = self.get_modulation(ModulationTarget::Saturation);
-        let bright_mod = self.get_modulation(ModulationTarget::Brightness);
-
-        // Apply modulation with clamping
-        let new_hue = (base_hue + hue_mod * 180.0).clamp(-180.0, 180.0);
-        let new_sat = (base_sat + sat_mod * 2.0).clamp(0.0, 2.0);
-        let new_bright = (base_bright + bright_mod * 2.0).clamp(0.0, 2.0);
-
-        (new_hue, new_sat, new_bright)
     }
 
     /// Clear all routes
@@ -645,12 +606,6 @@ pub struct AudioRoutingState {
     /// Selected target for new route
     #[serde(skip)]
     pub selected_target: usize,
-    /// Base hue value (before modulation)
-    pub base_hue: f32,
-    /// Base saturation value (before modulation)
-    pub base_saturation: f32,
-    /// Base brightness value (before modulation)
-    pub base_brightness: f32,
 }
 
 impl Default for AudioRoutingState {
@@ -660,25 +615,15 @@ impl Default for AudioRoutingState {
 }
 
 impl AudioRoutingState {
-    /// Create a new routing state with default routes and disabled modulation.
+    /// Create a new, empty routing state with modulation disabled.
     pub fn new() -> Self {
         Self {
-            matrix: RoutingMatrix::with_defaults(),
+            matrix: RoutingMatrix::new(),
             enabled: false, // Disabled by default
             show_window: false,
-            selected_band: 1,   // Bass
-            selected_target: 1, // Saturation
-            base_hue: 0.0,
-            base_saturation: 1.0,
-            base_brightness: 1.0,
+            selected_band: 1, // Bass
+            selected_target: 0,
         }
-    }
-
-    /// Update base values from current HSB params (call when user changes values in UI)
-    pub fn update_base_values(&mut self, hue: f32, saturation: f32, brightness: f32) {
-        self.base_hue = hue;
-        self.base_saturation = saturation;
-        self.base_brightness = brightness;
     }
 
     /// Convert the saved routing matrix into a modulation engine snapshot for
@@ -730,7 +675,7 @@ mod tests {
         for _ in 0..12 {
             assert!(
                 matrix
-                    .add_route(FftBand::Bass, ModulationTarget::Brightness)
+                    .add_route(FftBand::Bass, ModulationTarget::Custom("glow".to_string()))
                     .is_some(),
                 "a route below the cap must be accepted"
             );
@@ -743,14 +688,32 @@ mod tests {
     fn the_cap_still_holds_at_its_new_ceiling() {
         let mut matrix = RoutingMatrix::new();
         for _ in 0..MAX_ROUTES {
-            matrix.add_route(FftBand::Bass, ModulationTarget::Brightness);
+            matrix.add_route(FftBand::Bass, ModulationTarget::Custom("glow".to_string()));
         }
         assert!(!matrix.can_add_route());
         assert!(
             matrix
-                .add_route(FftBand::Bass, ModulationTarget::Brightness)
+                .add_route(FftBand::Bass, ModulationTarget::Custom("glow".to_string()))
                 .is_none()
         );
+    }
+
+    /// #419: a file saved with routes to the removed HSB targets still loads.
+    /// Those routes come back as `Unknown`, which migrates to no assignment,
+    /// so they can't land on an effect parameter that happens to share the
+    /// old name. The old `base_*` fields of the routing state are ignored.
+    #[test]
+    fn an_old_hsb_route_loads_inert() {
+        let json = r#"{"matrix":{"routes":[
+            {"id":0,"band":"Bass","target":"Brightness","amount":0.5,"attack":0.1,"release":0.3,"enabled":true},
+            {"id":1,"band":"High","target":{"Custom":"spin"},"amount":0.5,"attack":0.1,"release":0.3,"enabled":true}],
+            "next_id":2},
+            "enabled":true,"base_hue":0.0,"base_saturation":1.0,"base_brightness":1.0}"#;
+        let state: AudioRoutingState = serde_json::from_str(json).expect("old routing state loads");
+        assert_eq!(state.matrix.routes[0].target, ModulationTarget::Unknown);
+        let engine = state.to_modulation_engine();
+        assert!(engine.has_modulation("spin"));
+        assert!(!engine.has_modulation("brightness"));
     }
 
     /// A preset written when `max_routes` was a serialised field still loads,
@@ -767,7 +730,7 @@ mod tests {
 
     fn two_route_matrix() -> RoutingMatrix {
         let mut matrix = RoutingMatrix::new();
-        matrix.add_route(FftBand::Bass, ModulationTarget::Brightness);
+        matrix.add_route(FftBand::Bass, ModulationTarget::Custom("glow".to_string()));
         matrix.add_route(FftBand::High, ModulationTarget::Custom("spin".to_string()));
         matrix
     }
@@ -779,7 +742,7 @@ mod tests {
         assert!(engine.has_source("route_0"));
         assert!(engine.has_source("route_1"));
         assert_eq!(engine.assignments.values().map(Vec::len).sum::<usize>(), 2);
-        assert!(engine.has_modulation("brightness"));
+        assert!(engine.has_modulation("glow"));
         assert!(engine.has_modulation("spin"));
     }
 
@@ -805,7 +768,7 @@ mod tests {
         matrix.get_route_mut(0).unwrap().amount = 0.9;
         engine.merge(matrix.to_modulation_engine());
 
-        let mods = &engine.assignments["brightness"];
+        let mods = &engine.assignments["glow"];
         assert_eq!(mods.len(), 1);
         assert_eq!(mods[0].amount, 0.9, "the assignment is updated in place");
     }
@@ -814,7 +777,7 @@ mod tests {
     fn a_routes_attack_and_release_survive_the_trip() {
         let mut matrix = RoutingMatrix::new();
         let id = matrix
-            .add_route(FftBand::Bass, ModulationTarget::Brightness)
+            .add_route(FftBand::Bass, ModulationTarget::Custom("glow".to_string()))
             .unwrap();
         let route = matrix.get_route_mut(id).unwrap();
         route.attack = 0.7;
@@ -868,32 +831,51 @@ mod route_helper_tests {
     #[test]
     fn adding_a_route_creates_a_source_and_an_assignment() {
         let m = engine();
-        let uuid = add_route(&m, FftBand::Bass, &ModulationTarget::Brightness)
-            .expect("brightness has a param id");
+        let uuid = add_route(
+            &m,
+            FftBand::Bass,
+            &ModulationTarget::Custom("glow".to_string()),
+        )
+        .expect("brightness has a param id");
         let eng = m.lock().unwrap();
         assert!(eng.has_source(&uuid));
-        assert_eq!(eng.assignments.get("brightness").map(Vec::len), Some(1));
+        assert_eq!(eng.assignments.get("glow").map(Vec::len), Some(1));
     }
 
     #[test]
     fn removing_a_route_takes_the_source_with_it() {
         let m = engine();
-        let uuid = add_route(&m, FftBand::Bass, &ModulationTarget::Brightness).unwrap();
+        let uuid = add_route(
+            &m,
+            FftBand::Bass,
+            &ModulationTarget::Custom("glow".to_string()),
+        )
+        .unwrap();
         remove_route(&m, &uuid);
         let eng = m.lock().unwrap();
         assert!(!eng.has_source(&uuid));
-        assert!(eng.assignments.get("brightness").is_none_or(Vec::is_empty));
+        assert!(eng.assignments.get("glow").is_none_or(Vec::is_empty));
     }
 
     #[test]
     fn clearing_a_param_removes_only_its_routes() {
         let m = engine();
-        add_route(&m, FftBand::Bass, &ModulationTarget::Brightness).unwrap();
-        add_route(&m, FftBand::High, &ModulationTarget::Saturation).unwrap();
-        clear_routes_for(&m, "brightness");
+        add_route(
+            &m,
+            FftBand::Bass,
+            &ModulationTarget::Custom("glow".to_string()),
+        )
+        .unwrap();
+        add_route(
+            &m,
+            FftBand::High,
+            &ModulationTarget::Custom("tint".to_string()),
+        )
+        .unwrap();
+        clear_routes_for(&m, "glow");
         let eng = m.lock().unwrap();
-        assert!(eng.assignments.get("brightness").is_none_or(Vec::is_empty));
-        assert_eq!(eng.assignments.get("saturation").map(Vec::len), Some(1));
+        assert!(eng.assignments.get("glow").is_none_or(Vec::is_empty));
+        assert_eq!(eng.assignments.get("tint").map(Vec::len), Some(1));
     }
 
     /// The global switch owns the routes it made, and nothing else. An audio
@@ -901,7 +883,12 @@ mod route_helper_tests {
     #[test]
     fn the_global_switch_leaves_hand_made_sources_alone() {
         let m = engine();
-        let route = add_route(&m, FftBand::Bass, &ModulationTarget::Brightness).unwrap();
+        let route = add_route(
+            &m,
+            FftBand::Bass,
+            &ModulationTarget::Custom("glow".to_string()),
+        )
+        .unwrap();
         let hand_made = {
             let mut eng = m.lock().unwrap();
             eng.add_source(ModulationSource::audio_from_band(FftBand::Bass))

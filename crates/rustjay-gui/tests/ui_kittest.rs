@@ -481,7 +481,9 @@ fn routing_window_add_route_creates_source_and_assignment() {
         before + 1,
         "one route adds exactly one source"
     );
-    // Defaults: band index 1 (Bass, 60–120 Hz), target index 1 (Saturation).
+    // Defaults: band index 1 (Bass, 60–120 Hz), target index 0 (the first
+    // static target, Internal Width; it was Saturation until the global HSB
+    // stage went, #419).
     let entry = mod_eng
         .find_source_by_uuid("route_0")
         .expect("the route is a source in the shared engine");
@@ -498,10 +500,8 @@ fn routing_window_add_route_creates_source_and_assignment() {
     );
     let bound = mod_eng
         .assignments
-        .get("saturation")
+        .get("internal_width")
         .expect("the chosen target is bound");
-    // The default engine already assigns a seeded LFO to saturation; the route
-    // adds to it rather than replacing it.
     let route_mods: Vec<_> = bound.iter().filter(|m| m.source_id == "route_0").collect();
     assert_eq!(
         route_mods.len(),

@@ -348,15 +348,7 @@
   }
 
   function buildTargetOptions(selectedValue) {
-    const staticTargets = [
-      { value: 'HueShift', label: 'Hue Shift' },
-      { value: 'Saturation', label: 'Saturation' },
-      { value: 'Brightness', label: 'Brightness' },
-    ];
     let html = `<option value="">None</option>`;
-    staticTargets.forEach(t => {
-      html += `<option value="${t.value}" ${selectedValue === t.value ? 'selected' : ''}>${t.label}</option>`;
-    });
     // Add effect-declared custom parameters.
     // p.id is the full web path "category/bare_id" (e.g. "flux/flow_scale").
     // The backend LFO lookup matches against param_descriptors[i].id which is

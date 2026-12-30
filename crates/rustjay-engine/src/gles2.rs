@@ -803,18 +803,6 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
             if let Ok(mut state) = shared_state.lock() {
                 for (path, value) in dirty {
                     match path.as_str() {
-                        "color/hue_shift" => {
-                            state.hsb_params.hue_shift = value.clamp(-180.0, 180.0);
-                            state.hsb_param_bases.hue_shift = state.hsb_params.hue_shift;
-                        }
-                        "color/saturation" => {
-                            state.hsb_params.saturation = value.clamp(0.0, 2.0);
-                            state.hsb_param_bases.saturation = state.hsb_params.saturation;
-                        }
-                        "color/brightness" => {
-                            state.hsb_params.brightness = value.clamp(0.0, 2.0);
-                            state.hsb_param_bases.brightness = state.hsb_params.brightness;
-                        }
                         "audio/amplitude" => {
                             state.audio.amplitude = value.clamp(0.0, 5.0);
                         }
@@ -831,12 +819,6 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
                         }
                     }
                 }
-                let (h, s, b) = (
-                    state.hsb_params.hue_shift,
-                    state.hsb_params.saturation,
-                    state.hsb_params.brightness,
-                );
-                state.audio_routing.update_base_values(h, s, b);
             }
         }
 
@@ -902,15 +884,6 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
 
             let mut state = shared_state.lock().unwrap_or_else(|e| e.into_inner());
             state.modulation_offsets = offsets;
-
-            // HSB params are read modulated on demand via get_param();
-            // pre-computing them here would double-modulate (F4).
-            let (h, s, b) = (
-                state.hsb_params.hue_shift,
-                state.hsb_params.saturation,
-                state.hsb_params.brightness,
-            );
-            state.audio_routing.update_base_values(h, s, b);
         }
 
         if let Ok(mut osc_st) = osc_server.state().lock() {
@@ -954,37 +927,6 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
                     WebServerCommand::Set { id, value } => {
                         if let Ok(mut state) = shared_state.lock() {
                             match id.as_str() {
-                                "color/hue_shift" => {
-                                    state.hsb_params.hue_shift = value.clamp(-180.0, 180.0);
-                                    state.hsb_param_bases.hue_shift = state.hsb_params.hue_shift;
-                                    let (h, s, b) = (
-                                        state.hsb_params.hue_shift,
-                                        state.hsb_params.saturation,
-                                        state.hsb_params.brightness,
-                                    );
-                                    state.audio_routing.update_base_values(h, s, b);
-                                }
-                                "color/saturation" => {
-                                    state.hsb_params.saturation = value.clamp(0.0, 2.0);
-                                    state.hsb_param_bases.saturation = state.hsb_params.saturation;
-                                    let (h, s, b) = (
-                                        state.hsb_params.hue_shift,
-                                        state.hsb_params.saturation,
-                                        state.hsb_params.brightness,
-                                    );
-                                    state.audio_routing.update_base_values(h, s, b);
-                                }
-                                "color/brightness" => {
-                                    state.hsb_params.brightness = value.clamp(0.0, 2.0);
-                                    state.hsb_param_bases.brightness = state.hsb_params.brightness;
-                                    let (h, s, b) = (
-                                        state.hsb_params.hue_shift,
-                                        state.hsb_params.saturation,
-                                        state.hsb_params.brightness,
-                                    );
-                                    state.audio_routing.update_base_values(h, s, b);
-                                }
-                                "color/enabled" => state.color_enabled = value > 0.5,
                                 "audio/amplitude" => state.audio.amplitude = value.clamp(0.0, 5.0),
                                 "audio/smoothing" => state.audio.smoothing = value.clamp(0.0, 1.0),
                                 "audio/enabled" => state.audio.enabled = value > 0.5,
@@ -1385,11 +1327,6 @@ fn run_drm_gles2_loop<P: rustjay_core::EffectPlugin>(
 
         if web_server.is_running() {
             if let Ok(state) = shared_state.lock() {
-                web_server.update_parameter("color/hue_shift", state.hsb_params.hue_shift);
-                web_server.update_parameter("color/saturation", state.hsb_params.saturation);
-                web_server.update_parameter("color/brightness", state.hsb_params.brightness);
-                web_server
-                    .update_parameter("color/enabled", if state.color_enabled { 1.0 } else { 0.0 });
                 web_server.update_parameter("audio/amplitude", state.audio.amplitude);
                 web_server.update_parameter("audio/smoothing", state.audio.smoothing);
                 web_server

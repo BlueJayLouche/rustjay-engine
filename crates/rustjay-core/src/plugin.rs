@@ -177,7 +177,7 @@ pub trait EffectPlugin: Send + Sync + 'static {
 
     /// Declare which built-in tabs to hide.
     ///
-    /// For example, delta hides `GuiTab::Color` since it has no HSB parameters.
+    /// For example, delta hides `GuiTab::Color` since it has no colour parameters.
     /// Default is empty — all tabs are visible.
     fn hidden_tabs(&self) -> Vec<GuiTab> {
         vec![]
