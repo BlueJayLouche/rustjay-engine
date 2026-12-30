@@ -64,6 +64,9 @@ _Avoid_: 3D content
 **DMX Output**:
 A protocol, destination, refresh rate, and colour-processing configuration driving a set of patched Fixtures. It is independent of their LED Volume membership.
 
+**Port**:
+One output of a pixel controller, driving a chain of Fixtures. The Fixtures on a Port are patched one after another, and the next Port starts at channel 1 of the next DMX universe.
+
 **LED Volume**:
 The physical arrangement of LED fixtures within a Spatial Scene, together with the region in which their content is sampled.
 _Avoid_: 3D canvas

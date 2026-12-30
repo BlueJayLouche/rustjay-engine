@@ -40,6 +40,10 @@ pub struct FixturePatch {
     pub start_universe: u16,
     pub start_channel: u16,
     pub probe_count: usize,
+    /// The controller port the Fixture is wired to, when the model names one
+    /// (an `LED_*` node's `port`). A Fixture on another port than the one
+    /// before it starts a fresh universe.
+    pub port: Option<String>,
 }
 
 impl FixturePatch {
@@ -95,6 +99,7 @@ impl GeneratedLayout {
                 start_universe: 0,
                 start_channel: 1,
                 probe_count,
+                port: None,
             });
             positions.extend(bar_positions);
         }
@@ -107,12 +112,15 @@ impl GeneratedLayout {
     }
 
     /// Patch the fixtures one after another from `universe` and `channel`
-    /// (1–512), never splitting one across universes.
+    /// (1–512), never splitting one across universes, and starting a fresh
+    /// universe where the port changes.
     pub fn patch_from(&mut self, mut universe: u16, channel: u16) {
         let mut channel = channel.clamp(1, 512) as usize;
-        for fixture in &mut self.fixtures {
+        for i in 0..self.fixtures.len() {
+            let new_port = i > 0 && self.fixtures[i].port != self.fixtures[i - 1].port;
+            let fixture = &mut self.fixtures[i];
             let count = fixture.channel_count();
-            if channel + count - 1 > 512 {
+            if channel + count - 1 > 512 || (new_port && channel != 1) {
                 universe = universe.wrapping_add(1);
                 channel = 1;
             }

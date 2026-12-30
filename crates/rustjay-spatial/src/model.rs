@@ -4,7 +4,7 @@ use anyhow::{Context, bail, ensure};
 use bevy::prelude::{Mat4, Vec3};
 use serde::Deserialize;
 
-use crate::probe::GeneratedLayout;
+use crate::probe::{FixturePatch, GeneratedLayout};
 
 pub struct SpatialModel {
     pub path: PathBuf,
@@ -32,6 +32,40 @@ pub struct ProjectorSpec {
 struct LedBar {
     pixels: usize,
     length: f32,
+    #[serde(default, deserialize_with = "port_text")]
+    port: Option<String>,
+}
+
+/// A bar's `port`, as text: Blender's default custom property is a float, so
+/// a number is a port too, `1` and `1.0` the same one.
+fn port_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    use serde_json::Value;
+    match Option::<Value>::deserialize(d)? {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(port)) => Ok(Some(port)),
+        // `+ 0.0` makes -0 port 0.
+        Some(Value::Number(n)) => Ok(n.as_f64().map(|n| (n + 0.0).to_string())),
+        Some(other) => Err(serde::de::Error::custom(format!(
+            "port must be text or a number, not {other}"
+        ))),
+    }
+}
+
+/// The bars that come back to a port after another port's bars (no port
+/// counting as one): their universes don't follow on from the port's first
+/// ones, which a controller port won't read.
+fn back_on_a_port(fixtures: &[FixturePatch]) -> Vec<&FixturePatch> {
+    let mut finished = std::collections::HashSet::new();
+    let mut back = Vec::new();
+    for pair in fixtures.windows(2) {
+        if pair[0].port != pair[1].port {
+            finished.insert(&pair[0].port);
+            if finished.contains(&pair[1].port) {
+                back.push(&pair[1]);
+            }
+        }
+    }
+    back
 }
 
 impl SpatialModel {
@@ -65,7 +99,22 @@ impl SpatialModel {
             "glTF {} has no LED_* nodes",
             path.display()
         );
-        let layout = GeneratedLayout::from_bars(bars)?;
+        let (bars, ports): (Vec<_>, Vec<_>) = bars
+            .into_iter()
+            .map(|(name, positions, port)| ((name, positions), port))
+            .unzip();
+        let mut layout = GeneratedLayout::from_bars(bars)?;
+        for (fixture, port) in layout.fixtures.iter_mut().zip(ports) {
+            fixture.port = port;
+        }
+        layout.patch_from(0, 1);
+        for bar in back_on_a_port(&layout.fixtures) {
+            log::warn!(
+                "{} is on port {:?} again after another port's bars: keep each port's bars together",
+                bar.name,
+                bar.port.as_deref().unwrap_or("(none)")
+            );
+        }
         log::info!(
             "Imported {}: {} LED bars, {} probes, surfaces {:?}, projectors {:?}",
             path.display(),
@@ -95,10 +144,13 @@ impl SpatialModel {
     }
 }
 
+/// An `LED_*` node as `collect` finds it: name, probe positions, port.
+type CollectedBar = (String, Vec<[f32; 4]>, Option<String>);
+
 fn collect(
     node: gltf::Node<'_>,
     parent: Mat4,
-    bars: &mut Vec<(String, Vec<[f32; 4]>)>,
+    bars: &mut Vec<CollectedBar>,
     surfaces: &mut Vec<String>,
     projectors: &mut Vec<ProjectorSpec>,
 ) -> anyhow::Result<()> {
@@ -164,7 +216,7 @@ fn collect(
             let position = center + direction * (fraction * bar.length);
             positions.push([position.x, position.y, position.z, 1.0]);
         }
-        bars.push((name.to_owned(), positions));
+        bars.push((name.to_owned(), positions, bar.port));
     }
     for child in node.children() {
         collect(child, transform, bars, surfaces, projectors)?;
@@ -237,5 +289,79 @@ mod tests {
         assert_eq!(&frame.get(0).unwrap()[..3], &[255, 0, 0]);
         assert_eq!(&frame.get(1).unwrap()[..3], &[255, 0, 0]);
         assert_eq!(&frame.get(2).unwrap()[..3], &[255, 0, 0]);
+    }
+
+    /// Port A's two 256-channel bars fill universe 0 exactly, so port B starts
+    /// universe 1 without skipping one; port 3 starts a fresh universe too,
+    /// written once as `3` and once as Blender's float `3.0`.
+    #[test]
+    fn each_port_starts_a_fresh_universe() {
+        let bar = |name: &str, pixels: usize, port: &str| {
+            format!(
+                r#"{{"name":"LED_{name}","extras":{{"pixels":{pixels},"length":1,"port":{port}}}}}"#
+            )
+        };
+        let load = |nodes: &[String]| {
+            let scene: Vec<_> = (0..nodes.len()).map(|i| i.to_string()).collect();
+            let gltf = format!(
+                r#"{{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[{}]}}],"nodes":[{}]}}"#,
+                scene.join(","),
+                nodes.join(",")
+            );
+            let path =
+                std::env::temp_dir().join(format!("spatial-ports-{}.gltf", std::process::id()));
+            std::fs::write(&path, gltf).unwrap();
+            let model = SpatialModel::load(&path);
+            std::fs::remove_file(&path).unwrap();
+            model
+        };
+        let nodes = [
+            bar("a1", 85, r#""A""#),
+            bar("a2", 85, r#""A""#),
+            bar("b1", 1, r#""B""#),
+            bar("b2", 1, r#""B""#),
+            bar("c1", 24, "3"),
+            bar("c2", 24, "3.0"),
+        ];
+        let mut layout = load(&nodes).unwrap().layout;
+        let patch = |layout: &GeneratedLayout| {
+            layout
+                .fixtures
+                .iter()
+                .map(|f| (f.start_universe, f.start_channel))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            patch(&layout),
+            [(0, 1), (0, 257), (1, 1), (1, 5), (2, 1), (2, 74)]
+        );
+        assert_eq!(layout.fixtures[5].port.as_deref(), Some("3"));
+        layout.patch_from(3, 500);
+        assert_eq!(
+            patch(&layout),
+            [(4, 1), (4, 257), (5, 1), (5, 5), (6, 1), (6, 74)]
+        );
+        assert!(back_on_a_port(&layout.fixtures).is_empty());
+        // -0 is port 0.
+        let zero = load(&[bar("z1", 1, "0"), bar("z2", 1, "-0.0")]).unwrap();
+        assert_eq!(patch(&zero.layout), [(0, 1), (0, 5)]);
+        // Ports that come back are the ones a host is warned about.
+        let split = load(&[
+            bar("1", 1, r#""A""#),
+            bar("2", 1, r#""B""#),
+            bar("3", 1, r#""A""#),
+            bar("4", 1, r#""B""#),
+        ])
+        .unwrap();
+        let back: Vec<_> = back_on_a_port(&split.layout.fixtures)
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect();
+        assert_eq!(back, ["LED_3", "LED_4"]);
+        let error = load(&[bar("x", 1, "true")]).err().unwrap();
+        assert!(
+            format!("{error:#}").contains("port must be text or a number"),
+            "{error:#}"
+        );
     }
 }
