@@ -79,6 +79,11 @@ To use your own model, export SolidCraft through Blender or another converter as
 - Add numeric custom properties `pixels` (1–170) and `length` (metres, greater
   than zero). In Blender these are Object Custom Properties; enable custom
   properties/extras in the glTF exporter.
+- Optionally add a custom property `port` (text or a number), the controller
+  output the bar is wired to. Bars are patched in scene order, as the startup
+  log lists them, and a bar on another port than the one before it starts at
+  channel 1 of the next universe, so keep each port's bars together. Bars
+  without a `port` count as one port of their own.
 - Name a mesh (or a node above meshes) `SURFACE_<name>` to make it a surface: the
   host shows a picture on it through the meshes' UVs, so they must be
   UV-unwrapped. This example shows its input on every surface; with no live
