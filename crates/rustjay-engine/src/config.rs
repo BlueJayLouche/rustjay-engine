@@ -102,14 +102,12 @@ pub(crate) struct AppSettings {
     pub output_height: u32,
     pub internal_width: u32,
     pub internal_height: u32,
-    /// The removed global HSB stage (#419). Engines up to d81d56d require
-    /// both fields, and without them start on defaults and then save over
-    /// the file, so they're still written, at identity. A loaded value is
-    /// only reported (see `apply_to_state`).
-    // ponytail: drop once no supported build predates #419.
-    #[serde(default)]
+    /// The removed global HSB stage (#419): read from older settings only to
+    /// report a grade that no longer applies (see `apply_to_state`), and no
+    /// longer written.
+    #[serde(default, skip_serializing)]
     hsb_params: LegacyHsb,
-    #[serde(default = "legacy_color_enabled")]
+    #[serde(default = "legacy_color_enabled", skip_serializing)]
     color_enabled: bool,
     pub audio_enabled: bool,
     pub audio_amplitude: f32,
@@ -500,19 +498,6 @@ impl ConfigManager {
 mod tests {
     use super::{AppSettings, resolve_hide_main_output};
     use rustjay_core::EngineState;
-
-    /// #419: settings written now still open on engines up to d81d56d, which
-    /// require `hsb_params` and `color_enabled` and save defaults over the
-    /// file without them.
-    #[test]
-    fn settings_keep_the_fields_old_engines_require() {
-        let json = serde_json::to_value(AppSettings::from_state(&EngineState::new())).unwrap();
-        assert_eq!(
-            json["hsb_params"],
-            serde_json::json!({"hue_shift": 0.0, "saturation": 1.0, "brightness": 1.0})
-        );
-        assert_eq!(json["color_enabled"], true);
-    }
 
     /// The model switches: a config from before them loads with both off; one
     /// from before the onset switch keeps the beat model's onsets; new
