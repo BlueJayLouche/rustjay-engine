@@ -524,6 +524,16 @@ impl SpatialScene {
         self.projectors.iter().map(|p| p.spec.name.as_str())
     }
 
+    /// The point of projector `name`'s picture that lands on `point` (world
+    /// metres), as its probes sample it: `[u, v]`, top-left `[0, 0]`. `None`
+    /// behind it, outside its beam, or for a name not in the scene. With
+    /// [`Self::use_projectors`] on, a probe inside one lit beam shows that
+    /// picture there, so a host can flatten the set to the picture.
+    pub fn projector_uv(&self, name: &str, point: [f32; 3]) -> Option<[f32; 2]> {
+        let p = self.projectors.iter().find(|p| p.spec.name == name)?;
+        p.picture_uv(Vec3::from(point)).map(|uv| uv.to_array())
+    }
+
     /// Rename the virtual projectors to `names`, in place: each is placed by
     /// its new name as [`SceneOptions::projectors`] would place it. No Bevy
     /// rebuild, no pipeline compile, so a host can follow a name as it is
@@ -1068,5 +1078,124 @@ mod tests {
                 "after {slowest_after} ms, before {slowest_before} ms"
             );
         }
+    }
+    /// A probe inside a lit beam shows the projector's picture at
+    /// [`SpatialScene::projector_uv`], and one outside every beam is dark, so
+    /// a host flattening the set to the picture gets what the probes show.
+    /// GPU test: opt in with `RUSTJAY_GPU_TESTS=1`.
+    #[test]
+    fn a_probe_shows_the_picture_where_projector_uv_says() {
+        if std::env::var("RUSTJAY_GPU_TESTS").as_deref() != Ok("1") {
+            eprintln!("RUSTJAY_GPU_TESTS != 1, skipping the projector GPU test");
+            return;
+        }
+        use wgpu::util::DeviceExt;
+        let instance = wgpu::Instance::default();
+        let adapter = ready_now(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .expect("no wgpu adapter");
+        let (device, queue) =
+            ready_now(adapter.request_device(&Default::default())).expect("no wgpu device");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/led-cube.gltf");
+        let model = model::SpatialModel::load(path).expect("the sample model");
+        let positions = model.layout.positions.clone();
+        // Not in the model, so it starts at the stand-in spot, aimed at the cube.
+        let name = "Stand-in";
+        let options = SceneOptions {
+            projectors: vec![name.to_string()],
+            probes: probe::ProbeOptions {
+                projected_only: true,
+                ..Default::default()
+            },
+            ..SceneOptions::default()
+        };
+        let context = GpuContext {
+            instance: &instance,
+            adapter: &adapter,
+            device: &device,
+            queue: &queue,
+        };
+        let mut scene = SpatialScene::new(context, 0, Some(model), options).expect("a scene");
+        // Stepped first, as a host does before binding a picture.
+        let ready = (0..600).any(|_| {
+            scene.update(&device, &queue, 0.0);
+            scene.ready()
+        });
+        assert!(ready, "ready within 600 steps");
+
+        // A picture whose red is u and green is v, at each pixel's centre.
+        let (w, h) = (64u32, 36u32);
+        let pixels: Vec<u8> = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .flat_map(|(x, y)| {
+                let u = (x as f32 + 0.5) / w as f32;
+                let v = (y as f32 + 0.5) / h as f32;
+                [(u * 255.0).round() as u8, (v * 255.0).round() as u8, 0, 255]
+            })
+            .collect();
+        let texture = device.create_texture_with_data(
+            &queue,
+            &wgpu::TextureDescriptor {
+                label: Some("uv picture"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            &pixels,
+        );
+        let view = texture.create_view(&Default::default());
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let input = EffectInput {
+            view: &view,
+            sampler: &sampler,
+            generation: 1,
+            texture: Some(&texture),
+        };
+        scene.bind_projector(&device, name, Some(input));
+        scene.use_projectors(true);
+
+        // A few evaluations after the bind, so the newest is of the picture.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let first = scene.probes().completed_frame();
+        while scene.probes().completed_frame() < first + 4 {
+            assert!(Instant::now() < deadline, "no probe readback in 20 s");
+            scene.update(&device, &queue, 0.0);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let colors = scene.probes().latest_colors().clone();
+        let (mut lit, mut dark) = (0, 0);
+        for (i, p) in positions.iter().enumerate() {
+            let c = colors[i];
+            match scene.projector_uv(name, [p[0], p[1], p[2]]) {
+                Some([u, v]) => {
+                    lit += 1;
+                    let off = (c[0] - u).abs().max((c[1] - v).abs());
+                    assert!(off < 0.02, "probe {i} shows {c:?}, the picture at {u}, {v}");
+                }
+                None => {
+                    dark += 1;
+                    assert!(
+                        c[0].max(c[1]) < 0.01,
+                        "probe {i} is outside the beam but shows {c:?}"
+                    );
+                }
+            }
+        }
+        assert!(
+            lit > 0 && dark > 0,
+            "{lit} probes lit, {dark} dark: the beam should cover part of the cube"
+        );
     }
 }
