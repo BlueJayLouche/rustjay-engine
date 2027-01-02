@@ -60,6 +60,18 @@ impl Projector {
         bevy::math::proj::perspective(yfov, self.aspect, 0.05, 1000.0) * world.inverse()
     }
 
+    /// The point of its picture that lands on `point`, as the probes sample it
+    /// (`probe.wgsl`, `projected_input`): `None` behind it or outside its beam.
+    pub fn picture_uv(&self, point: Vec3) -> Option<Vec2> {
+        let clip = self.clip_from_world() * point.extend(1.0);
+        if clip.w <= 0.0 {
+            return None;
+        }
+        let ndc = clip.truncate().truncate() / clip.w;
+        (ndc.x.abs() <= 1.0 && ndc.y.abs() <= 1.0)
+            .then(|| Vec2::new(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5))
+    }
+
     /// Its lens and the corners of its picture `distance` ahead, for the
     /// frustum outline.
     pub fn frustum(&self, distance: f32) -> [Vec3; 5] {
@@ -314,6 +326,26 @@ mod tests {
             ..Default::default()
         });
         assert!(ndc(&turned, Vec3::new(-5.0, 0.0, 10.0)).length() < 1e-4);
+    }
+
+    /// Its picture lands as the probes sample it: the middle straight ahead,
+    /// u growing right and v down, nothing behind it or outside the beam.
+    #[test]
+    fn a_picture_lands_as_the_probes_sample_it() {
+        let p = projector(ProjectorAdjust::default());
+        let at = |x, y, z| p.picture_uv(Vec3::new(x, y, z));
+        assert!((at(0.0, 0.0, 0.0).unwrap() - Vec2::splat(0.5)).length() < 1e-5);
+        let up_right = at(0.5, 0.5, 0.0).unwrap();
+        assert!(up_right.x > 0.5 && up_right.y < 0.5, "{up_right}");
+        // Half the vertical field of view up is the picture's top edge.
+        let top = at(0.0, 10.0 * 0.25f32.tan() * 0.999, 0.0).unwrap();
+        assert!(top.y.abs() < 1e-3, "{top}");
+        assert_eq!(
+            at(0.0, 10.0 * 0.25f32.tan() * 1.01, 0.0),
+            None,
+            "above the beam"
+        );
+        assert_eq!(at(0.0, 0.0, 20.0), None, "behind it");
     }
 
     /// A rename keeps the count and places each projector by its new name, as
