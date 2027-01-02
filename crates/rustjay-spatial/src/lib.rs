@@ -1122,8 +1122,10 @@ mod tests {
         });
         assert!(ready, "ready within 600 steps");
 
-        // A picture whose red is u and green is v, at each pixel's centre.
-        let (w, h) = (64u32, 36u32);
+        // A picture whose red is u and green is v, at each pixel's centre:
+        // 4:3, not the 16:9 an unbound projector assumes, so the aspect the
+        // bind gives it is the one that lands.
+        let (w, h) = (256u32, 192u32);
         let pixels: Vec<u8> = (0..h)
             .flat_map(|y| (0..w).map(move |x| (x, y)))
             .flat_map(|(x, y)| {
@@ -1182,7 +1184,11 @@ mod tests {
                 Some([u, v]) => {
                     lit += 1;
                     let off = (c[0] - u).abs().max((c[1] - v).abs());
-                    assert!(off < 0.02, "probe {i} shows {c:?}, the picture at {u}, {v}");
+                    // Under a texel (1/256), with the bytes' own rounding.
+                    assert!(
+                        off < 0.008,
+                        "probe {i} shows {c:?}, the picture at {u}, {v}"
+                    );
                 }
                 None => {
                     dark += 1;
